@@ -194,6 +194,16 @@ class Install(unittest.TestCase):
         self.assertIn(f"could not download oxlint@{VERSION}", str(refused.exception))
         sleep.assert_not_called()
 
+    def test_arm64_linux_installs_the_arm64_binding(self):
+        arm64 = "@oxlint/binding-linux-arm64-gnu"
+        served = tarball({"oxlint.node": b"arm64 binding"})
+        self.write_lock({"oxlint": sha512(TARBALLS["oxlint"]), arm64: sha512(served)})
+        self.served[oxlint.tarball_url(arm64, VERSION)] = served
+        with mock.patch("oxlint.platform.machine", return_value="aarch64"):
+            oxlint.main(self.skill)
+        self.assertEqual((self.skill / "node_modules" / arm64 / "oxlint.node").read_bytes(), b"arm64 binding")
+        self.assertFalse((self.skill / "node_modules" / BINDING).exists())
+
     def test_refuses_an_unsupported_platform(self):
         with mock.patch("oxlint.platform.system", return_value="Windows"):
             with self.assertRaises(SystemExit) as refused:

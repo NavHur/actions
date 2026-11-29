@@ -30,7 +30,11 @@ REGISTRY = "https://registry.npmjs.org"
 FETCH_ATTEMPTS = 3  # pnpm retried failed fetches too
 RETRY_BACKOFF_SECONDS = 1  # doubles after each failed attempt
 # The targets binaries.py installs the rest of the action's analyzers for; pnpm would pick the same bindings.
-BINDINGS = {("Linux", "x86_64"): "@oxlint/binding-linux-x64-gnu", ("Darwin", "arm64"): "@oxlint/binding-darwin-arm64"}
+BINDINGS = {
+    ("Linux", "x86_64"): "@oxlint/binding-linux-x64-gnu",
+    ("Linux", "aarch64"): "@oxlint/binding-linux-arm64-gnu",
+    ("Darwin", "arm64"): "@oxlint/binding-darwin-arm64",
+}
 
 
 def integrity(lockfile: str, package: str, version: str) -> str:

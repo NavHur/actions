@@ -28,9 +28,10 @@ Composite GitHub Actions shared by NavHur's repositories.
 - `checks`: `file-size` and `complexity` in one job, so a repository bills
   one rounded-up runner minute per push instead of two. Both checks run even
   when the first fails, each failure gets an annotation titled with its
-  check's name, and the job fails when either check did. The complexity
-  analyzers have Linux builds for x86_64 only, so keep this job on an x64
-  runner. It replaces a repository's separate `file-size` and `complexity`
+  check's name, and the job fails when either check did. JS, TS, Svelte,
+  Vue and Astro measure on x64 and arm64 Linux; the Python, PHP, Rust and
+  GDScript analyzers have Linux builds for x86_64 only, so a repository with
+  those files keeps this job on an x64 runner. It replaces a repository's separate `file-size` and `complexity`
   jobs; rename any required status checks to the new job when you switch.
 
   ```yaml
