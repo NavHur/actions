@@ -32,7 +32,11 @@ from pathlib import Path
 HOME = Path.home()
 BIN = HOME / ".local" / "bin"
 STORE = HOME / ".local" / "share" / "fleet" / "bin"
-TARGETS = {("Darwin", "arm64"): "aarch64-apple-darwin", ("Linux", "x86_64"): "x86_64-unknown-linux-gnu"}
+TARGETS = {
+    ("Darwin", "arm64"): "aarch64-apple-darwin",
+    ("Linux", "x86_64"): "x86_64-unknown-linux-gnu",
+    ("Linux", "aarch64"): "aarch64-unknown-linux-gnu",
+}
 
 
 def say(verb: str, text: str) -> None:
