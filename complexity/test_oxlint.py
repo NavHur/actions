@@ -204,6 +204,14 @@ class Install(unittest.TestCase):
         self.assertEqual((self.skill / "node_modules" / arm64 / "oxlint.node").read_bytes(), b"arm64 binding")
         self.assertFalse((self.skill / "node_modules" / BINDING).exists())
 
+    def test_the_real_lockfile_pins_every_binding(self):
+        skill = Path(oxlint.__file__).parent / "skill"
+        lock = (skill / "pnpm-lock.yaml").read_text()
+        version = json.loads((skill / "package.json").read_text())["devDependencies"]["oxlint"]
+        for binding in oxlint.BINDINGS.values():
+            with self.subTest(binding=binding):
+                self.assertTrue(oxlint.integrity(lock, binding, version))
+
     def test_refuses_an_unsupported_platform(self):
         with mock.patch("oxlint.platform.system", return_value="Windows"):
             with self.assertRaises(SystemExit) as refused:
