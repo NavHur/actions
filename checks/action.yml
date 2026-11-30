@@ -3,8 +3,8 @@ description: >-
   Run the file-size and complexity checks in one job, so a repository bills
   one runner minute per push instead of two. Both checks run even when the
   first fails, each failure is annotated with its check's name, and the job
-  fails when either does. Check out with fetch-depth 0 first. The complexity
-  analyzers have Linux builds for x86_64 only, so run it on an x64 runner.
+  fails when either does. Check out with fetch-depth 0 first. On Linux
+  arm64, complexity measures JS-family files only; see its description.
 runs:
   using: composite
   steps:
