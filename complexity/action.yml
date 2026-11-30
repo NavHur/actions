@@ -7,7 +7,10 @@ description: >-
   Functions the change does not touch never fail it, so excesses already on
   the base don't block a pull request. Runs a copy of NavHur/fleet's
   measure_complexity.py with its pinned analyzers. Check out with
-  fetch-depth 0 first.
+  fetch-depth 0 first. On Linux arm64 it measures JS-family files only:
+  the Python, PHP, Rust and GDScript analyzers are x86_64-only there, so a
+  changed file of those kinds fails it unless the job provides its own
+  analyzer on PATH (or godot-guard in the repository's .venv).
 runs:
   using: composite
   steps:
