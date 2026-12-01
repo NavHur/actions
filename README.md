@@ -19,7 +19,7 @@ older code.
   tokens) or grows one already over. Check out with `fetch-depth: 0` first.
 
   ```yaml
-  - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     with:
       fetch-depth: 0
   - uses: NavHur/actions/file-size@2d0e59c1ba0d73b1a4a7b08d0db5c8e67292ea98 # v1.0.0
@@ -32,7 +32,7 @@ older code.
   without failing it. Check out with `fetch-depth: 0` first.
 
   ```yaml
-  - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     with:
       fetch-depth: 0
   - uses: NavHur/actions/complexity@2d0e59c1ba0d73b1a4a7b08d0db5c8e67292ea98 # v1.0.0
@@ -51,7 +51,7 @@ older code.
       name: File size and complexity
       runs-on: ubuntu-latest
       steps:
-        - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
           with:
             fetch-depth: 0
         - uses: NavHur/actions/checks@2d0e59c1ba0d73b1a4a7b08d0db5c8e67292ea98 # v1.0.0
