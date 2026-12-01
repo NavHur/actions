@@ -2,6 +2,11 @@
 
 Composite GitHub Actions shared by NavHur's repositories.
 
+Pin an action to a commit SHA with its version as a comment, and let
+Dependabot's `github-actions` updates bump it. Every push to `main` gets the
+next `v1` patch tag (`.github/workflows/tag.yml`); Dependabot only moves SHA
+pins toward semver tags, so a pin with a `# main` comment would never update.
+
 - `file-size`: fail when a change adds a file over 20,000 bytes (about 5,000
   tokens) or grows one already over. Check out with `fetch-depth: 0` first.
 
@@ -9,7 +14,7 @@ Composite GitHub Actions shared by NavHur's repositories.
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: NavHur/actions/file-size@main
+  - uses: NavHur/actions/file-size@2d0e59c1ba0d73b1a4a7b08d0db5c8e67292ea98 # v1.0.0
   ```
 
 - `complexity`: fail when a change leaves a function it touches over Pedro's
@@ -22,7 +27,7 @@ Composite GitHub Actions shared by NavHur's repositories.
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: NavHur/actions/complexity@main
+  - uses: NavHur/actions/complexity@2d0e59c1ba0d73b1a4a7b08d0db5c8e67292ea98 # v1.0.0
   ```
 
 - `checks`: `file-size` and `complexity` in one job, so a repository bills
@@ -41,7 +46,7 @@ Composite GitHub Actions shared by NavHur's repositories.
         - uses: actions/checkout@v4
           with:
             fetch-depth: 0
-        - uses: NavHur/actions/checks@main
+        - uses: NavHur/actions/checks@2d0e59c1ba0d73b1a4a7b08d0db5c8e67292ea98 # v1.0.0
   ```
 
 - `ci-cache`: runner-local CI state for self-hosted runners. Inputs `command`
