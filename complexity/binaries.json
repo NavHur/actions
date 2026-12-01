@@ -12,10 +12,11 @@
     },
     "pbp-complexity": {
       "repo": "NavHur/actions",
-      "tag": "pbp-complexity-v0.2.0",
+      "tag": "pbp-complexity-v0.2.1",
       "sha256": {
-        "aarch64-apple-darwin": "977f9cccdb5a16a3a61ce7ffc5f7111f720a87a54c7c6c2c24a2fe5276ddbcc0",
-        "x86_64-unknown-linux-gnu": "63f3bf14be7aa1f5596528cc9405d62ce303a6b60bc04a321533da53d2905bdf"
+        "aarch64-apple-darwin": "cb998d879dd686fd7ceb8d4480c94e5259da43032a3f81af3ac79ab60a37548b",
+        "aarch64-unknown-linux-gnu": "3e56ca2cc07bff27f36c443af0c044b052370f4fcb3cca064b0249de356624a1",
+        "x86_64-unknown-linux-gnu": "d0ad68623a93cc0ed858e50c195486a1ef78f1111e68afc963cad7b9aaa6371a"
       }
     }
   }
