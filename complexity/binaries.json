@@ -3,18 +3,20 @@
   "binaries": {
     "godot-guard": {
       "repo": "NavHur/godot-guard",
-      "tag": "v0.7.0",
+      "tag": "v0.7.1",
       "sha256": {
-        "aarch64-apple-darwin": "b716c5414b983ad6cb31a55bfea77df18abf62696c8ba94bcfd108ba773509ad",
-        "x86_64-unknown-linux-gnu": "f6f633f00c23ae19979af1ec23eaca9b4866f38b7f8249b89cb7e06da98be1b1"
+        "aarch64-apple-darwin": "0c8f366090f58819f38fdd9b634e2e351b6b16c8db1ee7b45a383bf35e8db380",
+        "aarch64-unknown-linux-gnu": "660d153ce1c039029f92d27e567b698a0efda477b0ce6bfda961d50b12f30fef",
+        "x86_64-unknown-linux-gnu": "88c8b82764b88abe8a9e76f6bba6eca47bd6d39a7efe4a7de4f0b5040ab38f7c"
       }
     },
     "pbp-complexity": {
       "repo": "NavHur/actions",
-      "tag": "pbp-complexity-v0.2.0",
+      "tag": "pbp-complexity-v0.2.1",
       "sha256": {
-        "aarch64-apple-darwin": "977f9cccdb5a16a3a61ce7ffc5f7111f720a87a54c7c6c2c24a2fe5276ddbcc0",
-        "x86_64-unknown-linux-gnu": "63f3bf14be7aa1f5596528cc9405d62ce303a6b60bc04a321533da53d2905bdf"
+        "aarch64-apple-darwin": "cb998d879dd686fd7ceb8d4480c94e5259da43032a3f81af3ac79ab60a37548b",
+        "aarch64-unknown-linux-gnu": "3e56ca2cc07bff27f36c443af0c044b052370f4fcb3cca064b0249de356624a1",
+        "x86_64-unknown-linux-gnu": "d0ad68623a93cc0ed858e50c195486a1ef78f1111e68afc963cad7b9aaa6371a"
       }
     }
   }

@@ -16,11 +16,7 @@ Composite GitHub Actions shared by NavHur's repositories.
   complexity limits (NavHur repositories: cognitive 6, cyclomatic 18; other
   owners: 8 and 16), or when an analyzer is missing or fails. Excesses in
   untouched functions never fail it, and files that don't parse are listed
-  without failing it. Check out with `fetch-depth: 0` first. On a Linux
-  arm64 runner it measures JS-family files only: its Python, PHP, Rust and
-  GDScript analyzers have Linux builds for x86_64 alone, so a change to one
-  of those files fails it there unless the job puts its own analyzer on
-  `PATH` (or godot-guard in the repository's `.venv`).
+  without failing it. Check out with `fetch-depth: 0` first.
 
   ```yaml
   - uses: actions/checkout@v4
@@ -32,10 +28,9 @@ Composite GitHub Actions shared by NavHur's repositories.
 - `checks`: `file-size` and `complexity` in one job, so a repository bills
   one rounded-up runner minute per push instead of two. Both checks run even
   when the first fails, each failure gets an annotation titled with its
-  check's name, and the job fails when either check did. On Linux arm64,
-  complexity's JS-only limit above applies. It replaces a repository's
-  separate `file-size` and `complexity` jobs; rename any required status
-  checks to the new job when you switch.
+  check's name, and the job fails when either check did. It replaces a
+  repository's separate `file-size` and `complexity` jobs; rename any
+  required status checks to the new job when you switch.
 
   ```yaml
   jobs:
