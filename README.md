@@ -29,8 +29,8 @@ Composite GitHub Actions shared by NavHur's repositories.
   one rounded-up runner minute per push instead of two. Both checks run even
   when the first fails, each failure gets an annotation titled with its
   check's name, and the job fails when either check did. It replaces a
-  repository's separate `file-size` and `complexity` jobs; rename any required status
-  checks to the new job when you switch.
+  repository's separate `file-size` and `complexity` jobs; rename any
+  required status checks to the new job when you switch.
 
   ```yaml
   jobs:
