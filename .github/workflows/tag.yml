@@ -1,0 +1,22 @@
+name: Tag
+# Bump the highest stable version's patch on main pushes so Dependabot can update consumers' SHA pins.
+# Major bumps are manual. Queue pending runs, but reject stale runs rather than release older code.
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: tag
+  cancel-in-progress: false
+  queue: max
+jobs:
+  tag:
+    name: Tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Tag the next patch version
+        run: bash tag/run.sh
