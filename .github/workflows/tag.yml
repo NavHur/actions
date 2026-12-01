@@ -1,6 +1,6 @@
 name: Tag
-# Every push to main gets the next v1 patch tag, so consumers can pin a commit SHA with a version
-# comment and Dependabot, which only bumps SHA pins toward semver tags, can update them.
+# Bump the highest stable version's patch on main pushes so Dependabot can update consumers' SHA pins.
+# Major bumps are manual. Queue pending runs, but reject stale runs rather than release older code.
 on:
   push:
     branches: [main]
@@ -9,6 +9,7 @@ permissions:
 concurrency:
   group: tag
   cancel-in-progress: false
+  queue: max
 jobs:
   tag:
     name: Tag
@@ -18,19 +19,4 @@ jobs:
         with:
           fetch-depth: 0
       - name: Tag the next patch version
-        run: |
-          set -euo pipefail
-          if git tag --points-at HEAD --list 'v[0-9]*' | grep -q .; then
-            echo "HEAD is already tagged: $(git tag --points-at HEAD --list 'v[0-9]*' | paste -sd ' ')"
-            exit 0
-          fi
-          latest=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
-          if [ -z "$latest" ]; then
-            echo "::error::no vX.Y.Z tag to bump; tag the first version by hand"
-            exit 1
-          fi
-          IFS=. read -r major minor patch <<<"${latest#v}"
-          next="v${major}.${minor}.$((patch + 1))"
-          git tag "$next" HEAD
-          git push origin "refs/tags/$next"
-          echo "Tagged $(git rev-parse HEAD) as $next (after $latest)"
+        run: bash tag/run.sh

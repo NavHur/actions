@@ -17,3 +17,4 @@ test:
 	python3 -m unittest discover -s ci-cache -p "test_*.py"
 	python3 -m unittest discover -s complexity -p "test_*.py"
 	python3 -m unittest discover -s checks -p "test_*.py"
+	python3 -m unittest discover -s tag -p "test_*.py"

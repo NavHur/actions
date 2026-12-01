@@ -3,9 +3,17 @@
 Composite GitHub Actions shared by NavHur's repositories.
 
 Pin an action to a commit SHA with its version as a comment, and let
-Dependabot's `github-actions` updates bump it. Every push to `main` gets the
-next `v1` patch tag (`.github/workflows/tag.yml`); Dependabot only moves SHA
+Dependabot's `github-actions` updates bump it. Dependabot only moves SHA
 pins toward semver tags, so a pin with a `# main` comment would never update.
+On each push to `main`, `.github/workflows/tag.yml` tags the pushed commit
+with the next patch of the highest stable `vX.Y.Z` tag. Major bumps are
+manual. Commits bearing a `v[0-9]*` tag are skipped; prerelease and mirrored
+`pbp-complexity-*` tags are not bump sources. Up to 100 pending runs wait
+without replacing one another; additional runs are canceled if the queue
+is full. Queue order can differ from push order: an untagged run fails
+if the highest stable tag's commit is not an ancestor of the pushed commit.
+That push may remain untagged rather than publishing a newer version on
+older code.
 
 - `file-size`: fail when a change adds a file over 20,000 bytes (about 5,000
   tokens) or grows one already over. Check out with `fetch-depth: 0` first.
@@ -61,5 +69,5 @@ mirrored here from fleet's, so public and private CI can download them.
 ## Development
 
 `make format` (ruff format at 120 columns), `make lint` (ruff check), `make typecheck` (ty check) and `make test`
-(the four unittest suites; `complexity` and `checks` need `GH_TOKEN`) are the gate's steps, and CI runs them. The
+(the five unittest suites; `complexity` and `checks` need `GH_TOKEN`) are the gate's steps, and CI runs them. The
 copies of fleet's code are left out of the formatter and of ty, so their findings are fixed in fleet.
