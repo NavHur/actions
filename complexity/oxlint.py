@@ -29,7 +29,7 @@ from pathlib import Path
 REGISTRY = "https://registry.npmjs.org"
 FETCH_ATTEMPTS = 3  # pnpm retried failed fetches too
 RETRY_BACKOFF_SECONDS = 1  # doubles after each failed attempt
-# The bindings pnpm would pick. binaries.py has no Linux arm64 analyzers, so there only JS-family files measure.
+# The bindings pnpm would pick.
 BINDINGS = {
     ("Linux", "x86_64"): "@oxlint/binding-linux-x64-gnu",
     ("Linux", "aarch64"): "@oxlint/binding-linux-arm64-gnu",
