@@ -224,8 +224,10 @@ def find_oxlint(root: Path, config_dir: Path) -> Path | None:
     return own if own.exists() else None
 
 
-def run_oxlint(root: Path, oxlint: Path, config: Path, files: list[Path]) -> list[dict]:
-    result = run([str(oxlint), "-c", str(config), "--format", "json", *map(str, files)], root)
+def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> list[dict]:
+    # From the materialized tree: oxlint 1.64 panics on files outside its working directory
+    # when the config has ignorePatterns.
+    result = run([str(oxlint), "-c", str(config), "--format", "json", *map(str, files)], config.parent)
     try:
         return json.loads(result.stdout[result.stdout.find("{"):])["diagnostics"]
     except (json.JSONDecodeError, KeyError):
@@ -340,23 +342,23 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
     temp_config.write_text(json.dumps(measured, indent=2))
     print(f"Config: {label} -> {len(group)} JS-family file(s); rules: "
           + ", ".join(sorted(set(measured["rules"]) | {n for o in measured["overrides"] for n in o["rules"]})))
-    diagnostics = run_oxlint(root, oxlint, temp_config, [tree / p for p in group])
+    diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in group])
     note_parse_failures(diagnostics, tree, label, into)
     found = collect(diagnostics, tree)
-    tag_with_oxlint(found, enforced, root, oxlint, temp_config, tree)
+    tag_with_oxlint(found, enforced, oxlint, temp_config, tree)
     note_unscored(group, found, label, into.notes)
     return list(found.values())
 
 
-def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict | None, root: Path,
-                    oxlint: Path, temp_config: Path, tree: Path) -> None:
+def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict | None, oxlint: Path,
+                    temp_config: Path, tree: Path) -> None:
     for function in found.values():
         function.lint = None
     if enforced is None:
         return
     temp_config.write_text(json.dumps(enforced, indent=2))
     scored = sorted({f.path for f in found.values()})
-    real = collect(run_oxlint(root, oxlint, temp_config, [tree / p for p in scored]), tree) if scored else {}
+    real = collect(run_oxlint(oxlint, temp_config, [tree / p for p in scored]), tree) if scored else {}
     for key, function in found.items():
         function.lint = real[key].lint if key in real else {}
 
