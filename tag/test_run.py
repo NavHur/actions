@@ -151,6 +151,15 @@ class Workflow(unittest.TestCase):
     def test_pending_runs_queue_instead_of_replacing_each_other(self):
         self.assertRegex(WORKFLOW.read_text(), r"(?m)^concurrency:\n(?:  [^\n]*\n)*  queue: max\s*$")
 
+    def test_tags_only_after_a_passing_main_push_test(self):
+        # workflow_run also fires for pull request Test runs, a fork's branch named main included, and Tag holds a
+        # write token, so the job must require a successful push run.
+        self.assertRegex(
+            WORKFLOW.read_text(),
+            r"(?m)^    if: github\.event\.workflow_run\.conclusion == 'success'"
+            r" && github\.event\.workflow_run\.event == 'push'$",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
