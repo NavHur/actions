@@ -5,8 +5,10 @@ Composite GitHub Actions shared by NavHur's repositories.
 Pin an action to a commit SHA with its version as a comment, and let
 Dependabot's `github-actions` updates bump it. Dependabot only moves SHA
 pins toward semver tags, so a pin with a `# main` comment would never update.
-On each push to `main`, `.github/workflows/tag.yml` tags the pushed commit
-with the next patch of the highest stable `vX.Y.Z` tag. Major bumps are
+Once a push to `main` passes the full Test suite (pull requests run only
+light checks), `.github/workflows/tag.yml` tags the pushed commit with the
+next patch of the highest stable `vX.Y.Z` tag; a commit whose Test a newer
+push cancelled is left untagged. Major bumps are
 manual. Commits bearing a `v[0-9]*` tag are skipped; prerelease and mirrored
 `pbp-complexity-*` tags are not bump sources. Up to 100 pending runs wait
 without replacing one another; additional runs are canceled if the queue

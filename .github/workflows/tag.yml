@@ -1,8 +1,12 @@
 name: Tag
-# Bump the highest stable version's patch on main pushes so Dependabot can update consumers' SHA pins.
+# Bump the highest stable version's patch once a main push passes the full Test suite, so Dependabot can update
+# consumers' SHA pins. Pull requests run only light checks, so tagging waits for Test instead of racing it; a main
+# commit whose Test was cancelled by a newer push is left for that push's Tag.
 # Major bumps are manual. Queue pending runs, but reject stale runs rather than release older code.
 on:
-  push:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
     branches: [main]
 permissions:
   contents: write
@@ -13,11 +17,15 @@ concurrency:
 jobs:
   tag:
     name: Tag
+    # Only a passing Test run from a push to main: workflow_run also fires for pull request runs, including a fork's
+    # branch named main, and this job holds a write token.
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
       - name: Tag the next patch version
         run: bash tag/run.sh

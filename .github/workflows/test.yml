@@ -1,8 +1,11 @@
 name: Test
+# Light checks on pull requests ready for review (drafts skip); the full suite on each push to main, after which
+# Tag runs. No scheduled runs.
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 # A newer push to the same branch or pull request cancels this run, main included: only the latest commit is checked.
@@ -12,6 +15,7 @@ concurrency:
 jobs:
   test:
     name: Test
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -26,8 +30,10 @@ jobs:
       - run: ruff format --check .
       - run: make lint
       - run: make typecheck
-      # complexity and checks run the actions in a scratch repository, which needs the token.
-      - run: make test
+      - uses: ./file-size
+      # The full suite runs on main only. complexity and checks run the actions in a scratch repository, which
+      # needs the token.
+      - if: github.event_name == 'push'
+        run: make test
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: ./file-size
