@@ -79,8 +79,18 @@ def is_off(value: object) -> bool:
 def measuring(value: object) -> object:
     if is_off(value):
         return "off"
+    if positional_threshold(value) is not None:
+        # sonarjs takes its threshold as the first option, not `{max}`, and rejects an object there.
+        return ["warn", 0, *value[2:]]
     options = value[1] if isinstance(value, list) and len(value) > 1 and isinstance(value[1], dict) else {}
     return ["warn", {**options, "max": 0}]
+
+
+def positional_threshold(value: object) -> int | None:
+    """The threshold a rule like `sonarjs/cognitive-complexity` takes as a bare number: `["error", 15]`."""
+    if isinstance(value, list) and len(value) > 1 and type(value[1]) is int:
+        return value[1]
+    return None
 
 
 def complexity_rules(rules: dict, transform=measuring) -> dict:
@@ -103,6 +113,9 @@ def looser_than_limits(name: str, value: object, limits: dict[str, int]) -> str 
 
 def rule_options(value: object) -> tuple[object, dict]:
     level = value[0] if isinstance(value, list) and value else value
+    threshold = positional_threshold(value)
+    if threshold is not None:
+        return level, {"max": threshold}
     options = value[1] if isinstance(value, list) and len(value) > 1 and isinstance(value[1], dict) else {}
     return level, options
 
