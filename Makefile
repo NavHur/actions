@@ -4,8 +4,10 @@
 format:
 	ruff format .
 
+# No ruff rule catches a conditional expression nested inside another, so lint/ adds an AST check.
 lint:
 	ruff check .
+	python3 lint/nested_conditional.py
 
 typecheck:
 	ty check
@@ -22,6 +24,7 @@ test:
 	python3 -m unittest discover -s setup-vp-ci -p "test_*.py"
 	python3 -m unittest discover -s setup-godot -p "test_*.py"
 	python3 -m unittest discover -s hooks -p "test_*.py"
+	python3 -m unittest discover -s lint -p "test_*.py"
 
 # Use .githooks: a staged-only ruff check before each commit, the full gate before each push.
 hooks:

@@ -87,9 +87,10 @@ mirrored here from fleet's, so public and private CI can download them.
 
 ## Development
 
-`make format` (ruff format at 120 columns), `make lint` (ruff check),
-`make typecheck` (ty check) and `make test` are the gate's steps, and CI runs
-them. The `complexity` and `checks` suites need `GH_TOKEN`. Install PyYAML
+`make format` (ruff format at 120 columns), `make lint` (ruff check plus the
+nested-conditional AST check), `make typecheck` (ty check) and `make test` are
+the gate's steps, and CI runs them. The `complexity` and `checks` suites need
+`GH_TOKEN`. Install PyYAML
 with `python3 -m pip install pyyaml==6.0.3` in the environment running
 `make test`.
 

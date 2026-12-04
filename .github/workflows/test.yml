@@ -39,7 +39,8 @@ jobs:
       - run: ruff format --check .
       - run: make lint
       - run: make typecheck
-      - uses: ./file-size
+      # file-size plus complexity (cognitive 6, cyclomatic 18 on the functions a change touches), as consumers run it.
+      - uses: ./checks
       # complexity and checks run the actions in a scratch repository, which needs the token.
       - run: make test
         env:
