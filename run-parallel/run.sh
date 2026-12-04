@@ -52,8 +52,8 @@ for i in "${!names[@]}"; do
   fi
   echo "::group::${names[$i]} (exit $status, ${elapsed}s)"
   if [[ -f $scratch/$i.log ]]; then
-    if cat "$scratch/$i.log" && last_byte=$(tail -c 1 "$scratch/$i.log"); then
-      [[ -n $last_byte ]] && echo
+    if cat "$scratch/$i.log" && last_byte=$(tail -c 1 "$scratch/$i.log" | od -An -tu1); then
+      [[ -n $last_byte && ${last_byte//[[:space:]]/} != 10 ]] && echo
     else
       status="log read failed"
       echo

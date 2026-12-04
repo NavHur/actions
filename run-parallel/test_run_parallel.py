@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import os
+import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 RUN = Path(__file__).resolve().parent / "run.sh"
 
@@ -47,9 +50,12 @@ class RunParallelTest(unittest.TestCase):
         self.assertIn("::group::b (exit 0, ", result.stdout)
 
     def test_output_without_trailing_newline_closes_group(self) -> None:
-        result = run("bare=printf no-newline\n")
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("no-newline\n::endgroup::\n", result.stdout)
+        for output, expected in (("last", "last\n"), (r"last\n", "last\n"), (r"last\0", "last\0\n"), ("", "")):
+            with self.subTest(output=output):
+                result = run(f"bare=printf '{output}'\n")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(result.stdout.partition("\n")[2], expected + "::endgroup::\n")
 
     def test_lane_without_result_fails(self) -> None:
         # The killed lane never writes its status; the passing lane before it must not lend it exit 0.
@@ -62,7 +68,11 @@ class RunParallelTest(unittest.TestCase):
         for reader in ("cat", "tail"):
             with self.subTest(reader=reader), tempfile.TemporaryDirectory() as scratch:
                 stub = Path(scratch) / reader
-                stub.write_text('#!/bin/sh\ncase "$*" in */0.log) exit 1;; esac\nexec /usr/bin/' + reader + ' "$@"\n')
+                original = shutil.which(reader)
+                assert original is not None
+                stub.write_text(
+                    '#!/bin/sh\ncase "$*" in */0.log) exit 1;; esac\nexec ' + shlex.quote(original) + ' "$@"\n'
+                )
                 stub.chmod(0o755)
                 result = run("bad=echo first\nok=echo second", Path(scratch))
                 self.assertEqual(result.returncode, 1, result.stdout)
@@ -83,6 +93,26 @@ class RunParallelTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("::error title=bad failed::exit unknown", result.stdout)
             self.assertIn("second", result.stdout)
+
+    def test_incomplete_result_fails_passing_lane(self) -> None:
+        for record in ("0", "0\n", "0 1"):
+            with self.subTest(record=record), tempfile.TemporaryDirectory() as scratch:
+                bash_env = Path(scratch) / "bash-env"
+                # Replace only the first lane's result write, before the collector opens the file.
+                bash_env.write_text(
+                    "echo() {\n"
+                    "  if [[ ${i:-} == 0 && $1 =~ ^0[[:space:]][0-9]+$ ]]; then\n"
+                    f'    printf "%s" {shlex.quote(record)}\n'
+                    "  else\n"
+                    '    builtin echo "$@"\n'
+                    "  fi\n"
+                    "}\n"
+                )
+                with patch.dict(os.environ, {"BASH_ENV": str(bash_env)}):
+                    result = run("bad=echo first\nok=echo second")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("::error title=bad failed::exit unknown", result.stdout)
+                self.assertIn("second", result.stdout)
 
     def test_blank_and_comment_lines_ignored(self) -> None:
         result = run("\n# a comment\n   \n  # indented comment\nonly=echo hi\n")
