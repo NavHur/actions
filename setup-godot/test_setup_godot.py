@@ -116,9 +116,7 @@ class SetupGodotTest(unittest.TestCase):
             self.assertIn("FAILED", result.stdout)
             self.assertFalse((cwd / "godot-bin" / "godot").exists())
 
-    def guard_install(
-        self, cwd: Path, pinned_digest: str | None = None
-    ) -> subprocess.CompletedProcess[str]:
+    def guard_install(self, cwd: Path, pinned_digest: str | None = None) -> subprocess.CompletedProcess[str]:
         fixture = cwd / "fixture.tar.gz"
         with tarfile.open(fixture, "w:gz") as archive:
             info = tarfile.TarInfo("godot-guard")
