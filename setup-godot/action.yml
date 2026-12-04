@@ -3,16 +3,12 @@ description: >-
   Install Godot (cached), godot-guard, and restore a Godot project's import
   cache, on Linux x86_64 or arm64. Run from the checkout's root, after
   actions/checkout. Save on a miss: run actions/cache/save with
-  import-cache-key when import-cache-key != '' && import-cache-hit != 'true'.
+  import-cache-key and the same two-line path (.godot, then **/*.import) when
+  import-cache-key != '' && import-cache-hit != 'true'.
 inputs:
   godot-version:
     description: The Godot release, as godotengine/godot-builds tags it.
     default: "4.7.1-stable"
-  godot-guard-version:
-    description: >-
-      The godot-guard release, without its leading v. Empty takes the one
-      pinned in complexity/binaries.json; any other must match that pin.
-    default: ""
   install-godot:
     description: "'false' installs only godot-guard, for checks that need no engine."
     default: "true"
@@ -79,18 +75,13 @@ runs:
       run: echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
     - shell: bash
       env:
-        VERSION: ${{ inputs.godot-guard-version }}
         TARGET: ${{ steps.arch.outputs.target }}
         BINARIES: ${{ github.action_path }}/../complexity/binaries.json
       run: |
         pinned=$(python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["binaries"]["godot-guard"]
         print(e["tag"][1:], e["sha256"][sys.argv[2]])' "$BINARIES" "$TARGET")
         read -r pinned_version expected <<<"$pinned"
-        VERSION=${VERSION:-$pinned_version}
-        if [[ $VERSION != "$pinned_version" ]]; then
-          echo "::error title=setup-godot::godot-guard $VERSION is not the version pinned in complexity/binaries.json"
-          exit 1
-        fi
+        VERSION=$pinned_version
         asset="godot-guard-$TARGET.tar.gz"
         curl -sSfL --retry 3 -o "$RUNNER_TEMP/$asset" \
           "https://github.com/NavHur/godot-guard/releases/download/v$VERSION/$asset"
@@ -100,6 +91,7 @@ runs:
         chmod +x .venv/bin/godot-guard
         rm "$RUNNER_TEMP/$asset"
         echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+    # Pins asset mtimes and computes the key only; the empty state directory keeps it from restoring.
     - id: import-key
       if: inputs.install-godot == 'true' && inputs.restore-import-cache == 'true'
       shell: bash

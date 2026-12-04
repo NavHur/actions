@@ -64,7 +64,10 @@ for i in "${!names[@]}"; do
   fi
   echo "::endgroup::"
   if [[ $status != 0 ]]; then
-    echo "::error title=${names[$i]} failed::exit $status; expand its group above for the output"
+    title=${names[$i]}
+    title=${title//%/%25}; title=${title//$'\r'/%0D}; title=${title//$'\n'/%0A}
+    title=${title//:/%3A}; title=${title//,/%2C}
+    echo "::error title=$title failed::exit $status; expand its group above for the output"
     failed=1
   fi
 done

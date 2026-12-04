@@ -1,5 +1,6 @@
 name: Test
-# The full suite on pull requests ready for review (drafts skip) and on each push to main, after which Tag runs. No scheduled runs.
+# The full suite on pull requests ready for review (drafts skip) and on each push to main, after which Tag runs.
+# No scheduled runs.
 on:
   push:
     branches: [main]

@@ -6,10 +6,9 @@ Pin an action to a commit SHA with its version as a comment, and let
 Dependabot's `github-actions` updates bump it. Dependabot only moves SHA
 pins toward semver tags, so a pin with a `# main` comment would never update.
 Once a push to `main` passes the full Test suite (pull requests ready for
-review run it too; drafts skip it), `.github/workflows/tag.yml` tags the pushed commit with the
-next patch of the highest stable `vX.Y.Z` tag; a commit whose Test a newer
-push cancelled is left untagged. Major bumps are
-manual. Commits bearing a `v[0-9]*` tag are skipped; prerelease and mirrored
+review run it too; drafts skip it), `.github/workflows/tag.yml` tags the
+pushed commit with the next patch of the highest stable `vX.Y.Z` tag; a commit
+whose Test a newer push cancelled is left untagged. Major bumps are manual. Commits bearing a `v[0-9]*` tag are skipped; prerelease and mirrored
 `pbp-complexity-*` tags are not bump sources. Up to 100 pending runs wait
 without replacing one another; additional runs are canceled if the queue
 is full. Queue order can differ from push order: an untagged run fails
@@ -76,7 +75,8 @@ older code.
   `godot-guard` pinned in `complexity/binaries.json`, on `PATH`, then the
   import cache restored. `install-godot: 'false'` installs only
   `godot-guard`. Pass the `import-cache-key` output to `actions/cache/save`
-  when `import-cache-key != '' && import-cache-hit != 'true'`. A skipped restore
+  with the same `path` (`.godot` and `**/*.import`, one per line) when
+  `import-cache-key != '' && import-cache-hit != 'true'`. A skipped restore
   leaves the key empty.
 
 `file-size/file_size.py`, `complexity/binaries.py`, `complexity/skill/` and the

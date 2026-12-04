@@ -59,7 +59,6 @@ class SetupGodotTest(unittest.TestCase):
             defaults,
             {
                 "godot-version": "4.7.1-stable",
-                "godot-guard-version": "",
                 "install-godot": "true",
                 "restore-import-cache": "true",
             },
@@ -118,7 +117,7 @@ class SetupGodotTest(unittest.TestCase):
             self.assertFalse((cwd / "godot-bin" / "godot").exists())
 
     def guard_install(
-        self, cwd: Path, version: str, pinned_digest: str | None = None
+        self, cwd: Path, pinned_digest: str | None = None
     ) -> subprocess.CompletedProcess[str]:
         fixture = cwd / "fixture.tar.gz"
         with tarfile.open(fixture, "w:gz") as archive:
@@ -129,13 +128,13 @@ class SetupGodotTest(unittest.TestCase):
         binaries = cwd / "binaries.json"
         digest = pinned_digest or sha256(fixture)
         binaries.write_text(json.dumps({"binaries": {"godot-guard": {"tag": "v9.8.7", "sha256": {target: digest}}}}))
-        env = {"VERSION": version, "TARGET": target, "BINARIES": str(binaries), "FIXTURE": str(fixture)}
+        env = {"TARGET": target, "BINARIES": str(binaries), "FIXTURE": str(fixture)}
         return run_step(self.step_running("godot-guard-$TARGET"), cwd, env)
 
     def test_guard_default_version_comes_from_binaries_json(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             cwd = Path(scratch)
-            result = self.guard_install(cwd, "")
+            result = self.guard_install(cwd)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(os.access(cwd / ".venv" / "bin" / "godot-guard", os.X_OK))
             self.assertEqual(
@@ -143,20 +142,10 @@ class SetupGodotTest(unittest.TestCase):
                 "https://github.com/NavHur/godot-guard/releases/download/v9.8.7/godot-guard-x86_64-unknown-linux-gnu.tar.gz",
             )
 
-    def test_guard_explicit_pinned_version_installs(self) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
-            self.assertEqual(self.guard_install(Path(scratch), "9.8.7").returncode, 0)
-
-    def test_guard_unpinned_version_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
-            result = self.guard_install(Path(scratch), "0.6.0")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("is not the version pinned", result.stdout)
-
     def test_guard_mismatched_checksum_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             cwd = Path(scratch)
-            result = self.guard_install(cwd, "", pinned_digest="0" * 64)
+            result = self.guard_install(cwd, pinned_digest="0" * 64)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("FAILED", result.stdout)
             self.assertFalse((cwd / ".venv" / "bin" / "godot-guard").exists())

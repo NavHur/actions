@@ -114,6 +114,10 @@ class RunParallelTest(unittest.TestCase):
                 self.assertIn("::error title=bad failed::exit unknown", result.stdout)
                 self.assertIn("second", result.stdout)
 
+    def test_lane_name_is_escaped_in_annotation_title(self) -> None:
+        result = run("a,b:c=exit 3")
+        self.assertIn("::error title=a%2Cb%3Ac failed::exit 3;", result.stdout)
+
     def test_blank_and_comment_lines_ignored(self) -> None:
         result = run("\n# a comment\n   \n  # indented comment\nonly=echo hi\n")
         self.assertEqual(result.returncode, 0, result.stdout)
