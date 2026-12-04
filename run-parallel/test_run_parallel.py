@@ -35,10 +35,26 @@ class RunParallelTest(unittest.TestCase):
         self.assertIn("::group::slow (exit 0, ", result.stdout)
 
     def test_lanes_run_in_parallel(self) -> None:
-        result = run("a=sleep 2\nb=sleep 2\nc=sleep 2\n")
-        self.assertEqual(result.returncode, 0)
-        for name in "abc":
-            self.assertRegex(result.stdout, rf"::group::{name} \(exit 0, [23]s\)")
+        # Each lane waits for the other's marker: run one after the other, the first lane gives up and fails.
+        with tempfile.TemporaryDirectory() as scratch:
+            a, b = Path(scratch) / "a", Path(scratch) / "b"
+            wait_for = "for _ in $(seq 100); do [ -e {} ] && exit 0; sleep 0.05; done; exit 1"
+            result = run(f"a=touch {a}; {wait_for.format(b)}\nb=touch {b}; {wait_for.format(a)}\n")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("::group::a (exit 0, ", result.stdout)
+        self.assertIn("::group::b (exit 0, ", result.stdout)
+
+    def test_output_without_trailing_newline_closes_group(self) -> None:
+        result = run("bare=printf no-newline\n")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("no-newline\n::endgroup::\n", result.stdout)
+
+    def test_lane_without_result_fails(self) -> None:
+        # The killed lane never writes its status; the passing lane before it must not lend it exit 0.
+        result = run("ok=true\ndies=kill -9 $PPID\n")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("::group::dies (exit unknown, lane exited 137 without a result", result.stdout)
+        self.assertIn("::error title=dies failed::", result.stdout)
 
     def test_blank_and_comment_lines_ignored(self) -> None:
         result = run("\n# a comment\n   \n  # indented comment\nonly=echo hi\n")

@@ -2,14 +2,17 @@ name: setup-godot
 description: >-
   Install Godot (cached), godot-guard, and restore a Godot project's import
   cache, on Linux x86_64 or arm64. Run from the checkout's root, after
-  actions/checkout. Pass import-cache-key to actions/cache/save on a miss.
+  actions/checkout. Save on a miss: run actions/cache/save with
+  import-cache-key when import-cache-key != '' && import-cache-hit != 'true'.
 inputs:
   godot-version:
     description: The Godot release, as godotengine/godot-builds tags it.
     default: "4.7.1-stable"
   godot-guard-version:
-    description: The godot-guard release, without its leading v.
-    default: "0.7.1"
+    description: >-
+      The godot-guard release, without its leading v. Empty takes the one
+      pinned in complexity/binaries.json; any other must match that pin.
+    default: ""
   install-godot:
     description: "'false' installs only godot-guard, for checks that need no engine."
     default: "true"
@@ -18,10 +21,14 @@ inputs:
     default: "true"
 outputs:
   import-cache-hit:
-    description: "'true' when the import cache was restored"
+    description: >-
+      'true' when the import cache was restored. Also 'false' when the restore
+      was skipped, so check import-cache-key != '' before saving on a miss.
     value: ${{ steps.import-cache.outputs.cache-hit == 'true' && 'true' || 'false' }}
   import-cache-key:
-    description: The import cache's key, for actions/cache/save after the job's work.
+    description: >-
+      The import cache's key, for actions/cache/save after the job's work;
+      empty when install-godot or restore-import-cache is 'false'.
     value: ${{ steps.import-key.outputs.key }}
 runs:
   using: composite
@@ -76,9 +83,11 @@ runs:
         TARGET: ${{ steps.arch.outputs.target }}
         BINARIES: ${{ github.action_path }}/../complexity/binaries.json
       run: |
-        expected=$(python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["binaries"]["godot-guard"]
-        print(e["sha256"][sys.argv[3]] if e["tag"] == "v" + sys.argv[2] else "")' "$BINARIES" "$VERSION" "$TARGET")
-        if [[ -z $expected ]]; then
+        pinned=$(python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["binaries"]["godot-guard"]
+        print(e["tag"][1:], e["sha256"][sys.argv[2]])' "$BINARIES" "$TARGET")
+        read -r pinned_version expected <<<"$pinned"
+        VERSION=${VERSION:-$pinned_version}
+        if [[ $VERSION != "$pinned_version" ]]; then
           echo "::error title=setup-godot::godot-guard $VERSION is not the version pinned in complexity/binaries.json"
           exit 1
         fi

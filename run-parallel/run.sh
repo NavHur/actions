@@ -4,7 +4,10 @@
 # failed, 2 when $COMMANDS is malformed or empty.
 set -uo pipefail
 
-scratch=$(mktemp -d)
+if ! scratch=$(mktemp -d); then
+  echo "::error title=run-parallel::could not create a scratch directory"
+  exit 2
+fi
 trap 'rm -rf "$scratch"' EXIT
 
 names=()
@@ -25,6 +28,7 @@ if ((${#names[@]} == 0)); then
   exit 2
 fi
 
+pids=()
 for i in "${!names[@]}"; do
   (
     start=$SECONDS
@@ -32,16 +36,30 @@ for i in "${!names[@]}"; do
     status=$?
     echo "$status $((SECONDS - start))" >"$scratch/$i.status"
   ) &
+  pids+=("$!")
 done
-wait
 
+# A lane whose subshell died, or whose status file is missing or garbled, failed: nothing proves it passed.
 failed=0
 for i in "${!names[@]}"; do
-  read -r status elapsed <"$scratch/$i.status"
+  wait "${pids[$i]}"
+  lane_exit=$?
+  status=""
+  elapsed="?"
+  read -r status elapsed 2>/dev/null <"$scratch/$i.status"
+  if ((lane_exit != 0)) || [[ ! $status =~ ^[0-9]+$ ]]; then
+    status="unknown, lane exited $lane_exit without a result"
+  fi
   echo "::group::${names[$i]} (exit $status, ${elapsed}s)"
-  cat "$scratch/$i.log"
+  if [[ -f $scratch/$i.log ]]; then
+    cat "$scratch/$i.log"
+    # ::endgroup:: is only a workflow command at the start of a line.
+    [[ -n $(tail -c 1 "$scratch/$i.log") ]] && echo
+  else
+    echo "(no log)"
+  fi
   echo "::endgroup::"
-  if ((status != 0)); then
+  if [[ $status != 0 ]]; then
     echo "::error title=${names[$i]} failed::exit $status; expand its group above for the output"
     failed=1
   fi

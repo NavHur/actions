@@ -5,8 +5,8 @@ Composite GitHub Actions shared by NavHur's repositories.
 Pin an action to a commit SHA with its version as a comment, and let
 Dependabot's `github-actions` updates bump it. Dependabot only moves SHA
 pins toward semver tags, so a pin with a `# main` comment would never update.
-Once a push to `main` passes the full Test suite (pull requests run only
-checks too), `.github/workflows/tag.yml` tags the pushed commit with the
+Once a push to `main` passes the full Test suite (pull requests ready for
+review run it too; drafts skip it), `.github/workflows/tag.yml` tags the pushed commit with the
 next patch of the highest stable `vX.Y.Z` tag; a commit whose Test a newer
 push cancelled is left untagged. Major bumps are
 manual. Commits bearing a `v[0-9]*` tag are skipped; prerelease and mirrored
@@ -87,6 +87,7 @@ mirrored here from fleet's, so public and private CI can download them.
 ## Development
 
 `make format` (ruff format at 120 columns), `make lint` (ruff check), `make typecheck` (ty check) and `make test`
-(the five unittest suites; `complexity` and `checks` need `GH_TOKEN`) are the gate's steps, and CI runs them. `make hooks` points Git at `.githooks/`: a staged-only ruff check before each
+(the eight unittest suites; `complexity` and `checks` need `GH_TOKEN`, and `setup-vp-ci` and `setup-godot` need
+PyYAML, `pip install pyyaml`) are the gate's steps, and CI runs them. `make hooks` points Git at `.githooks/`: a staged-only ruff check before each
 commit and the full gate before each push. The
 copies of fleet's code are left out of the formatter and of ty, so their findings are fixed in fleet.
