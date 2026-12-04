@@ -47,6 +47,11 @@ class NestedConditionalTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_latin1_coding_cookie_with_non_ascii_passes(self) -> None:
+        result = run(b"# coding: latin-1; caf\xe9\nx = 1 if a else 2\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_default_mode_checks_tracked_python_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)

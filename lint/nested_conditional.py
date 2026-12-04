@@ -11,7 +11,6 @@ import ast
 import os
 import subprocess
 import sys
-import tokenize
 
 
 class NestedConditionals(ast.NodeVisitor):
@@ -29,7 +28,7 @@ class NestedConditionals(ast.NodeVisitor):
         self.depth -= 1
 
 
-def nested_conditionals(source: str, filename: str) -> list[str]:
+def nested_conditionals(source: bytes, filename: str) -> list[str]:
     """One `file:line:col` message per conditional expression nested inside another."""
     visitor = NestedConditionals()
     visitor.visit(ast.parse(source, filename))
@@ -48,7 +47,7 @@ def tracked_python_files() -> list[str]:
 def main(argv: list[str]) -> int:
     messages = []
     for path in argv or tracked_python_files():
-        with tokenize.open(path) as file:
+        with open(path, "rb") as file:
             messages += nested_conditionals(file.read(), path)
     for message in messages:
         print(message)
