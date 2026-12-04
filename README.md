@@ -5,11 +5,10 @@ Composite GitHub Actions shared by NavHur's repositories.
 Pin an action to a commit SHA with its version as a comment, and let
 Dependabot's `github-actions` updates bump it. Dependabot only moves SHA
 pins toward semver tags, so a pin with a `# main` comment would never update.
-Once a push to `main` passes the full Test suite (pull requests run only
-light checks), `.github/workflows/tag.yml` tags the pushed commit with the
-next patch of the highest stable `vX.Y.Z` tag; a commit whose Test a newer
-push cancelled is left untagged. Major bumps are
-manual. Commits bearing a `v[0-9]*` tag are skipped; prerelease and mirrored
+Once a push to `main` passes the full Test suite (pull requests ready for
+review run it too; drafts skip it), `.github/workflows/tag.yml` tags the
+pushed commit with the next patch of the highest stable `vX.Y.Z` tag; a commit
+whose Test a newer push cancelled is left untagged. Major bumps are manual. Commits bearing a `v[0-9]*` tag are skipped; prerelease and mirrored
 `pbp-complexity-*` tags are not bump sources. Up to 100 pending runs wait
 without replacing one another; additional runs are canceled if the queue
 is full. Queue order can differ from push order: an untagged run fails
@@ -62,6 +61,24 @@ older code.
 - `ci-cache`: runner-local CI state for self-hosted runners. Inputs `command`
   (`passed-check`, `passed-record`, `godot-restore`, `godot-save`) and `key`.
 
+- `run-parallel`: run `name=command` lines (input `commands`) at once, wait
+  for all of them, print each in its own log group with its exit status and
+  time, annotate each failure, and fail when any lane did.
+
+- `setup-vp-ci`: `voidzero-dev/setup-vp` plus `vp install --frozen-lockfile`
+  in `working-directory`. `cache` defaults to `'false'` for Blacksmith; public
+  GitHub-hosted repositories pass `'true'`. `expose-cache-runtime: 'true'`
+  serves `@useblacksmith/vitest`; `install-playwright: 'true'` installs the
+  cached chromium headless shell for the project's `@playwright/test`.
+
+- `setup-godot`: Godot (checksummed and cached, x86_64 or arm64) and the
+  `godot-guard` pinned in `complexity/binaries.json`, on `PATH`, then the
+  import cache restored. `install-godot: 'false'` installs only
+  `godot-guard`. Pass the `import-cache-key` output to `actions/cache/save`
+  with the same `path` (`.godot` and `**/*.import`, one per line) when
+  `import-cache-key != '' && import-cache-hit != 'true'`. A skipped restore
+  leaves the key empty.
+
 `file-size/file_size.py`, `complexity/binaries.py`, `complexity/skill/` and the
 pins in `complexity/binaries.json` are copies of NavHur/fleet's, written by its
 `lib/actions-copy/actions_copies.py`. Fleet's CI fails when they differ, so
@@ -70,6 +87,16 @@ mirrored here from fleet's, so public and private CI can download them.
 
 ## Development
 
-`make format` (ruff format at 120 columns), `make lint` (ruff check), `make typecheck` (ty check) and `make test`
-(the five unittest suites; `complexity` and `checks` need `GH_TOKEN`) are the gate's steps, and CI runs them. The
-copies of fleet's code are left out of the formatter and of ty, so their findings are fixed in fleet.
+`make format` (ruff format at 120 columns), `make lint` (ruff check),
+`make typecheck` (ty check) and `make test` are the gate's steps, and CI runs
+them. The `complexity` and `checks` suites need `GH_TOKEN`. Install PyYAML
+with `python3 -m pip install pyyaml==6.0.3` in the environment running
+`make test`.
+
+The Godot fixture tests need Bash 4+ and GNU sha256sum. On macOS, run
+`brew install bash coreutils` and put `$(brew --prefix)/bin` before system
+tools on PATH.
+
+`make hooks` points Git at `.githooks/`: a staged-only ruff check before each
+commit and the full gate before each push. The copies of fleet's code are
+left out of the formatter and of ty, so their findings are fixed in fleet.

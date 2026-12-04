@@ -1,0 +1,19 @@
+name: run-parallel
+description: >-
+  Run named shell commands in parallel, wait for every one (never fail-fast),
+  print each lane's output in its own log group, annotate each failure, and
+  fail when any lane failed.
+inputs:
+  commands:
+    description: >-
+      One lane per line, `name=shell command`. Blank lines and lines starting
+      with `#` are ignored.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        COMMANDS: ${{ inputs.commands }}
+        RUN: ${{ github.action_path }}/run.sh
+      run: bash "$RUN"

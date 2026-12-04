@@ -1,5 +1,5 @@
 # The gate's steps, run by fleet's pre-commit skill. CI runs the same ones.
-.PHONY: format lint typecheck test
+.PHONY: format lint typecheck test hooks
 
 format:
 	ruff format .
@@ -18,3 +18,11 @@ test:
 	python3 -m unittest discover -s complexity -p "test_*.py"
 	python3 -m unittest discover -s checks -p "test_*.py"
 	python3 -m unittest discover -s tag -p "test_*.py"
+	python3 -m unittest discover -s run-parallel -p "test_*.py"
+	python3 -m unittest discover -s setup-vp-ci -p "test_*.py"
+	python3 -m unittest discover -s setup-godot -p "test_*.py"
+	python3 -m unittest discover -s hooks -p "test_*.py"
+
+# Use .githooks: a staged-only ruff check before each commit, the full gate before each push.
+hooks:
+	git config core.hooksPath .githooks

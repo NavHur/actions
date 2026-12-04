@@ -1,0 +1,76 @@
+name: setup-vp-ci
+description: >-
+  Set up Vite+ (vp) and install a project's dependencies the same way across
+  NavHur repositories, optionally exposing the Actions cache runtime for
+  @useblacksmith/vitest and installing Playwright's headless Chromium.
+inputs:
+  vp-version:
+    description: The vp version for voidzero-dev/setup-vp; empty takes its default.
+    default: ""
+  node-version:
+    description: The Node.js version; empty takes setup-vp's default.
+    default: ""
+  node-version-file:
+    description: A file naming the Node.js version, such as .nvmrc or package.json.
+    default: ""
+  working-directory:
+    description: The directory holding the project's package.json and lockfile.
+    default: "."
+  cache:
+    description: >-
+      'true' caches dependencies with actions/cache. Blacksmith runners keep
+      their own cache, so the default is 'false'; public GitHub-hosted
+      repositories pass 'true'.
+    default: "false"
+  cache-toolchain:
+    description: "'true' caches the vp toolchain."
+    default: "true"
+  install-args:
+    description: Arguments to vp install.
+    default: "--frozen-lockfile"
+  expose-cache-runtime:
+    description: "'true' exposes the Actions cache runtime, which @useblacksmith/vitest needs."
+    default: "false"
+  install-playwright:
+    description: >-
+      'true' installs the chromium headless shell for the project's
+      @playwright/test version, cached in ~/.cache/ms-playwright.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+      with:
+        version: ${{ inputs.vp-version }}
+        node-version: ${{ inputs.node-version }}
+        node-version-file: ${{ inputs.node-version-file }}
+        working-directory: ${{ inputs.working-directory }}
+        cache: ${{ inputs.cache }}
+        cache-toolchain: ${{ inputs.cache-toolchain }}
+        run-install: false
+    - if: inputs.expose-cache-runtime == 'true'
+      uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INSTALL_ARGS: ${{ inputs.install-args }}
+      # INSTALL_ARGS is split on purpose: it holds several arguments.
+      run: vp install $INSTALL_ARGS
+    - id: playwright
+      if: inputs.install-playwright == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        version=$(node -p "require('./node_modules/@playwright/test/package.json').version")
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - id: playwright-cache
+      if: inputs.install-playwright == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
+    # ARM64 runners lack the browser's system libraries even when the browser itself was cached.
+    - if: inputs.install-playwright == 'true' && (runner.arch == 'ARM64' || steps.playwright-cache.outputs.cache-hit != 'true')
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: vp exec playwright install --with-deps --only-shell chromium
