@@ -1,0 +1,109 @@
+name: setup-godot
+description: >-
+  Install Godot (cached), godot-guard, and restore a Godot project's import
+  cache, on Linux x86_64 or arm64. Run from the checkout's root, after
+  actions/checkout. Pass import-cache-key to actions/cache/save on a miss.
+inputs:
+  godot-version:
+    description: The Godot release, as godotengine/godot-builds tags it.
+    default: "4.7.1-stable"
+  godot-guard-version:
+    description: The godot-guard release, without its leading v.
+    default: "0.7.1"
+  install-godot:
+    description: "'false' installs only godot-guard, for checks that need no engine."
+    default: "true"
+  restore-import-cache:
+    description: "'true' restores .godot and *.import; runs only when install-godot is 'true'."
+    default: "true"
+outputs:
+  import-cache-hit:
+    description: "'true' when the import cache was restored"
+    value: ${{ steps.import-cache.outputs.cache-hit == 'true' && 'true' || 'false' }}
+  import-cache-key:
+    description: The import cache's key, for actions/cache/save after the job's work.
+    value: ${{ steps.import-key.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - id: arch
+      shell: bash
+      env:
+        ARCH: ${{ runner.arch }}
+      run: |
+        case "$ARCH" in
+          ARM64) echo "godot=arm64" >> "$GITHUB_OUTPUT"; echo "target=aarch64-unknown-linux-gnu" >> "$GITHUB_OUTPUT" ;;
+          X64) echo "godot=x86_64" >> "$GITHUB_OUTPUT"; echo "target=x86_64-unknown-linux-gnu" >> "$GITHUB_OUTPUT" ;;
+          *) echo "::error title=setup-godot::unsupported runner.arch $ARCH"; exit 1 ;;
+        esac
+    - id: godot-cache
+      if: inputs.install-godot == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/godot-bin
+        key: godot-bin-${{ runner.os }}-${{ runner.arch }}-${{ inputs.godot-version }}
+    - if: inputs.install-godot == 'true' && steps.godot-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.godot-version }}
+        GODOT_ARCH: ${{ steps.arch.outputs.godot }}
+        DEST: ${{ runner.temp }}/godot-bin
+      run: |
+        declare -A sums=(
+          [4.7.1-stable/x86_64]=c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba
+          [4.7.1-stable/arm64]=8f527179cd4ae58b402fa265fe817dc505e5b6b14574f309efe57113be562ac1
+        )
+        expected=${sums[$VERSION/$GODOT_ARCH]:-}
+        if [[ -z $expected ]]; then
+          echo "::error title=setup-godot::no checksum for Godot $VERSION $GODOT_ARCH; add it to setup-godot"
+          exit 1
+        fi
+        zip="Godot_v${VERSION}_linux.${GODOT_ARCH}.zip"
+        curl -sSfL --retry 3 -o "$RUNNER_TEMP/$zip" \
+          "https://github.com/godotengine/godot-builds/releases/download/$VERSION/$zip"
+        echo "$expected  $RUNNER_TEMP/$zip" | sha256sum -c -
+        mkdir -p "$DEST"
+        unzip -q -o "$RUNNER_TEMP/$zip" -d "$DEST"
+        mv "$DEST/Godot_v${VERSION}_linux.${GODOT_ARCH}" "$DEST/godot"
+        chmod +x "$DEST/godot"
+        rm "$RUNNER_TEMP/$zip"
+    - if: inputs.install-godot == 'true'
+      shell: bash
+      run: echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.godot-guard-version }}
+        TARGET: ${{ steps.arch.outputs.target }}
+        BINARIES: ${{ github.action_path }}/../complexity/binaries.json
+      run: |
+        expected=$(python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["binaries"]["godot-guard"]
+        print(e["sha256"][sys.argv[3]] if e["tag"] == "v" + sys.argv[2] else "")' "$BINARIES" "$VERSION" "$TARGET")
+        if [[ -z $expected ]]; then
+          echo "::error title=setup-godot::godot-guard $VERSION is not the version pinned in complexity/binaries.json"
+          exit 1
+        fi
+        asset="godot-guard-$TARGET.tar.gz"
+        curl -sSfL --retry 3 -o "$RUNNER_TEMP/$asset" \
+          "https://github.com/NavHur/godot-guard/releases/download/v$VERSION/$asset"
+        echo "$expected  $RUNNER_TEMP/$asset" | sha256sum -c -
+        mkdir -p .venv/bin
+        tar -xzf "$RUNNER_TEMP/$asset" -C .venv/bin godot-guard
+        chmod +x .venv/bin/godot-guard
+        rm "$RUNNER_TEMP/$asset"
+        echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+    - id: import-key
+      if: inputs.install-godot == 'true' && inputs.restore-import-cache == 'true'
+      shell: bash
+      env:
+        CI_CACHE: ${{ github.action_path }}/../ci-cache/ci_cache.py
+        FLEET_CI_STATE: ${{ runner.temp }}/fleet-ci
+        VERSION: ${{ inputs.godot-version }}
+      run: python3 "$CI_CACHE" godot-restore "godot-$VERSION"
+    - id: import-cache
+      if: inputs.install-godot == 'true' && inputs.restore-import-cache == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          .godot
+          **/*.import
+        key: ${{ steps.import-key.outputs.key }}
