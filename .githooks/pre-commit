@@ -17,7 +17,7 @@ check_staged() {
     git show ":$f" | ruff format --force-exclude --check --stdin-filename "$root/$f" - >/dev/null ||
       { echo "ruff format: $f would be reformatted"; failed=1; }
     git show ":$f" | ruff check --force-exclude --quiet --stdin-filename "$root/$f" - || failed=1
-  done <"$list"
+  done <"$list" || return 1
   return "$failed"
 }
 

@@ -46,16 +46,20 @@ for i in "${!names[@]}"; do
   lane_exit=$?
   status=""
   elapsed="?"
-  read -r status elapsed 2>/dev/null <"$scratch/$i.status"
-  if ((lane_exit != 0)) || [[ ! $status =~ ^[0-9]+$ ]]; then
+  if ((lane_exit != 0)) || ! read -r status elapsed 2>/dev/null <"$scratch/$i.status" ||
+    [[ ! $status =~ ^[0-9]+$ || ! $elapsed =~ ^[0-9]+$ ]]; then
     status="unknown, lane exited $lane_exit without a result"
   fi
   echo "::group::${names[$i]} (exit $status, ${elapsed}s)"
   if [[ -f $scratch/$i.log ]]; then
-    cat "$scratch/$i.log"
-    # ::endgroup:: is only a workflow command at the start of a line.
-    [[ -n $(tail -c 1 "$scratch/$i.log") ]] && echo
+    if cat "$scratch/$i.log" && last_byte=$(tail -c 1 "$scratch/$i.log"); then
+      [[ -n $last_byte ]] && echo
+    else
+      status="log read failed"
+      echo
+    fi
   else
+    status="missing log"
     echo "(no log)"
   fi
   echo "::endgroup::"

@@ -76,7 +76,8 @@ older code.
   `godot-guard` pinned in `complexity/binaries.json`, on `PATH`, then the
   import cache restored. `install-godot: 'false'` installs only
   `godot-guard`. Pass the `import-cache-key` output to `actions/cache/save`
-  when `import-cache-hit` is `'false'`.
+  when `import-cache-key != '' && import-cache-hit != 'true'`. A skipped restore
+  leaves the key empty.
 
 `file-size/file_size.py`, `complexity/binaries.py`, `complexity/skill/` and the
 pins in `complexity/binaries.json` are copies of NavHur/fleet's, written by its
@@ -86,8 +87,16 @@ mirrored here from fleet's, so public and private CI can download them.
 
 ## Development
 
-`make format` (ruff format at 120 columns), `make lint` (ruff check), `make typecheck` (ty check) and `make test`
-(the eight unittest suites; `complexity` and `checks` need `GH_TOKEN`, and `setup-vp-ci` and `setup-godot` need
-PyYAML, `pip install pyyaml`) are the gate's steps, and CI runs them. `make hooks` points Git at `.githooks/`: a staged-only ruff check before each
-commit and the full gate before each push. The
-copies of fleet's code are left out of the formatter and of ty, so their findings are fixed in fleet.
+`make format` (ruff format at 120 columns), `make lint` (ruff check),
+`make typecheck` (ty check) and `make test` are the gate's steps, and CI runs
+them. The `complexity` and `checks` suites need `GH_TOKEN`. Install PyYAML
+with `python3 -m pip install pyyaml==6.0.3` in the environment running
+`make test`.
+
+The Godot fixture tests need Bash 4+ and GNU sha256sum. On macOS, run
+`brew install bash coreutils` and put `$(brew --prefix)/bin` before system
+tools on PATH.
+
+`make hooks` points Git at `.githooks/`: a staged-only ruff check before each
+commit and the full gate before each push. The copies of fleet's code are
+left out of the formatter and of ty, so their findings are fixed in fleet.

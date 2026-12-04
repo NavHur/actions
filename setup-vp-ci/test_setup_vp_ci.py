@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -13,10 +14,14 @@ ACTION = Path(__file__).resolve().parent / "action.yml"
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 
 
-# Stub vp and node: vp records its arguments, one call per line; node prints a Playwright version.
+# Stub vp records each argument; node reads the fixture package version.
 STUBS = {
-    "vp": 'echo "$*" >> "$CALLS"\n',
-    "node": "echo 1.58.2\n",
+    "vp": 'printf "%s\\n" "$@" >> "$CALLS"\n',
+    "node": (
+        """[[ $# == 2 && $1 == -p && $2 == "require('./node_modules/@playwright/test/package.json').version" ]] """
+        "|| exit 1\n"
+        """python3 -c 'import json; print(json.load(open("node_modules/@playwright/test/package.json"))["version"])'\n"""
+    ),
 }
 
 
@@ -74,6 +79,7 @@ class SetupVpCiTest(unittest.TestCase):
         setup = self.action["runs"]["steps"][0]
         self.assertTrue(setup["uses"].startswith("voidzero-dev/setup-vp@"))
         self.assertIs(setup["with"]["run-install"], False)
+        self.assertEqual(setup["with"]["working-directory"], "${{ inputs.working-directory }}")
 
     def step_running(self, needle: str) -> dict:
         return next(step for step in self.action["runs"]["steps"] if needle in step.get("run", ""))
@@ -81,30 +87,42 @@ class SetupVpCiTest(unittest.TestCase):
     def test_install_runs_vp_install_with_split_args(self) -> None:
         step = self.step_running("vp install")
         self.assertNotIn("if", step)
+        self.assertEqual(step["working-directory"], "${{ inputs.working-directory }}")
         self.assertEqual(step["env"]["INSTALL_ARGS"], "${{ inputs.install-args }}")
         with tempfile.TemporaryDirectory() as scratch:
             cwd = Path(scratch)
             result = run_step(step["run"], cwd, {"INSTALL_ARGS": "--frozen-lockfile --prefer-offline"})
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((cwd / "calls").read_text(), "install --frozen-lockfile --prefer-offline\n")
+            self.assertEqual((cwd / "calls").read_text(), "install\n--frozen-lockfile\n--prefer-offline\n")
 
     def test_playwright_version_step_reads_installed_version(self) -> None:
         step = self.step_running("@playwright/test")
         self.assertEqual(step["if"], "inputs.install-playwright == 'true'")
+        self.assertEqual(step["working-directory"], "${{ inputs.working-directory }}")
         with tempfile.TemporaryDirectory() as scratch:
             cwd = Path(scratch)
+            package = cwd / "node_modules/@playwright/test/package.json"
+            package.parent.mkdir(parents=True)
+            package.write_text(json.dumps({"version": "1.99.3"}))
             result = run_step(step["run"], cwd, {})
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((cwd / "github_output").read_text(), "version=1.58.2\n")
+            self.assertEqual((cwd / "github_output").read_text(), "version=1.99.3\n")
 
     def test_playwright_installs_chromium_headless_shell(self) -> None:
         step = self.step_running("playwright install")
-        self.assertTrue(step["if"].startswith("inputs.install-playwright == 'true' && "))
+        self.assertEqual(step["working-directory"], "${{ inputs.working-directory }}")
+        self.assertEqual(
+            step["if"],
+            "inputs.install-playwright == 'true' && (runner.arch == 'ARM64' || "
+            "steps.playwright-cache.outputs.cache-hit != 'true')",
+        )
         with tempfile.TemporaryDirectory() as scratch:
             cwd = Path(scratch)
             result = run_step(step["run"], cwd, {})
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((cwd / "calls").read_text(), "exec playwright install --with-deps --only-shell chromium\n")
+            self.assertEqual(
+                (cwd / "calls").read_text(), "exec\nplaywright\ninstall\n--with-deps\n--only-shell\nchromium\n"
+            )
 
 
 if __name__ == "__main__":

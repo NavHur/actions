@@ -21,6 +21,7 @@ test:
 	python3 -m unittest discover -s run-parallel -p "test_*.py"
 	python3 -m unittest discover -s setup-vp-ci -p "test_*.py"
 	python3 -m unittest discover -s setup-godot -p "test_*.py"
+	python3 -m unittest discover -s hooks -p "test_*.py"
 
 # Use .githooks: a staged-only ruff check before each commit, the full gate before each push.
 hooks:

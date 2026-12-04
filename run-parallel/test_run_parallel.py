@@ -9,8 +9,10 @@ from pathlib import Path
 RUN = Path(__file__).resolve().parent / "run.sh"
 
 
-def run(commands: str) -> subprocess.CompletedProcess[str]:
+def run(commands: str, bin_dir: Path | None = None) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "COMMANDS": commands}
+    if bin_dir is not None:
+        env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
     return subprocess.run(["bash", str(RUN)], env=env, capture_output=True, text=True, timeout=60)
 
 
@@ -55,6 +57,32 @@ class RunParallelTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("::group::dies (exit unknown, lane exited 137 without a result", result.stdout)
         self.assertIn("::error title=dies failed::", result.stdout)
+
+    def test_log_reader_failure_fails_lane_and_collects_others(self) -> None:
+        for reader in ("cat", "tail"):
+            with self.subTest(reader=reader), tempfile.TemporaryDirectory() as scratch:
+                stub = Path(scratch) / reader
+                stub.write_text('#!/bin/sh\ncase "$*" in */0.log) exit 1;; esac\nexec /usr/bin/' + reader + ' "$@"\n')
+                stub.chmod(0o755)
+                result = run("bad=echo first\nok=echo second", Path(scratch))
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("::error title=bad failed::exit log read failed", result.stdout)
+                self.assertIn("second", result.stdout)
+                self.assertEqual(result.stdout.count("::endgroup::"), 2)
+
+    def test_unreadable_result_fails_passing_lane(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            lane_dir = root / "lanes"
+            lane_dir.mkdir()
+            (lane_dir / "0.status").symlink_to("/dev/null")
+            stub = root / "mktemp"
+            stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "{lane_dir}"\n')
+            stub.chmod(0o755)
+            result = run("bad=echo first\nok=echo second", root)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("::error title=bad failed::exit unknown", result.stdout)
+            self.assertIn("second", result.stdout)
 
     def test_blank_and_comment_lines_ignored(self) -> None:
         result = run("\n# a comment\n   \n  # indented comment\nonly=echo hi\n")

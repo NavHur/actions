@@ -18,8 +18,8 @@ HERE = Path(__file__).resolve().parent
 ACTION = HERE / "action.yml"
 BINARIES = HERE.parent / "complexity" / "binaries.json"
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
-# Stands in for curl: copies $FIXTURE to the path after -o, whatever the URL.
-STUB_CURL = 'while (($#)); do [[ $1 == -o ]] && { cp "$FIXTURE" "$2"; exit 0; }; shift; done; exit 1\n'
+# Records the release URL and copies the fixture to the requested path.
+STUB_CURL = 'while (($#)); do [[ $1 == -o ]] && { printf "%s\\n" "$3" > "$RUNNER_TEMP/download-url"; exec cp "$FIXTURE" "$2"; }; shift; done; exit 1\n'
 GODOT_SUMS = {
     "x86_64": "c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba",
     "arm64": "8f527179cd4ae58b402fa265fe817dc505e5b6b14574f309efe57113be562ac1",
@@ -114,6 +114,7 @@ class SetupGodotTest(unittest.TestCase):
             cwd = Path(scratch)
             result = self.godot_download(cwd, pin_fixture=False)
             self.assertNotEqual(result.returncode, 0)
+            self.assertIn("FAILED", result.stdout)
             self.assertFalse((cwd / "godot-bin" / "godot").exists())
 
     def guard_install(
@@ -127,7 +128,7 @@ class SetupGodotTest(unittest.TestCase):
         target = "x86_64-unknown-linux-gnu"
         binaries = cwd / "binaries.json"
         digest = pinned_digest or sha256(fixture)
-        binaries.write_text(json.dumps({"binaries": {"godot-guard": {"tag": "v0.7.1", "sha256": {target: digest}}}}))
+        binaries.write_text(json.dumps({"binaries": {"godot-guard": {"tag": "v9.8.7", "sha256": {target: digest}}}}))
         env = {"VERSION": version, "TARGET": target, "BINARIES": str(binaries), "FIXTURE": str(fixture)}
         return run_step(self.step_running("godot-guard-$TARGET"), cwd, env)
 
@@ -137,10 +138,14 @@ class SetupGodotTest(unittest.TestCase):
             result = self.guard_install(cwd, "")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(os.access(cwd / ".venv" / "bin" / "godot-guard", os.X_OK))
+            self.assertEqual(
+                (cwd / "download-url").read_text().strip(),
+                "https://github.com/NavHur/godot-guard/releases/download/v9.8.7/godot-guard-x86_64-unknown-linux-gnu.tar.gz",
+            )
 
     def test_guard_explicit_pinned_version_installs(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
-            self.assertEqual(self.guard_install(Path(scratch), "0.7.1").returncode, 0)
+            self.assertEqual(self.guard_install(Path(scratch), "9.8.7").returncode, 0)
 
     def test_guard_unpinned_version_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
@@ -153,6 +158,7 @@ class SetupGodotTest(unittest.TestCase):
             cwd = Path(scratch)
             result = self.guard_install(cwd, "", pinned_digest="0" * 64)
             self.assertNotEqual(result.returncode, 0)
+            self.assertIn("FAILED", result.stdout)
             self.assertFalse((cwd / ".venv" / "bin" / "godot-guard").exists())
 
     def test_import_cache_only_with_godot(self) -> None:
