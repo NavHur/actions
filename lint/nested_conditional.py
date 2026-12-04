@@ -8,8 +8,10 @@ No ruff rule covers this, so `make lint` runs it next to `ruff check`.
 from __future__ import annotations
 
 import ast
+import os
 import subprocess
 import sys
+import tokenize
 
 
 class NestedConditionals(ast.NodeVisitor):
@@ -39,13 +41,14 @@ def nested_conditionals(source: str, filename: str) -> list[str]:
 
 
 def tracked_python_files() -> list[str]:
-    return subprocess.run(["git", "ls-files", "*.py"], capture_output=True, text=True, check=True).stdout.split()
+    listed = subprocess.run(["git", "ls-files", "-z", "*.py"], capture_output=True, check=True).stdout
+    return [path for path in os.fsdecode(listed).split("\0") if path]
 
 
 def main(argv: list[str]) -> int:
     messages = []
     for path in argv or tracked_python_files():
-        with open(path, encoding="utf-8") as file:
+        with tokenize.open(path) as file:
             messages += nested_conditionals(file.read(), path)
     for message in messages:
         print(message)
