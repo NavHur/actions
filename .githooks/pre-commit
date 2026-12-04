@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Fast staged-only gate: ruff format --check and ruff check on the staged Python files.
+set -euo pipefail
+
+mapfile -d '' files < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.py')
+((${#files[@]} == 0)) && exit 0
+
+run() {
+  if [[ ${HOST_CHECK_ACTIVE:-} != 1 ]] && command -v host-check >/dev/null; then
+    host-check "$@"
+  else
+    "$@"
+  fi
+}
+
+run bash -c 'ruff format --check -- "$@" && ruff check -- "$@"' _ "${files[@]}"
