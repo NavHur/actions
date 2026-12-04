@@ -37,6 +37,15 @@ class NestedConditionalTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(result.stdout.splitlines()), 2)
 
+    def test_lambda_comprehension_and_call_separate_conditionals(self) -> None:
+        source = (
+            b"f = (lambda v: 1 if v else 2) if c else None\n"
+            b"g = [x if x else 0 for x in xs] if xs else []\n"
+            b"h = k(a if b else d) if c else e\n"
+        )
+        result = run(source)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
     def test_utf8_bom_passes(self) -> None:
         result = run(b"\xef\xbb\xbfx = 1 if a else 2\n")
         self.assertEqual(result.returncode, 0, result.stderr)

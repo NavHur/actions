@@ -27,6 +27,14 @@ class NestedConditionals(ast.NodeVisitor):
         self.generic_visit(node)
         self.depth -= 1
 
+    def _fresh_scope(self, node: ast.AST) -> None:
+        """A lambda, comprehension, or call separates conditionals, as in ESLint's `no-nested-ternary`."""
+        outer, self.depth = self.depth, 0
+        self.generic_visit(node)
+        self.depth = outer
+
+    visit_Lambda = visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = visit_Call = _fresh_scope
+
 
 def nested_conditionals(source: bytes, filename: str) -> list[str]:
     """One `file:line:col` message per conditional expression nested inside another."""
