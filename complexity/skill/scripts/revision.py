@@ -56,11 +56,16 @@ def run(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
     return subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False)
 
 
-def changed_files(root: Path, base: str, head: str | None) -> list[str]:
+def changed_paths(root: Path, base: str, head: str | None) -> list[str]:
+    """Every changed or (for the working tree) untracked path outside node_modules, whatever its language."""
     files = git(root, "diff", "--name-only", "--diff-filter=d", "-z", base, *([head] if head else [])).split("\0")
     if head is None:
         files += git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
-    return sorted({f for f in files if f and language_of(f) and "node_modules/" not in f})
+    return sorted({f for f in files if f and "node_modules/" not in f})
+
+
+def changed_files(root: Path, base: str, head: str | None) -> list[str]:
+    return [f for f in changed_paths(root, base, head) if language_of(f)]
 
 
 @dataclass
@@ -176,3 +181,13 @@ def read_file(root: Path, head: str | None, path: str) -> str | None:
         return result.stdout if result.returncode == 0 else None
     target = root / path
     return target.read_text(errors="replace") if target.exists() else None
+
+
+def read_file_bytes(root: Path, head: str | None, path: str) -> bytes | None:
+    if head:
+        result = subprocess.run(["git", "-C", str(root), "show", f"{head}:{path}"], capture_output=True, check=False)
+        return result.stdout if result.returncode == 0 else None
+    try:
+        return (root / path).read_bytes()
+    except OSError:
+        return None
