@@ -58,7 +58,12 @@ class Action(unittest.TestCase):
         self.git("commit", "-qm", f"add {path}")
 
     def run_action(self) -> subprocess.CompletedProcess:
-        env = {**os.environ, "BASE": self.base, "RUNNER_TEMP": str(self.scratch / "runner")}
+        env = {
+            **os.environ,
+            "BASE": self.base,
+            "RUNNER_TEMP": str(self.scratch / "runner"),
+            "TMPDIR": str(self.scratch),
+        }
         return subprocess.run(["bash", str(RUN)], cwd=self.repo, env=env, capture_output=True, text=True)
 
     def test_a_function_at_the_limit_passes(self):
