@@ -40,7 +40,7 @@ class Action(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        self.scratch = Path(scratch.name)
+        self.scratch = Path(scratch.name).resolve()
         self.repo = self.scratch / "repo"
         self.repo.mkdir()
         self.git("init", "-q")
@@ -79,6 +79,15 @@ class Action(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
         self.assertIn("measured with fleet's pbp plugin", result.stdout)
+
+    def test_subdirectory_config_reports_the_function_path(self):
+        (self.repo / "apps/web/src").mkdir(parents=True)
+        self.commit("apps/web/.oxlintrc.json", '{"rules": {"complexity": ["error", {"max": 2}]}}')
+        self.commit("apps/web/src/over.js", JS_OVER_THE_LIMIT)
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("apps/web/src/over.js", result.stdout)
+        self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
 
     def test_no_base_commit_skips(self):
         self.base = "0" * 40
