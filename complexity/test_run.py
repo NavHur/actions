@@ -62,6 +62,7 @@ class Action(unittest.TestCase):
             **os.environ,
             "BASE": self.base,
             "RUNNER_TEMP": str(self.scratch / "runner"),
+            # A resolved temp tree makes oxlint report relative filenames, so the subdirectory test exercises the rewrite.
             "TMPDIR": str(self.scratch),
         }
         return subprocess.run(["bash", str(RUN)], cwd=self.repo, env=env, capture_output=True, text=True)
