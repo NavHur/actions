@@ -229,10 +229,16 @@ def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> list[dict]:
     # when the config has ignorePatterns.
     result = run([str(oxlint), "-c", str(config), "--format", "json", *map(str, files)], config.parent)
     try:
-        return json.loads(result.stdout[result.stdout.find("{"):])["diagnostics"]
+        diagnostics = json.loads(result.stdout[result.stdout.find("{"):])["diagnostics"]
     except (json.JSONDecodeError, KeyError):
         sys.stderr.write(result.stdout + result.stderr)
         sys.exit(f"oxlint did not return JSON (exit {result.returncode}) for config {config}")
+    # oxlint names files relative to its working directory, the config's directory, which is
+    # not the tree root when the config sits in a subdirectory (apps/web): make them absolute.
+    for diagnostic in diagnostics:
+        if diagnostic.get("filename"):
+            diagnostic["filename"] = os.path.normpath(config.parent / diagnostic["filename"])
+    return diagnostics
 
 
 def collect(diagnostics: list[dict], tree: Path) -> dict[tuple[str, int, int], Function]:
