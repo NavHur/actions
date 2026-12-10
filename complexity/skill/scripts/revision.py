@@ -37,17 +37,16 @@ def git(root: Path, *args: str) -> str:
     return git_bytes(root, *args).decode()
 
 
-# An ssh config Host alias such as `github-personal` (one key per GitHub account) stands for github.com.
+# Only literal GitHub hosts count: an ssh config alias such as `github-personal` cannot be told from another server.
 GITHUB_HOST = r"(?:ssh\.)?github\.com"
-SSH_HOST = rf"(?:{GITHUB_HOST}|github-[\w.-]+)"
 GITHUB_ORIGIN = re.compile(
     rf"^(?:(?:https?|git)://(?:[^/@]*@)?{GITHUB_HOST}(?::\d+)?/"
-    rf"|ssh://(?:[^/@]*@)?{SSH_HOST}(?::\d+)?/"
-    rf"|[^/@:]+@{SSH_HOST}:)([^/:]+)/", re.I)
+    rf"|ssh://(?:[^/@]*@)?{GITHUB_HOST}(?::\d+)?/"
+    rf"|[^/@:]+@{GITHUB_HOST}:)([^/:]+)/", re.I)
 
 
 def github_owner(root: Path) -> str | None:
-    """The GitHub owner in origin's URL (https, ssh, scp-style, or a github-* ssh alias), or None."""
+    """The GitHub owner in origin's URL (https, ssh, scp-style), or None."""
     result = subprocess.run(["git", "-C", str(root), "remote", "get-url", "origin"],
                             capture_output=True, text=True, check=False)
     match = GITHUB_ORIGIN.match(result.stdout.strip())
