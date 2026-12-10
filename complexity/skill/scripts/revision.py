@@ -37,9 +37,14 @@ def git(root: Path, *args: str) -> str:
     return git_bytes(root, *args).decode()
 
 
+GITHUB_HOST = r"(?:ssh\.)?github\.com"
+# An ssh config Host alias such as `github-personal` (one key per GitHub account) stands for github.com,
+# so it counts only where ssh resolves the host: ssh:// URLs and scp syntax, which needs its colon.
+SSH_HOST = rf"(?:{GITHUB_HOST}|github-[\w.-]+)"
 GITHUB_ORIGIN = re.compile(
-    r"^(?:(?:https?|ssh|git)://(?:[^/@]*@)?|[^/@:]+@)(?:(?:ssh\.)?github\.com|github-[\w.-]+)(?::\d+)?[:/]([^/:]+)/", re.I)
-# An ssh config Host alias such as `github-personal` (one key per GitHub account) stands for github.com.
+    rf"^(?:(?:https?|git)://(?:[^/@]*@)?{GITHUB_HOST}(?::\d+)?/"
+    rf"|ssh://(?:[^/@]*@)?{SSH_HOST}(?::\d+)?/"
+    rf"|[^/@:]+@{SSH_HOST}:)([^/:]+)/", re.I)
 
 
 def github_owner(root: Path) -> str | None:
