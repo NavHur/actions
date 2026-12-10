@@ -37,17 +37,32 @@ def git(root: Path, *args: str) -> str:
     return git_bytes(root, *args).decode()
 
 
-GITHUB_ORIGIN = re.compile(
-    r"^(?:(?:https?|ssh|git)://(?:[^/@]*@)?|[^/@:]+@)(?:(?:ssh\.)?github\.com|github-[\w.-]+)(?::\d+)?[:/]([^/:]+)/", re.I)
-# An ssh config Host alias such as `github-personal` (one key per GitHub account) stands for github.com.
+GITHUB_HOST = r"(?:ssh\.)?github\.com"
+GITHUB_OR_ALIAS_HOST = rf"(?:{GITHUB_HOST}|github-[\w.-]+)"
+
+
+def origin_pattern(ssh_host: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"^(?:(?:https?|git)://(?:[^/@]*@)?{GITHUB_HOST}(?::\d+)?/"
+        rf"|ssh://(?:[^/@]*@)?{ssh_host}(?::\d+)?/"
+        rf"|[^/@:]+@{ssh_host}:)([^/:]+)/", re.I)
+
+
+def origin_owner(root: Path, pattern: re.Pattern[str]) -> str | None:
+    result = subprocess.run(["git", "-C", str(root), "remote", "get-url", "origin"],
+                            capture_output=True, text=True, check=False)
+    match = pattern.match(result.stdout.strip())
+    return match.group(1) if result.returncode == 0 and match else None
 
 
 def github_owner(root: Path) -> str | None:
-    """The GitHub owner in origin's URL (https, ssh, scp-style, or a github-* ssh alias), or None."""
-    result = subprocess.run(["git", "-C", str(root), "remote", "get-url", "origin"],
-                            capture_output=True, text=True, check=False)
-    match = GITHUB_ORIGIN.match(result.stdout.strip())
-    return match.group(1) if result.returncode == 0 and match else None
+    """Classify the owner for complexity limits, including GitHub SSH account aliases."""
+    return origin_owner(root, origin_pattern(GITHUB_OR_ALIAS_HOST))
+
+
+def literal_github_owner(root: Path) -> str | None:
+    """Classify the owner for hosted CI admission, excluding SSH aliases."""
+    return origin_owner(root, origin_pattern(GITHUB_HOST))
 
 
 def run(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
