@@ -6,6 +6,7 @@ Run from the repository root: python3 -m unittest discover -s complexity -p "tes
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
@@ -85,6 +86,34 @@ class Action(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
         self.assertIn("measured with fleet's pbp plugin", result.stdout)
+
+    def test_js_over_limit_summary_follows_source_order(self):
+        second = JS_OVER_THE_LIMIT.replace("nested", "later")
+        self.commit("a.js", JS_OVER_THE_LIMIT + second)
+        self.commit("b.js", JS_OVER_THE_LIMIT)
+        diagnostics = [
+            {
+                "filename": path,
+                "code": "pbp(cognitive-complexity)",
+                "message": f"Function `{name}` has cognitive complexity 11",
+                "severity": "error",
+                "labels": [{"span": {"offset": offset, "length": length, "line": line}}],
+            }
+            for path, name, offset, length, line in [
+                ("b.js", "nested", 0, len(JS_OVER_THE_LIMIT), 1),
+                ("a.js", "later", len(JS_OVER_THE_LIMIT), len(second), JS_OVER_THE_LIMIT.count("\n") + 1),
+                ("a.js", "nested", 0, len(JS_OVER_THE_LIMIT), 1),
+            ]
+        ]
+        oxlint = self.repo / "node_modules/.bin/oxlint"
+        oxlint.parent.mkdir(parents=True)
+        oxlint.write_text("#!/bin/sh\ncat <<'JSON'\n" + json.dumps({"diagnostics": diagnostics}) + "\nJSON\n")
+        oxlint.chmod(0o755)
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        summary = result.stdout.split("Result:", 1)[1]
+        rows = [line.strip().split(": cognitive", 1)[0] for line in summary.splitlines() if ": cognitive" in line]
+        self.assertEqual(rows, ["a.js:1 nested", "a.js:11 later", "b.js:1 nested"])
 
     def test_subdirectory_config_reports_the_function_path(self):
         (self.repo / "apps/web/src").mkdir(parents=True)

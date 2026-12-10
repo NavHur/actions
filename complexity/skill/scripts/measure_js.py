@@ -353,7 +353,8 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
     found = collect(diagnostics, tree)
     tag_with_oxlint(found, enforced, oxlint, temp_config, tree)
     note_unscored(group, found, label, into.notes)
-    return list(found.values())
+    # oxlint lints files on parallel threads, so its diagnostics arrive in no fixed order: return source order.
+    return [found[key] for key in sorted(found)]
 
 
 def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict | None, oxlint: Path,
