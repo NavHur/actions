@@ -38,7 +38,7 @@ def git(root: Path, *args: str) -> str:
 
 
 GITHUB_HOST = r"(?:ssh\.)?github\.com"
-SSH_ALIAS_HOST = rf"(?:{GITHUB_HOST}|github-[\w.-]+)"
+GITHUB_OR_ALIAS_HOST = rf"(?:{GITHUB_HOST}|github-[\w.-]+)"
 
 
 def origin_pattern(ssh_host: str) -> re.Pattern[str]:
@@ -57,7 +57,7 @@ def origin_owner(root: Path, pattern: re.Pattern[str]) -> str | None:
 
 def github_owner(root: Path) -> str | None:
     """Classify the owner for complexity limits, including GitHub SSH account aliases."""
-    return origin_owner(root, origin_pattern(SSH_ALIAS_HOST))
+    return origin_owner(root, origin_pattern(GITHUB_OR_ALIAS_HOST))
 
 
 def literal_github_owner(root: Path) -> str | None:
