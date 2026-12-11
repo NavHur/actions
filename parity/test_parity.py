@@ -68,12 +68,26 @@ class Analyzers(unittest.TestCase):
 
 class StandaloneMeasurer(unittest.TestCase):
     def test_measures_js_without_a_repository_cognitive_rule(self):
+        self.assert_measures_js()
+
+    def test_measures_js_with_the_canonical_repository_plugin(self):
+        self.assert_measures_js(
+            {
+                "jsPlugins": [str(PLUGIN)],
+                "rules": {"pbp/cognitive-complexity": ["error", {"max": 2}]},
+            }
+        )
+
+    def assert_measures_js(self, config: dict | None = None):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             (repo / "node_modules").symlink_to(OXLINT.parent.parent, target_is_directory=True)
             (repo / "sample.ts").write_text("export function pick(x: boolean) { if (x) return 1; return 0; }\n")
             subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
             subprocess.run(["git", "add", "sample.ts"], cwd=repo, check=True)
+            if config is not None:
+                (repo / ".oxlintrc.json").write_text(json.dumps(config))
+                subprocess.run(["git", "add", ".oxlintrc.json"], cwd=repo, check=True)
             subprocess.run(
                 ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "sample"],
                 cwd=repo,

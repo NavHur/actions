@@ -149,7 +149,7 @@ def measure_config(config: dict, limits: dict[str, int]) -> tuple[dict, dict | N
     }
     if plugins:
         measured["jsPlugins"] = plugins
-    enforced = enforced_config(measured, lint_top, lint_overrides, plugins)
+    enforced = enforced_config(measured, lint_top, lint_overrides, repo_plugins)
     return measured, enforced, plugin_paths, notes
 
 
@@ -202,11 +202,10 @@ def plugins_for_rules(configured: list, names: set[str]) -> list:
     return [p for p in configured if not isinstance(p, dict) or p.get("name") in prefixes]
 
 
-def enforced_config(measured: dict, lint_top: dict, lint_overrides: list, plugins: list) -> dict | None:
+def enforced_config(measured: dict, lint_top: dict, lint_overrides: list, repo_plugins: list) -> dict | None:
     enforced = None
     if lint_top or lint_overrides:
         enforced = {**measured, "rules": lint_top, "overrides": lint_overrides}
-        repo_plugins = [p for p in plugins if p != str(PLUGIN)]
         enforced.pop("jsPlugins", None)
         if repo_plugins:
             enforced["jsPlugins"] = repo_plugins
