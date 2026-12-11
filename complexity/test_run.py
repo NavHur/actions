@@ -273,7 +273,7 @@ class Action(unittest.TestCase):
         (package / "src").mkdir(parents=True)
         revision_entry = package / "src/pbp.mjs"
         revision_entry.write_text(FIXTURE_PLUGIN)
-        (package / "installed").symlink_to("../live", target_is_directory=True)
+        (package / "installed").symlink_to("../live/cache/../modules", target_is_directory=True)
         link = self.repo / PLUGIN_DIR
         link.parent.mkdir(parents=True)
         link.symlink_to("../../../packages/rules", target_is_directory=True)
@@ -281,14 +281,18 @@ class Action(unittest.TestCase):
         self.git("commit", "-qm", "commit the linked plugin package")
         self.base = self.git("rev-parse", "HEAD").strip()
         self.commit("over.js", JS_OVER_THE_LIMIT)
-        live_entry = self.repo / "packages/live/other.mjs"
+        live_install = self.repo / "packages/live"
+        live_entry = live_install / "modules/other.mjs"
+        (live_install / "cache").mkdir(parents=True)
         live_entry.parent.mkdir()
         live_entry.write_text(FIXTURE_PLUGIN.replace('name: "pbp"', 'name: "other"'))
         revision_entry.unlink()
 
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+        self.assertIn(
+            "nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout, result.stderr
+        )
         self.assertFalse(revision_entry.exists())
         live_entry.unlink()
         self.assert_plugin_not_measured(f"{PLUGIN_DIR}/installed is not installed")

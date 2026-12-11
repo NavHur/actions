@@ -7,17 +7,42 @@ from pathlib import Path, PurePosixPath
 
 from revision import git
 
+MAX_SYMLINKS = 40
+
+
+def make_directories_until_link(tree: Path, path: Path) -> Path | None:
+    directory = tree
+    for index, part in enumerate(path.parts):
+        # Consume '..' only after creating the directory it steps out of.
+        directory = Path(os.path.normpath(directory / part))
+        if not directory.is_relative_to(tree):
+            raise ValueError(f"Cannot create {directory} outside the scratch tree")
+        if directory.is_symlink():
+            return (directory.parent / directory.readlink()).joinpath(*path.parts[index + 1:])
+        directory.mkdir(exist_ok=True)
+    return None
+
+
+def make_link_parent(tree: Path, path: Path) -> None:
+    tree = tree.resolve()
+    pending = tree / path
+    for _ in range(MAX_SYMLINKS + 1):
+        link_target = make_directories_until_link(tree, pending.relative_to(tree))
+        if link_target is None:
+            return
+        pending = link_target
+    raise ValueError(f"Too many symlinks in the scratch tree for {path}")
+
 
 def link_into_tree(root: Path, tree: Path, path: Path) -> None:
     source, target = root / path, tree / path
-    if source.exists() and not target.exists():
-        # An archived directory link may point to a target not included in the archive.
-        parent = target.parent.resolve()
-        if not parent.is_relative_to(tree.resolve()):
-            raise ValueError(f"Cannot link {path} outside the scratch tree")
-        parent.mkdir(parents=True, exist_ok=True)
-        target.unlink(missing_ok=True)  # An archived sibling may have included a dangling entrypoint symlink.
-        target.symlink_to(source)
+    if not source.exists() or target.exists():
+        return
+    make_link_parent(tree, path.parent)
+    if not target.parent.is_dir():
+        raise FileNotFoundError(f"Cannot traverse the scratch directory {target.parent}")
+    target.unlink(missing_ok=True)  # An archived sibling may have included a dangling entrypoint symlink.
+    target.symlink_to(source)
 
 
 def link_node_modules(root: Path, tree: Path, config_dir: str) -> None:
@@ -49,8 +74,7 @@ def revision_plugin_dirs(root: Path, head: str, path: str) -> list[str]:
     """Archive the symlinks and linked package directories for a revision-owned module."""
     dirs: list[str] = []
     pending = PurePosixPath(path)
-    max_symlinks = 40
-    for _ in range(max_symlinks + 1):
+    for _ in range(MAX_SYMLINKS + 1):
         entry, mode, remaining = revision_path_entry(root, head, pending)
         dirs.append(str(entry.parent))
         if mode in ("100644", "100755") and not remaining:
