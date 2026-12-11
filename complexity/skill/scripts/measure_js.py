@@ -12,7 +12,7 @@ from measured_function import Function, Measurement
 from revision import git, materialize, read_file, run
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-PLUGIN = SKILL_DIR / "scripts" / "oxlint-plugin" / "pbp.mjs"
+PLUGIN = Path(os.environ.get("PBP_OXLINT_PLUGIN", SKILL_DIR.parent.parent / "oxlint-rules" / "pbp.mjs")).resolve()
 CATEGORIES = ("correctness", "suspicious", "pedantic", "perf", "style", "restriction", "nursery")
 SCORE = re.compile(r"[Cc]omplexity (?:of |from )?(\d+)")
 MAXIMUM = re.compile(r"(?:Maximum allowed is|limit of|to the) (\d+)")
@@ -183,7 +183,7 @@ def add_default_rules(top: dict, names: set[str], notes: list[str]) -> list:
     if not any(name.endswith("cognitive-complexity") for name in names):
         top["pbp/cognitive-complexity"] = ["warn", {"max": 0}]
         plugins.append(str(PLUGIN))
-        notes.append("config has no cognitive-complexity rule; measured with fleet's pbp plugin (whitepaper v1.7)")
+        notes.append("config has no cognitive-complexity rule; measured with NavHur/actions' pbp plugin (whitepaper v1.7)")
     return plugins
 
 

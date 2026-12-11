@@ -149,7 +149,7 @@ missing parsers and parser errors fail the companion check.
 | `test.mjs` | `node test.mjs ABSOLUTE_OXLINT_BIN [max-props.mjs\|max-props.ts\|PLUGIN_PATH]` (PLUGIN_PATH resolves from the current directory; the two bare names resolve beside `test.mjs`) writes the fixtures to a temporary directory and asserts every table. |
 | `.oxfmtrc.json` | The oxfmt style `build.mjs` formats the `.mjs` with. |
 
-Fleet's `make max-props` runs boundary checks, the packed-consumer check `../test-package.mjs`, and `test.mjs` against both plugin
+`make max-props` runs boundary checks, the packed-consumer check `../test-package.mjs`, and `test.mjs` against both plugin
 files with the max-props package's oxlint. `make plugin-typecheck` checks the canonical TS
 modules with the matching `@oxlint/plugins` types, re-exported by Vite Plus;
 `tsconfig.json` maps the Vite Plus import to that package without changing vendored imports.

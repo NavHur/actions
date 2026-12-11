@@ -27,16 +27,17 @@ stricter of Pedro's limit and the repository's wins.
 Languages and how each is measured:
 - JS, TS, Svelte, Vue, Astro: the repository's oxlint and the complexity rules
   of the file's .oxlintrc.json, copied into a temporary config with max 0.
-  Configs without a cognitive rule get fleet's `pbp/cognitive-complexity`
+  Configs without a cognitive rule get NavHur/actions' `pbp/cognitive-complexity`
   plugin; files no config owns use classic `complexity` plus that plugin, run
   by the repository's oxlint or this skill's own. A second pass with the
   repository's real rules tags each excess `[lint: error]`, `[lint: warning]`,
   or `[lint passes]`, and reports functions the repository's stricter max
   catches.
-- Python, PHP, Rust: fleet's pbp-complexity (PBP_COMPLEXITY, PATH, or this fleet
-  checkout's target/release); GDScript: godot-guard's `complexity --json`
-  (0.6+; PBP_GODOT_GUARD, the repository's .venv, or PATH). bin/sync installs
-  both. Tagged `[not lint-checked]`. Python limits in ruff/flake8
+- Python, PHP, Rust: NavHur/actions' pbp-complexity (PBP_COMPLEXITY, PATH, or
+  the actions checkout's target/release); GDScript: godot-guard's `complexity --json`
+  (0.6+; PBP_GODOT_GUARD, the repository's .venv, or PATH). The action installs
+  both from complexity/binaries.json; see the actions README for local installation.
+  Tagged `[not lint-checked]`. Python limits in ruff/flake8
   (`max-complexity`) or complexipy (`max-complexity-allowed`) config count as
   repository limits.
   In a Godot repository with a `.godot-guard.yml`, godot-guard 0.2+
@@ -72,14 +73,14 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 
 # Python, GDScript, PHP, Rust: Rust analyzers
 
-FLEET_BUILD = SKILL_DIR.parent.parent / "target" / "release" / "pbp-complexity"
+ACTIONS_BUILD = SKILL_DIR.parent.parent / "target" / "release" / "pbp-complexity"
 LANGUAGE_NAMES = {"python": "Python", "gdscript": "GDScript", "php": "PHP", "rust": "Rust"}
-INSTALL = "run fleet's `bin/sync --apply`"
+INSTALL = "see NavHur/actions README to build pbp-complexity or install the pinned analyzers"
 
 
 def pbp_complexity() -> str | None:
-    """PBP_COMPLEXITY, then PATH (bin/sync installs it), then a release build in this fleet checkout."""
-    paths = [os.environ.get("PBP_COMPLEXITY", ""), shutil.which("pbp-complexity") or "", str(FLEET_BUILD)]
+    """PBP_COMPLEXITY, then PATH, then a release build in the actions checkout."""
+    paths = [os.environ.get("PBP_COMPLEXITY", ""), shutil.which("pbp-complexity") or "", str(ACTIONS_BUILD)]
     return next((p for p in paths if p and os.access(p, os.X_OK)), None)
 
 
@@ -90,7 +91,7 @@ def analyzer(language: str, root: Path) -> tuple[list[str] | None, str]:
         missing = f"no godot-guard with `complexity --json` (0.6+; PBP_GODOT_GUARD, {root / '.venv/bin/godot-guard'}, PATH)"
         return ([binary, "complexity", "--json"] if binary else None), missing
     binary = pbp_complexity()
-    return ([binary, language] if binary else None), f"no pbp-complexity (PBP_COMPLEXITY, PATH, {FLEET_BUILD})"
+    return ([binary, language] if binary else None), f"no pbp-complexity (PBP_COMPLEXITY, PATH, {ACTIONS_BUILD})"
 
 
 def repo_python_limits(root: Path, head: str | None) -> tuple[dict[str, int], list[str]]:
@@ -273,7 +274,8 @@ def main() -> int:
     merge_base = comparison_base(root, args.base, args.head)
     files = changed_files(root, merge_base, args.head)
     exempt = exempt_files(root, files)
-    files = [f for f in files if f not in exempt]
+    excluded = set(exempt)
+    files = [f for f in files if f not in excluded]
     owner = github_owner(root)
     pedro = pedro_limits(owner)
     print_header(root, args, merge_base, pedro, owner)
@@ -281,6 +283,10 @@ def main() -> int:
         print(f"Exempt by .gitattributes {EXEMPT_ATTRIBUTE}: {', '.join(exempt)}")
     stricter = {"cognitive": args.cognitive_limit, "cyclomatic": args.cyclomatic_limit}
     found = measure(root, merge_base, args.head, files, stricter, pedro)
+    return report_measurement(args, found, files)
+
+
+def report_measurement(args: argparse.Namespace, found: Measurement, files: list[str]) -> int:
     for line in found.analyzers:
         print(line)
     if not files:

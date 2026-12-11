@@ -108,10 +108,19 @@ tools on PATH.
 `make rust` checks the crate (cargo fmt, clippy, cargo test). `make parity`
 builds the release scorer and runs `parity/` and `oxlint-rules/`'s tests, and
 `make max-props plugin-typecheck` runs the max-props fixtures, the packed
-package check, and tsc; all three need `pnpm install --frozen-lockfile` in
-`oxlint-rules/max-props` first. CI runs them.
+package check, and tsc. `make parity` and `make max-props plugin-typecheck`
+need `pnpm install --frozen-lockfile` in `oxlint-rules/max-props` first.
+CI runs all these checks separately from the Python gate.
+
+For standalone use of `complexity/skill/scripts/measure_complexity.py`,
+build the scorer with `cargo build --release --locked -p pbp-complexity`
+or install the pinned pbp-complexity and godot-guard from this checkout:
+`python3 complexity/binaries.py complexity/binaries.json <backup-dir> --apply`.
+Put `~/.local/bin` on PATH for the installed analyzers. The action installs
+the pins into a scratch directory automatically.
 
 `make hooks` points Git at `.githooks/`: a staged-only ruff check before each
-commit and the full gate before each push. The measurer that came from fleet
+commit and the Python gate before each push. Run the scorer and plugin
+checks above separately. The measurer that came from fleet
 (`file_size.py`, `binaries.py`, `complexity/skill/`) is still left out of the
 formatter and of ty; bringing it in is its own change.

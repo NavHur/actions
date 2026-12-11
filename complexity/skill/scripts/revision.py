@@ -26,8 +26,8 @@ def language_of(path: str) -> str | None:
     return next((name for name, suffixes in LANGUAGES.items() if suffix in suffixes), None)
 
 
-def git_bytes(root: Path, *args: str) -> bytes:
-    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=False)
+def git_bytes(root: Path, *args: str, stdin: bytes | None = None) -> bytes:
+    result = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, check=False)
     if result.returncode != 0:
         sys.exit(f"git {' '.join(args)} failed: {result.stderr.decode().strip()}")
     return result.stdout
@@ -90,9 +90,10 @@ def exempt_files(root: Path, files: list[str]) -> list[str]:
     """The files the working tree's .gitattributes mark complexity-exempt, such as deliberately complex fixtures."""
     if not files:
         return []
-    fields = git(root, "check-attr", "-z", EXEMPT_ATTRIBUTE, "--", *files).split("\0")
+    stdin = ("\0".join(files) + "\0").encode()
+    fields = git_bytes(root, "check-attr", "-z", "--stdin", EXEMPT_ATTRIBUTE, stdin=stdin).decode().split("\0")
     # -z prints path, attribute, value triples.
-    return [path for path, value in zip(fields[0::3], fields[2::3]) if value == "set"]
+    return [path for path, value in zip(fields[0::3], fields[2::3]) if value in ("set", "true")]
 
 
 @dataclass

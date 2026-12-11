@@ -21,9 +21,7 @@ export PBP_GODOT_GUARD="$scratch/home/.local/bin/godot-guard"
 # into a scratch copy, so the action's directory (shared by a self-hosted runner's jobs) stays clean.
 skill="$scratch/skill"
 cp -R "$here/skill" "$skill"
-# measure_js.py loads the cognitive-complexity rule from beside its scripts; oxlint-rules/ holds the rule.
-mkdir -p "$skill/scripts/oxlint-plugin"
-cp "$here/../oxlint-rules/pbp.mjs" "$skill/scripts/oxlint-plugin/pbp.mjs"
+export PBP_OXLINT_PLUGIN="$here/../oxlint-rules/pbp.mjs"
 if git diff --name-only "$BASE" HEAD | grep -qE '\.(js|jsx|ts|tsx|mjs|cjs|mts|cts|svelte|vue|astro)$'; then
   python3 "$here/oxlint.py" "$skill"
 fi

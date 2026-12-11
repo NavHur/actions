@@ -41,7 +41,20 @@ class NestedTernary(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        return {diagnostic["filename"] for diagnostic in json.loads(result.stdout)["diagnostics"]}
+        output = result.stdout + result.stderr
+        self.assertIn(result.returncode, (0, 1), output)
+        try:
+            diagnostics = json.loads(result.stdout)["diagnostics"]
+        except (json.JSONDecodeError, KeyError):
+            self.fail(f"oxlint did not return diagnostics: {output}")
+        self.assertEqual(result.returncode, int(bool(diagnostics)), output)
+        for diagnostic in diagnostics:
+            self.assertEqual(diagnostic.get("code"), "nested-conditional(no-nested-ternary)", output)
+        return {diagnostic["filename"] for diagnostic in diagnostics}
+
+    def test_parser_errors_are_not_rule_reports(self):
+        with self.assertRaisesRegex(AssertionError, "Unexpected token"):
+            self.reported({"bad.ts": "const x = ;"})
 
     def test_checks_all_three_children_of_a_conditional(self):
         reported = self.reported(

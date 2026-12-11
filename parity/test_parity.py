@@ -14,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -63,6 +64,32 @@ class Analyzers(unittest.TestCase):
     def test_both_analyzers_are_installed(self):
         self.assertTrue(Path(PBP_COMPLEXITY).is_file(), f"no pbp-complexity at {PBP_COMPLEXITY}; run `make parity`")
         self.assertTrue(OXLINT.is_file(), f"no oxlint at {OXLINT}; run pnpm install in oxlint-rules/max-props")
+
+
+class StandaloneMeasurer(unittest.TestCase):
+    def test_measures_js_without_a_repository_cognitive_rule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "node_modules").symlink_to(OXLINT.parent.parent, target_is_directory=True)
+            (repo / "sample.ts").write_text("export function pick(x: boolean) { if (x) return 1; return 0; }\n")
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "add", "sample.ts"], cwd=repo, check=True)
+            subprocess.run(
+                ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "sample"],
+                cwd=repo,
+                check=True,
+            )
+            measurer = ROOT / "complexity/skill/scripts/measure_complexity.py"
+            env = {**os.environ, "HOST_CHECK_ACTIVE": "1"}
+            env.pop("PBP_OXLINT_PLUGIN", None)
+            result = subprocess.run(
+                [sys.executable, str(measurer), "EMPTY", "HEAD", "--repo", str(repo), "--check"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("pick: cognitive 1, cyclomatic 2", result.stdout)
 
 
 class Pick(unittest.TestCase):

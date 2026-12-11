@@ -44,12 +44,12 @@ parity:
 max-props:
 	node $(MAX_PROPS)/test-boundaries.mjs
 	node oxlint-rules/test-package.mjs
-	cd $(MAX_PROPS) && node test.mjs $(CURDIR)/$(MAX_PROPS)/node_modules/.bin/oxlint max-props.mjs
-	cd $(MAX_PROPS) && node test.mjs $(CURDIR)/$(MAX_PROPS)/node_modules/.bin/oxlint max-props.ts
+	cd $(MAX_PROPS) && node test.mjs "$(CURDIR)/$(MAX_PROPS)/node_modules/.bin/oxlint" max-props.mjs
+	cd $(MAX_PROPS) && node test.mjs "$(CURDIR)/$(MAX_PROPS)/node_modules/.bin/oxlint" max-props.ts
 
 plugin-typecheck:
 	$(MAX_PROPS)/node_modules/.bin/tsc -p $(MAX_PROPS)/tsconfig.json
 
-# Use .githooks: a staged-only ruff check before each commit, the full gate before each push.
+# Use .githooks: a staged-only ruff check before each commit, the Python gate before each push.
 hooks:
 	git config core.hooksPath .githooks
