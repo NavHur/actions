@@ -210,6 +210,26 @@ class Action(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
 
+    def test_a_committed_plugin_through_a_directory_symlink_is_loaded_from_head(self):
+        self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY})
+        entry = self.repo / PLUGIN_ENTRY
+        target = entry.parent / "real/impl.mjs"
+        target.parent.mkdir(parents=True)
+        target.write_text(FIXTURE_PLUGIN)
+        entry.symlink_to("linked/impl.mjs")
+        (entry.parent / "linked").symlink_to("real", target_is_directory=True)
+        self.git("add", "-f", PLUGIN_DIR)
+        self.git("commit", "-qm", "commit the plugin through a directory symlink")
+        self.commit("over.js", JS_OVER_THE_LIMIT)
+        target.write_text(FIXTURE_PLUGIN.replace("23", "24"))
+        for installed in (True, False):
+            with self.subTest(installed=installed):
+                if not installed:
+                    target.unlink()
+                result = self.run_action()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+
     def test_an_installed_plugin_symlink_is_loaded_beside_an_archived_plugin(self):
         sibling = f"{PLUGIN_DIR}/sibling.mjs"
         self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY, "other": sibling})

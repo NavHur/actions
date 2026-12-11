@@ -337,20 +337,40 @@ def link_node_modules(root: Path, tree: Path, config_dir: str) -> None:
         link_into_tree(root, tree, Path(directory) / "node_modules")
 
 
+def revision_entry_mode(root: Path, head: str, entry: PurePosixPath) -> str:
+    if entry.is_absolute() or entry.parts[:1] == ("..",):
+        return ""
+    if not entry.parts:
+        return "040000"
+    return git(root, "--literal-pathspecs", "ls-tree", "--format=%(objectmode)", head, "--", str(entry)).strip()
+
+
+def revision_path_entry(root: Path, head: str, path: PurePosixPath) -> tuple[PurePosixPath, str, tuple[str, ...]]:
+    """Find the first non-directory component and the remaining unresolved path."""
+    parent = PurePosixPath(".")
+    for index, part in enumerate(path.parts):
+        entry = PurePosixPath(os.path.normpath(parent / part))
+        mode = revision_entry_mode(root, head, entry)
+        if mode != "040000":
+            return entry, mode, path.parts[index + 1:]
+        parent = entry
+    return parent, "040000", ()
+
+
 def revision_plugin_dirs(root: Path, head: str, path: str) -> list[str]:
-    """Follow committed entrypoint symlinks; return directories to archive only for a revision-owned module."""
+    """Follow committed symlinks; archive their parent directories only for a revision-owned module."""
     dirs: list[str] = []
-    seen: set[str] = set()
-    while path not in seen and path.split("/", 1)[0] not in ("", ".."):
-        seen.add(path)
-        mode = git(root, "--literal-pathspecs", "ls-tree", "--format=%(objectmode)", head, "--", path).strip()
-        if mode not in ("100644", "100755", "120000"):
-            return []
-        parent = str(PurePosixPath(path).parent)
-        dirs.append(parent)
-        if mode != "120000":
+    pending = PurePosixPath(path)
+    max_symlinks = 40
+    for _ in range(max_symlinks + 1):
+        entry, mode, remaining = revision_path_entry(root, head, pending)
+        dirs.append(str(entry.parent))
+        if mode in ("100644", "100755") and not remaining:
             return dirs
-        path = os.path.normpath(os.path.join(parent, git(root, "show", f"{head}:{path}")))
+        if mode != "120000":
+            return []
+        target = git(root, "show", f"{head}:{entry}")
+        pending = entry.parent.joinpath(target, *remaining)
     return []
 
 
