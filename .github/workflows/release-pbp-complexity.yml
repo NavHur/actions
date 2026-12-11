@@ -70,7 +70,9 @@ jobs:
           for language, suffix, cognitive in [("python", "py", 14), ("php", "php", 14), ("rust", "rs", 15)]:
               path = f"parity/fixtures/probe.{suffix}"
               report = json.loads(subprocess.check_output([sys.argv[1], language, path]))
-              pick = next(function for function in report[path] if function["name"] == "pick")
+              functions = report[path]
+              assert isinstance(functions, list), (path, functions)
+              pick = next(function for function in functions if function["name"] == "pick")
               assert (pick["cognitive"], pick["cyclomatic"]) == (cognitive, 10), pick
           PY
       - name: Package
