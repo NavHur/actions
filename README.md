@@ -98,7 +98,8 @@ Both release from a tag pushed on a `main` commit, and each workflow first
 checks that the tag names the version on that commit:
 
 - `pbp-complexity-vX.Y.Z`: bump `[workspace.package] version` in
-  `Cargo.toml`, merge, and push the tag.
+  `Cargo.toml`, refresh `Cargo.lock` with `cargo update -p pbp-complexity`,
+  commit both files, merge, and push the tag.
   `.github/workflows/release-pbp-complexity.yml` builds
   `pbp-complexity-<target>.tar.gz` for x86_64 and aarch64 Linux and aarch64
   macOS and attaches them with `SHA256SUMS`. Then pin the new tag and
@@ -108,7 +109,9 @@ checks that the tag names the version on that commit:
   and push the tag. `.github/workflows/publish-oxlint-rules.yml` runs the
   max-props fixtures and the packed-package check, then publishes
   `@navhur/oxlint-rules` through npm trusted publishing (OIDC, with
-  provenance); no npm token is stored here.
+  provenance); no npm token is stored here. The npm trusted publisher entry
+  names this repository and workflow file. Check whether the version was
+  published before retrying a failed run.
 
 These tags never count toward the actions' own `vX.Y.Z` versions.
 

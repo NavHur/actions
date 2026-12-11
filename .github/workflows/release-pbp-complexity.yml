@@ -1,8 +1,7 @@
 name: Release pbp-complexity
 
-# Publishes the binaries binaries.json pins (each one's sha256) for a pbp-complexity-vX.Y.Z tag on a main commit.
-# To release, bump [workspace.package] version in Cargo.toml, merge, then push the matching tag on that commit.
-# Rerunning a failed run is safe: assets already published are kept, not rebuilt.
+# See README.md's Releases section for version and lockfile updates before tagging.
+# Reruns may rebuild binaries, but preserve published archives and their checksums.
 on:
   push:
     tags: ["pbp-complexity-v*"]
@@ -63,8 +62,17 @@ jobs:
       - run: cargo build --release --locked -p pbp-complexity --target ${{ matrix.target }}
       - name: Smoke test
         run: |
-          report="$(target/${{ matrix.target }}/release/pbp-complexity python)"
-          test "$report" = '{}'
+          python3 - "target/${{ matrix.target }}/release/pbp-complexity" <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          for language, suffix, cognitive in [("python", "py", 14), ("php", "php", 14), ("rust", "rs", 15)]:
+              path = f"parity/fixtures/probe.{suffix}"
+              report = json.loads(subprocess.check_output([sys.argv[1], language, path]))
+              pick = next(function for function in report[path] if function["name"] == "pick")
+              assert (pick["cognitive"], pick["cyclomatic"]) == (cognitive, 10), pick
+          PY
       - name: Package
         run: tar --create --gzip --file "pbp-complexity-${{ matrix.target }}.tar.gz" --directory target/${{ matrix.target }}/release pbp-complexity
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

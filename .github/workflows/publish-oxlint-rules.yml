@@ -1,10 +1,7 @@
 name: Publish oxlint-rules
 
-# Publishes oxlint-rules/ to npm as @navhur/oxlint-rules for an oxlint-rules-vX.Y.Z tag on a main commit, through
-# npm trusted publishing: npm exchanges this job's OIDC token for a one-time publish credential, so the repository
-# holds no npm token, and the release carries a provenance attestation. npmjs.com's trusted publisher entry for the
-# package names this repository and this file.
-# To release, bump oxlint-rules/package.json's version, merge, then push the matching tag on that commit.
+# Publishes @navhur/oxlint-rules through npm trusted publishing (OIDC, with provenance).
+# See README.md's Releases section for version bumps and tagging.
 on:
   push:
     tags: ["oxlint-rules-v*"]
@@ -12,7 +9,7 @@ on:
 permissions:
   contents: read
 
-# One run per tag, never cancelled: npm refuses a second publish of a version, so a cut-off run is not retried blind.
+# Serializes publishes for a tag without cancelling the active job.
 concurrency:
   group: publish-oxlint-rules-${{ github.ref_name }}
   cancel-in-progress: false
