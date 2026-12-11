@@ -1,4 +1,4 @@
-// Canonical in NavHur/fleet skills/pedro-best-practices/scripts/oxlint-plugin/max-props/fixtures.mjs:
+// Canonical in NavHur/actions oxlint-rules/max-props/fixtures.mjs:
 // the forms every copy of the rule has counted since the first canonical version.
 import { IMPORT_REACT, astro, members, names, split, svelte } from './fixture-sources.mjs'
 

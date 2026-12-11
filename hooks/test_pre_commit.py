@@ -46,7 +46,7 @@ class PreCommitTest(unittest.TestCase):
         result = self.hook()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_fleet_copy_format_exclusion(self) -> None:
+    def test_format_exclusion(self) -> None:
         self.stage("file-size/file_size.py", "x=1\n", "x=1\n")
         result = self.hook()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

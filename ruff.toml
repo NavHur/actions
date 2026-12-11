@@ -8,8 +8,11 @@ extend-include = ["bin/actions-runners", "bin/bg-job", "bin/host-check", "bin/id
                  "bin/preview-worktree"]
 
 [format]
-# Copies of NavHur/fleet's code (see README): fleet's CI fails when they differ from its own.
-exclude = ["file-size/file_size.py", "complexity/binaries.py", "complexity/skill/**"]
+# Code that came from NavHur/fleet's pedro-best-practices skill, still in fleet's style (fleet runs no ruff format).
+# Reformatting it is its own change.
+exclude = ["file-size/file_size.py", "complexity/binaries.py", "complexity/skill/**",
+           # Probe sources whose line numbers parity/test_parity.py and the crate's tests pin.
+           "parity/fixtures/**"]
 
 [lint]
 select = ["F", "E9", "FA", "C901"]

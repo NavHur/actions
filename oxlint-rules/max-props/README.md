@@ -2,12 +2,12 @@
 
 At most 8 application-defined props per UI component (React, Svelte, Astro).
 
-This directory is the canonical source. NavHur repos vendor the `.ts` modules
-or the generated `max-props.mjs`; each copy's header cites this path,
-`skills/pedro-best-practices/scripts/oxlint-plugin/max-props/`, and the fleet commit
-it was copied from. Change the rule here first, then re-vendor. The rule also
-ships in the `@navhur/oxlint-rules` package (see [../README.md](../README.md)),
-which replaces vendored copies once it is published.
+This directory, `oxlint-rules/max-props/` in NavHur/actions, is the canonical
+source. The rule ships in the `@navhur/oxlint-rules` package (see
+[../README.md](../README.md)), which replaces the vendored copies; a repo that
+still vendors the `.ts` modules or the generated `max-props.mjs` cites this path
+and the NavHur/actions commit it was copied from in each copy's header. Change
+the rule here first.
 
 ## Premise: count what you can see
 
@@ -152,12 +152,11 @@ missing parsers and parser errors fail the companion check.
 Fleet's `make max-props` runs boundary checks, the packed-consumer check `../test-package.mjs`, and `test.mjs` against both plugin
 files with the max-props package's oxlint. `make plugin-typecheck` checks the canonical TS
 modules with the matching `@oxlint/plugins` types, re-exported by Vite Plus;
-Fleet maps the Vite Plus import to that package without changing vendored imports.
+`tsconfig.json` maps the Vite Plus import to that package without changing vendored imports.
 This directory has its own package and lockfile for the framework fixtures and
-typechecking, separate from the complexity package mirrored in NavHur/actions.
-Run `pnpm install --frozen-lockfile` here and in the skill directory before
-running the checks (or use `bin/sync --apply`).
-Fleet has no oxfmt, so `build.mjs` runs with a repo's:
+typechecking. Run `pnpm install --frozen-lockfile` here before running the checks
+(`make max-props plugin-typecheck` from the repository root).
+This repository has no oxfmt, so `build.mjs` runs with a consumer repo's:
 `node build.mjs <repo>/node_modules/.bin/oxfmt [--check]`.
 
 ## Wiring it into a repo
@@ -165,7 +164,7 @@ Fleet has no oxfmt, so `build.mjs` runs with a repo's:
 1. Copy the `.ts` modules (TS plugin repos, e.g. isometric-tower-defense) or
    `max-props.mjs` (JS plugin repos, e.g. leetwiz, govstructure's `.js`
    specifiers) into the repo's plugin directory, keeping the header comment
-   and adding the fleet commit it was copied from.
+   and adding the NavHur/actions commit it was copied from.
 2. Either register it as its own plugin:
 
    ```jsonc

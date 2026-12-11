@@ -1039,7 +1039,7 @@ function astroScript(source, context) {
   }
 }
 
-// Canonical source: NavHur/fleet skills/pedro-best-practices/scripts/oxlint-plugin/max-props/max-props.ts.
+// Canonical source: NavHur/actions oxlint-rules/max-props/max-props.ts.
 // Edit there; regenerate max-props.mjs with build.mjs (see README.md).
 
 const DEFAULT_MAXIMUM = 8

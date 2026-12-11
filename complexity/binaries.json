@@ -1,5 +1,5 @@
 {
-  "$comment": "Written by NavHur/fleet's lib/actions-copy/actions_copies.py from its binaries.json; binaries.py installs these for the complexity action.",
+  "$comment": "binaries.py installs these for the complexity and setup-godot actions. pbp-complexity is released from this repository (.github/workflows/release-pbp-complexity.yml).",
   "binaries": {
     "godot-guard": {
       "repo": "NavHur/godot-guard",

@@ -79,11 +79,17 @@ older code.
   `import-cache-key != '' && import-cache-hit != 'true'`. A skipped restore
   leaves the key empty.
 
-`file-size/file_size.py`, `complexity/binaries.py`, `complexity/skill/` and the
-pins in `complexity/binaries.json` are copies of NavHur/fleet's, written by its
-`lib/actions-copy/actions_copies.py`. Fleet's CI fails when they differ, so
-change them there and rewrite the copies here. `pbp-complexity` releases are
-mirrored here from fleet's, so public and private CI can download them.
+This repository owns the shared lint and complexity tooling that NavHur/fleet
+and the other repositories consume:
+
+- `crates/pbp-complexity`: the Rust scorer for Python, PHP, and Rust
+  functions, released as binaries for `binaries.json` pins.
+- `oxlint-rules/`: the `@navhur/oxlint-rules` npm package (cognitive
+  complexity, max props, nested ternaries). See its README.
+- `parity/`: the probe functions both of them score, and the tests that hold
+  the cognitive-complexity rule to the Rust scorer.
+- `file-size/file_size.py`, `complexity/binaries.py`, and `complexity/skill/`,
+  the measurer the `complexity` action runs.
 
 ## Development
 
@@ -98,6 +104,13 @@ The Godot fixture tests need Bash 4+ and GNU sha256sum. On macOS, run
 `brew install bash coreutils` and put `$(brew --prefix)/bin` before system
 tools on PATH.
 
+`make rust` checks the crate (cargo fmt, clippy, cargo test). `make parity`
+builds the release scorer and runs `parity/` and `oxlint-rules/`'s tests, and
+`make max-props plugin-typecheck` runs the max-props fixtures, the packed
+package check, and tsc; all three need `pnpm install --frozen-lockfile` in
+`oxlint-rules/max-props` first. CI runs them.
+
 `make hooks` points Git at `.githooks/`: a staged-only ruff check before each
-commit and the full gate before each push. The copies of fleet's code are
-left out of the formatter and of ty, so their findings are fixed in fleet.
+commit and the full gate before each push. The measurer that came from fleet
+(`file_size.py`, `binaries.py`, `complexity/skill/`) is still left out of the
+formatter and of ty; bringing it in is its own change.

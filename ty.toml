@@ -1,4 +1,4 @@
 [src]
-# Copies of NavHur/fleet's code (see README): a fix made here is overwritten by the next copy, so
-# the findings in them belong in fleet.
+# Code that came from NavHur/fleet's pedro-best-practices skill, which fleet type-checks under its own ty.toml;
+# its 7 findings under this repository's settings are their own change.
 exclude = ["file-size/file_size.py", "complexity/binaries.py", "complexity/skill/"]
