@@ -1,0 +1,65 @@
+# @navhur/oxlint-rules
+
+The Oxlint JS plugin rules NavHur repos share, versioned as one package and
+published to npm from this directory of NavHur/actions.
+
+| Import | Plugin name | Rule | Options |
+|---|---|---|---|
+| `@navhur/oxlint-rules/cognitive-complexity` | `pbp` | `cognitive-complexity` | `{ max }`, default 15 |
+| `@navhur/oxlint-rules/max-props` | `props` | `max-props` | `{ max }`, default 8 |
+| `@navhur/oxlint-rules/nested-ternary` | `nested-conditional` | `no-nested-ternary` | none |
+
+- `cognitive-complexity` scores each top-level function, nested functions
+  included, per the SonarSource whitepaper v1.7, the same way as the
+  `pbp-complexity` scorer in `crates/pbp-complexity`.
+- `max-props` caps the application-defined props of each React, Svelte and Astro
+  component. Svelte and Astro props also need the companion CLI,
+  `max-props/template-ternaries.mjs`. See [max-props/README.md](max-props/README.md).
+- `no-nested-ternary` reports a conditional expression anywhere inside another,
+  up to the nearest function. Oxlint's built-in rule checks only direct
+  consequent and alternate positions, missing test positions and deeper nests.
+
+## Use
+
+```jsonc
+// .oxlintrc.json, or lint: { ... } in vite.config.ts
+"jsPlugins": [
+  { "name": "pbp", "specifier": "@navhur/oxlint-rules/cognitive-complexity" },
+  { "name": "props", "specifier": "@navhur/oxlint-rules/max-props" },
+  { "name": "nested-conditional", "specifier": "@navhur/oxlint-rules/nested-ternary" }
+],
+"rules": {
+  "pbp/cognitive-complexity": ["error", { "max": 6 }],
+  "props/max-props": ["error", { "max": 8 }],
+  "nested-conditional/no-nested-ternary": "error"
+}
+```
+
+Pin an exact version. Each repo keeps its own caps in its lint config.
+
+## The fixtures are the contract
+
+A rule's behavior is what its fixtures say, and a change to a rule ships with
+the fixture change that shows it:
+
+- max-props: the tables in `max-props/fixtures*.mjs`, run by
+  `make max-props` from the repository root, or
+  `node test.mjs "$PWD/node_modules/.bin/oxlint" [PLUGIN_PATH]` from
+  `max-props/` after installing its dependencies. They include the tables
+  slopsubs and nearwork grew in their vendored copies.
+- the export map: `test-package.mjs` packs the package, installs it and runs
+  every `exports` specifier and the companion.
+- no-nested-ternary: `test_nested_ternary.py` here.
+- cognitive-complexity: `parity/test_parity.py`, which scores the same probe
+  functions with this rule and with `crates/pbp-complexity`.
+
+A consumer that finds a gap adds the case here, not to a local copy. It can run
+the installed version against the max-props tables with
+`node node_modules/@navhur/oxlint-rules/max-props/test.mjs "$PWD/node_modules/.bin/oxlint"`
+(from the consuming project root, with an absolute oxlint path; the Svelte and
+Astro fixtures need `svelte` and `@astrojs/compiler-rs` installed there).
+
+Versions follow semver: a change that reports code the previous version passed,
+or stops reporting code it reported, is a minor bump while the version is 0.x;
+fixture-only and documentation changes are patches.
+The repository README's Releases section says how to publish one.

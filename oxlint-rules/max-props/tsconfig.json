@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "paths": {
+      "vite-plus/lint/plugins": ["./node_modules/@oxlint/plugins"]
+    }
+  },
+  "include": ["*.ts"]
+}

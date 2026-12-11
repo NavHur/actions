@@ -4,7 +4,7 @@
 
 pnpm took 6-13 s per CI job, most of it `npx pnpm@10` fetching pnpm itself; the two tarballs oxlint needs take
 under a second. The version comes from SKILL/package.json and each tarball's sha512 from SKILL/pnpm-lock.yaml,
-so the pin stays wherever fleet sets it, and a download whose hash differs is refused before anything unpacks.
+so the pin stays wherever complexity/skill sets it, and a download whose hash differs is refused before anything unpacks.
 The layout is what measure_js.py looks for: node_modules/.bin/oxlint, with oxlint's native binding beside it.
 """
 

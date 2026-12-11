@@ -8,8 +8,8 @@ pins toward semver tags, so a pin with a `# main` comment would never update.
 Once a push to `main` passes the full Test suite (pull requests ready for
 review run it too; drafts skip it), `.github/workflows/tag.yml` tags the
 pushed commit with the next patch of the highest stable `vX.Y.Z` tag; a commit
-whose Test a newer push cancelled is left untagged. Major bumps are manual. Commits bearing a `v[0-9]*` tag are skipped; prerelease and mirrored
-`pbp-complexity-*` tags are not bump sources. Up to 100 pending runs wait
+whose Test a newer push cancelled is left untagged. Major bumps are manual. Commits bearing a `v[0-9]*` tag are skipped; prerelease tags and the
+`pbp-complexity-*` and `oxlint-rules-*` release tags are not bump sources. Up to 100 pending runs wait
 without replacing one another; additional runs are canceled if the queue
 is full. Queue order can differ from push order: an untagged run fails
 if the highest stable tag's commit is not an ancestor of the pushed commit.
@@ -30,7 +30,8 @@ older code.
   complexity limits (NavHur repositories: cognitive 6, cyclomatic 18; other
   owners: 8 and 16), or when an analyzer is missing or fails. Excesses in
   untouched functions never fail it, and files that don't parse are listed
-  without failing it. Check out with `fetch-depth: 0` first.
+  without failing it. Files `.gitattributes` marks `complexity-exempt`, such as
+  deliberately complex test fixtures, are listed and not measured. Check out with `fetch-depth: 0` first.
 
   ```yaml
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,11 +80,40 @@ older code.
   `import-cache-key != '' && import-cache-hit != 'true'`. A skipped restore
   leaves the key empty.
 
-`file-size/file_size.py`, `complexity/binaries.py`, `complexity/skill/` and the
-pins in `complexity/binaries.json` are copies of NavHur/fleet's, written by its
-`lib/actions-copy/actions_copies.py`. Fleet's CI fails when they differ, so
-change them there and rewrite the copies here. `pbp-complexity` releases are
-mirrored here from fleet's, so public and private CI can download them.
+This repository owns the shared lint and complexity tooling that NavHur/fleet
+and the other repositories consume:
+
+- `crates/pbp-complexity`: the Rust scorer for Python, PHP, and Rust
+  functions, released as binaries for `binaries.json` pins.
+- `oxlint-rules/`: the `@navhur/oxlint-rules` npm package (cognitive
+  complexity, max props, nested ternaries). See its README.
+- `parity/`: the probe functions both of them score, and the tests that hold
+  the cognitive-complexity rule to the Rust scorer.
+- `file-size/file_size.py`, `complexity/binaries.py`, and `complexity/skill/`,
+  the measurer the `complexity` action runs.
+
+## Releases
+
+Both release from a tag pushed on a `main` commit, and each workflow first
+checks that the tag names the version on that commit:
+
+- `pbp-complexity-vX.Y.Z`: bump `[workspace.package] version` in
+  `Cargo.toml`, refresh `Cargo.lock` with `cargo update -p pbp-complexity`,
+  commit both files, merge, and push the tag.
+  `.github/workflows/release-pbp-complexity.yml` builds
+  `pbp-complexity-<target>.tar.gz` for x86_64 and aarch64 Linux and aarch64
+  macOS and attaches them with `SHA256SUMS`. Then pin the new tag and
+  checksums in each `binaries.json`. Rerunning a failed run keeps the assets
+  already published.
+- `oxlint-rules-vX.Y.Z`: bump `oxlint-rules/package.json`'s version, merge,
+  and push the tag. `.github/workflows/publish-oxlint-rules.yml` runs the
+  max-props fixtures and the packed-package check, then publishes
+  `@navhur/oxlint-rules` through npm trusted publishing (OIDC, with
+  provenance); no npm token is stored here. The npm trusted publisher entry
+  names this repository and workflow file. Check whether the version was
+  published before retrying a failed run.
+
+These tags never count toward the actions' own `vX.Y.Z` versions.
 
 ## Development
 
@@ -98,6 +128,22 @@ The Godot fixture tests need Bash 4+ and GNU sha256sum. On macOS, run
 `brew install bash coreutils` and put `$(brew --prefix)/bin` before system
 tools on PATH.
 
+`make rust` checks the crate (cargo fmt, clippy, cargo test). `make parity`
+builds the release scorer and runs `parity/` and `oxlint-rules/`'s tests, and
+`make max-props plugin-typecheck` runs the max-props fixtures, the packed
+package check, and tsc. `make parity` and `make max-props plugin-typecheck`
+need `pnpm install --frozen-lockfile` in `oxlint-rules/max-props` first.
+CI runs all these checks separately from the Python gate.
+
+For standalone use of `complexity/skill/scripts/measure_complexity.py`,
+build the scorer with `cargo build --release --locked -p pbp-complexity`
+or install the pinned pbp-complexity and godot-guard from this checkout:
+`python3 complexity/binaries.py complexity/binaries.json <backup-dir> --apply`.
+Put `~/.local/bin` on PATH for the installed analyzers. The action installs
+the pins into a scratch directory automatically.
+
 `make hooks` points Git at `.githooks/`: a staged-only ruff check before each
-commit and the full gate before each push. The copies of fleet's code are
-left out of the formatter and of ty, so their findings are fixed in fleet.
+commit and the Python gate before each push. Run the scorer and plugin
+checks above separately. The measurer that came from fleet
+(`file_size.py`, `binaries.py`, `complexity/skill/`) is still left out of the
+formatter and of ty; bringing it in is its own change.

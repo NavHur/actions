@@ -12,7 +12,7 @@ from measured_function import Function, Measurement
 from revision import git, materialize, read_file, run
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-PLUGIN = SKILL_DIR / "scripts" / "oxlint-plugin" / "pbp.mjs"
+PLUGIN = Path(os.environ.get("PBP_OXLINT_PLUGIN", SKILL_DIR.parent.parent / "oxlint-rules" / "pbp.mjs")).resolve()
 CATEGORIES = ("correctness", "suspicious", "pedantic", "perf", "style", "restriction", "nursery")
 SCORE = re.compile(r"[Cc]omplexity (?:of |from )?(\d+)")
 MAXIMUM = re.compile(r"(?:Maximum allowed is|limit of|to the) (\d+)")
@@ -149,7 +149,7 @@ def measure_config(config: dict, limits: dict[str, int]) -> tuple[dict, dict | N
     }
     if plugins:
         measured["jsPlugins"] = plugins
-    enforced = enforced_config(measured, lint_top, lint_overrides, plugins)
+    enforced = enforced_config(measured, lint_top, lint_overrides, repo_plugins)
     return measured, enforced, plugin_paths, notes
 
 
@@ -183,7 +183,7 @@ def add_default_rules(top: dict, names: set[str], notes: list[str]) -> list:
     if not any(name.endswith("cognitive-complexity") for name in names):
         top["pbp/cognitive-complexity"] = ["warn", {"max": 0}]
         plugins.append(str(PLUGIN))
-        notes.append("config has no cognitive-complexity rule; measured with fleet's pbp plugin (whitepaper v1.7)")
+        notes.append("config has no cognitive-complexity rule; measured with NavHur/actions' pbp plugin (whitepaper v1.7)")
     return plugins
 
 
@@ -202,11 +202,10 @@ def plugins_for_rules(configured: list, names: set[str]) -> list:
     return [p for p in configured if not isinstance(p, dict) or p.get("name") in prefixes]
 
 
-def enforced_config(measured: dict, lint_top: dict, lint_overrides: list, plugins: list) -> dict | None:
+def enforced_config(measured: dict, lint_top: dict, lint_overrides: list, repo_plugins: list) -> dict | None:
     enforced = None
     if lint_top or lint_overrides:
         enforced = {**measured, "rules": lint_top, "overrides": lint_overrides}
-        repo_plugins = [p for p in plugins if p != str(PLUGIN)]
         enforced.pop("jsPlugins", None)
         if repo_plugins:
             enforced["jsPlugins"] = repo_plugins

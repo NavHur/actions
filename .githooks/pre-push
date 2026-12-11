@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The full gate before a push, as CI runs it: format check, lint, typecheck, and the unittest suites.
+# The Python gate before a push: format check, lint, typecheck, and the unittest suites.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 

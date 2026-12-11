@@ -1,0 +1,13 @@
+{
+  "name": "max-props",
+  "private": true,
+  "description": "Typechecking and framework fixtures for the canonical max-props rule",
+  "devDependencies": {
+    "@astrojs/compiler-rs": "0.5.3",
+    "@oxlint/plugins": "1.87.0",
+    "@types/node": "24.10.1",
+    "oxlint": "1.87.0",
+    "svelte": "5.59.2",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # The complexity action's body: install the pinned analyzers into a scratch HOME (a self-hosted runner's
-# own ~/.local/bin stays untouched) and run the ratchet against BASE. skill/, binaries.py and
-# binaries.json are verbatim copies of NavHur/fleet's (its CI fails while they differ), since fleet is private.
+# own ~/.local/bin stays untouched) and run the ratchet against BASE.
 set -euo pipefail
 
 if [ -z "${BASE:-}" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
@@ -22,6 +21,7 @@ export PBP_GODOT_GUARD="$scratch/home/.local/bin/godot-guard"
 # into a scratch copy, so the action's directory (shared by a self-hosted runner's jobs) stays clean.
 skill="$scratch/skill"
 cp -R "$here/skill" "$skill"
+export PBP_OXLINT_PLUGIN="$here/../oxlint-rules/pbp.mjs"
 if git diff --name-only "$BASE" HEAD | grep -qE '\.(js|jsx|ts|tsx|mjs|cjs|mts|cts|svelte|vue|astro)$'; then
   python3 "$here/oxlint.py" "$skill"
 fi

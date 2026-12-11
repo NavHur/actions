@@ -85,7 +85,7 @@ class Action(unittest.TestCase):
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
-        self.assertIn("measured with fleet's pbp plugin", result.stdout)
+        self.assertIn("measured with NavHur/actions' pbp plugin", result.stdout)
 
     def test_js_over_limit_summary_follows_source_order(self):
         second = JS_OVER_THE_LIMIT.replace("nested", "later")
@@ -122,6 +122,18 @@ class Action(unittest.TestCase):
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("apps/web/src/over.js", result.stdout)
+        self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
+
+    def test_a_complexity_exempt_path_is_listed_but_not_measured(self):
+        (self.repo / "fixtures").mkdir()
+        self.commit(".gitattributes", "fixtures/** complexity-exempt\nfixtures/true.py complexity-exempt=true\n")
+        self.commit("fixtures/probe.py", OVER_THE_LIMIT)
+        self.commit("fixtures/true.py", OVER_THE_LIMIT)
+        self.commit("over.js", JS_OVER_THE_LIMIT)
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Exempt by .gitattributes complexity-exempt: fixtures/probe.py, fixtures/true.py", result.stdout)
+        self.assertNotIn("cognitive 10", result.stdout)
         self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
 
     def test_no_base_commit_skips(self):
