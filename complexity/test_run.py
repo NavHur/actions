@@ -265,6 +265,34 @@ class Action(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
 
+    def test_an_installed_plugin_through_a_directory_link_beside_an_archived_plugin(self):
+        installed_entry = f"{PLUGIN_DIR}/installed/other.mjs"
+        self.commit_rules_plugin_config({"pbp": f"{PLUGIN_DIR}/src/pbp.mjs", "other": installed_entry})
+        self.commit(".gitignore", "node_modules/\npackages/live/\n")
+        package = self.repo / "packages/rules"
+        (package / "src").mkdir(parents=True)
+        revision_entry = package / "src/pbp.mjs"
+        revision_entry.write_text(FIXTURE_PLUGIN)
+        (package / "installed").symlink_to("../live", target_is_directory=True)
+        link = self.repo / PLUGIN_DIR
+        link.parent.mkdir(parents=True)
+        link.symlink_to("../../../packages/rules", target_is_directory=True)
+        self.git("add", "-f", PLUGIN_DIR, "packages/rules")
+        self.git("commit", "-qm", "commit the linked plugin package")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.commit("over.js", JS_OVER_THE_LIMIT)
+        live_entry = self.repo / "packages/live/other.mjs"
+        live_entry.parent.mkdir()
+        live_entry.write_text(FIXTURE_PLUGIN.replace('name: "pbp"', 'name: "other"'))
+        revision_entry.unlink()
+
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+        self.assertFalse(revision_entry.exists())
+        live_entry.unlink()
+        self.assert_plugin_not_measured(f"{PLUGIN_DIR}/installed is not installed")
+
     def test_missing_plugin_directories_are_reported_once_each(self):
         other_dir = "tools/node_modules/other-rules"
         self.commit_rules_plugin_config(

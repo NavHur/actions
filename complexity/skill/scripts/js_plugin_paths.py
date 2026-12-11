@@ -11,7 +11,11 @@ from revision import git
 def link_into_tree(root: Path, tree: Path, path: Path) -> None:
     source, target = root / path, tree / path
     if source.exists() and not target.exists():
-        target.parent.mkdir(parents=True, exist_ok=True)
+        # An archived directory link may point to a target not included in the archive.
+        parent = target.parent.resolve()
+        if not parent.is_relative_to(tree.resolve()):
+            raise ValueError(f"Cannot link {path} outside the scratch tree")
+        parent.mkdir(parents=True, exist_ok=True)
         target.unlink(missing_ok=True)  # An archived sibling may have included a dangling entrypoint symlink.
         target.symlink_to(source)
 
