@@ -177,6 +177,51 @@ class Action(unittest.TestCase):
         self.commit("over.js", JS_OVER_THE_LIMIT)
         self.assert_plugin_not_measured(f"{PLUGIN_DIR} is not installed")
 
+    def commit_plugin_symlink(self) -> Path:
+        entry = self.repo / PLUGIN_ENTRY
+        entry.parent.mkdir(parents=True)
+        entry.symlink_to("../../actual-rules/pbp.mjs")
+        self.git("add", "-f", PLUGIN_ENTRY)
+        self.git("commit", "-qm", "commit the plugin symlink")
+        target = entry.resolve()
+        target.parent.mkdir(parents=True)
+        target.write_text(FIXTURE_PLUGIN)
+        return target
+
+    def test_a_committed_symlink_to_an_installed_plugin_is_loaded(self):
+        self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY})
+        target = self.commit_plugin_symlink()
+        self.commit("over.js", JS_OVER_THE_LIMIT)
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+
+        target.unlink()
+        self.assert_plugin_not_measured(f"{PLUGIN_DIR} is not installed")
+
+    def test_a_committed_symlink_to_a_committed_plugin_is_loaded_from_head(self):
+        self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY})
+        target = self.commit_plugin_symlink()
+        self.git("add", "-f", str(target.relative_to(self.repo)))
+        self.git("commit", "-qm", "commit the linked plugin")
+        self.commit("over.js", JS_OVER_THE_LIMIT)
+        target.unlink()
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+
+    def test_an_installed_plugin_symlink_is_loaded_beside_an_archived_plugin(self):
+        sibling = f"{PLUGIN_DIR}/sibling.mjs"
+        self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY, "other": sibling})
+        self.commit_plugin_symlink()
+        (self.repo / sibling).write_text(FIXTURE_PLUGIN.replace('name: "pbp"', 'name: "other"'))
+        self.git("add", "-f", sibling)
+        self.git("commit", "-qm", "commit a sibling plugin")
+        self.commit("over.js", JS_OVER_THE_LIMIT)
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+
     def test_missing_plugin_directories_are_reported_once_each(self):
         other_dir = "tools/node_modules/other-rules"
         self.commit_rules_plugin_config(

@@ -328,6 +328,7 @@ def link_into_tree(root: Path, tree: Path, path: Path) -> None:
     source, target = root / path, tree / path
     if source.exists() and not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
+        target.unlink(missing_ok=True)  # An archived sibling may have included a dangling entrypoint symlink.
         target.symlink_to(source)
 
 
@@ -336,9 +337,33 @@ def link_node_modules(root: Path, tree: Path, config_dir: str) -> None:
         link_into_tree(root, tree, Path(directory) / "node_modules")
 
 
-def needs_installed_plugin(root: Path, head: str | None, path: str) -> bool:
-    return ("node_modules" in PurePosixPath(path).parts
-            and (head is None or not git(root, "ls-tree", "--name-only", head, "--", path)))
+def revision_plugin_dirs(root: Path, head: str, path: str) -> list[str]:
+    """Follow committed entrypoint symlinks; return directories to archive only for a revision-owned module."""
+    dirs: list[str] = []
+    seen: set[str] = set()
+    while path not in seen and path.split("/", 1)[0] not in ("", ".."):
+        seen.add(path)
+        mode = git(root, "--literal-pathspecs", "ls-tree", "--format=%(objectmode)", head, "--", path).strip()
+        if mode not in ("100644", "100755", "120000"):
+            return []
+        parent = str(PurePosixPath(path).parent)
+        dirs.append(parent)
+        if mode != "120000":
+            return dirs
+        path = os.path.normpath(os.path.join(parent, git(root, "show", f"{head}:{path}")))
+    return []
+
+
+def plugin_locations(root: Path, head: str | None, paths: list[str]) -> tuple[list[str], list[str]]:
+    archive_dirs, installation_paths = [], []
+    for path in paths:
+        if "node_modules" not in PurePosixPath(path).parts:
+            archive_dirs.append(str(PurePosixPath(path).parent))
+        elif head and (dirs := revision_plugin_dirs(root, head, path)):
+            archive_dirs.extend(dirs)
+        else:
+            installation_paths.append(path)
+    return archive_dirs, installation_paths
 
 
 def link_installed_plugins(root: Path, tree: Path, plugin_paths: list[str]) -> list[str]:
@@ -369,8 +394,7 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
     measured, enforced, plugin_paths, config_notes = measure_config(config, limits)
     into.notes += [f"{label}: {note}" for note in config_notes]
     plugin_paths = [os.path.normpath(str(PurePosixPath(config_dir, p))) for p in plugin_paths]
-    installation_paths = [p for p in plugin_paths if needs_installed_plugin(root, head, p)]
-    plugin_dirs = [str(PurePosixPath(p).parent) for p in plugin_paths if p not in installation_paths]
+    plugin_dirs, installation_paths = plugin_locations(root, head, plugin_paths)
     materialize(root, head, group + plugin_dirs, tree)
     link_node_modules(root, tree, config_dir)
     if missing := link_installed_plugins(root, tree, installation_paths):
