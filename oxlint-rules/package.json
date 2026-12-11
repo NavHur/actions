@@ -1,0 +1,26 @@
+{
+  "name": "@navhur/oxlint-rules",
+  "version": "0.1.0",
+  "description": "Shared Oxlint JS plugin rules: cognitive complexity, max props per component, nested ternaries",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NavHur/fleet.git",
+    "directory": "skills/pedro-best-practices/scripts/oxlint-plugin"
+  },
+  "exports": {
+    "./cognitive-complexity": "./pbp.mjs",
+    "./max-props": "./max-props/max-props.mjs",
+    "./nested-ternary": "./nested-ternary.mjs",
+    "./max-props/*": "./max-props/*"
+  },
+  "files": [
+    "README.md",
+    "pbp.mjs",
+    "nested-ternary.mjs",
+    "max-props/README.md",
+    "max-props/.oxfmtrc.json",
+    "max-props/*.mjs",
+    "max-props/*.ts"
+  ]
+}
