@@ -1,2 +1,4 @@
 # Built from the .ts modules by build.mjs.
 oxlint-rules/max-props/max-props.mjs linguist-generated
+# Probe functions as complex as the scorers' tests need them.
+parity/fixtures/** complexity-exempt

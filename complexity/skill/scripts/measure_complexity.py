@@ -42,6 +42,8 @@ Languages and how each is measured:
   In a Godot repository with a `.godot-guard.yml`, godot-guard 0.2+
   (PBP_GODOT_GUARD, the repository's .venv, or PATH) reports its limits,
   which count too, and its verdict on each GDScript function it checks.
+Files the working tree's .gitattributes mark `complexity-exempt` (deliberately complex
+test fixtures) are listed on an `Exempt by` line and not measured.
 The script never edits the repository: files are copied (or extracted from
 HEAD) into a temporary tree. Exit status is 0 when the run completes. Under --check it is 1 when a changed
 function is over a limit or an analyzer is missing or fails (the INCOMPLETE line
@@ -62,8 +64,8 @@ from pathlib import Path
 import godot_guard
 from measure_js import measure_js
 from measured_function import LINT_UNCHECKED, Function, Measurement, pedro_limits
-from revision import (LANGUAGES, FileChanges, changed_files, diff_changes, git, github_owner, language_of, materialize,
-                      read_file, run)
+from revision import (LANGUAGES, EXEMPT_ATTRIBUTE, FileChanges, changed_files, diff_changes, exempt_files, git,
+                      github_owner, language_of, materialize, read_file, run)
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -270,9 +272,13 @@ def main() -> int:
     root = Path(git(Path(args.repo), "rev-parse", "--show-toplevel").strip())
     merge_base = comparison_base(root, args.base, args.head)
     files = changed_files(root, merge_base, args.head)
+    exempt = exempt_files(root, files)
+    files = [f for f in files if f not in exempt]
     owner = github_owner(root)
     pedro = pedro_limits(owner)
     print_header(root, args, merge_base, pedro, owner)
+    if exempt:
+        print(f"Exempt by .gitattributes {EXEMPT_ATTRIBUTE}: {', '.join(exempt)}")
     stricter = {"cognitive": args.cognitive_limit, "cyclomatic": args.cyclomatic_limit}
     found = measure(root, merge_base, args.head, files, stricter, pedro)
     for line in found.analyzers:

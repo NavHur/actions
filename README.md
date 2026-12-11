@@ -30,7 +30,8 @@ older code.
   complexity limits (NavHur repositories: cognitive 6, cyclomatic 18; other
   owners: 8 and 16), or when an analyzer is missing or fails. Excesses in
   untouched functions never fail it, and files that don't parse are listed
-  without failing it. Check out with `fetch-depth: 0` first.
+  without failing it. Files `.gitattributes` marks `complexity-exempt`, such as
+  deliberately complex test fixtures, are listed and not measured. Check out with `fetch-depth: 0` first.
 
   ```yaml
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

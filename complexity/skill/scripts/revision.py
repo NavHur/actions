@@ -83,6 +83,18 @@ def changed_files(root: Path, base: str, head: str | None) -> list[str]:
     return [f for f in changed_paths(root, base, head) if language_of(f)]
 
 
+EXEMPT_ATTRIBUTE = "complexity-exempt"
+
+
+def exempt_files(root: Path, files: list[str]) -> list[str]:
+    """The files the working tree's .gitattributes mark complexity-exempt, such as deliberately complex fixtures."""
+    if not files:
+        return []
+    fields = git(root, "check-attr", "-z", EXEMPT_ATTRIBUTE, "--", *files).split("\0")
+    # -z prints path, attribute, value triples.
+    return [path for path, value in zip(fields[0::3], fields[2::3]) if value == "set"]
+
+
 @dataclass
 class FileChanges:
     """Head lines a revision touches in one file; `added` None means the whole file is new."""
