@@ -328,14 +328,35 @@ def link_node_modules(root: Path, tree: Path, config_dir: str) -> None:
             (tree / directory / "node_modules").symlink_to(root / directory / "node_modules")
 
 
+def link_installed_plugins(root: Path, tree: Path, plugin_dirs: list[str]) -> list[str]:
+    """Link each plugin's installed node_modules into the tree, since Git has no copy to archive; return the missing ones."""
+    missing = []
+    for directory in plugin_dirs:
+        if not (root / directory).is_dir():
+            missing.append(directory)
+            continue
+        parts = PurePosixPath(directory).parts
+        modules = Path(*parts[:parts.index("node_modules") + 1])
+        if not (tree / modules).exists():
+            (tree / modules).parent.mkdir(parents=True, exist_ok=True)
+            (tree / modules).symlink_to(root / modules)
+    return missing
+
+
 def measure_group(root: Path, head: str | None, config_path: str | None, group: list[str], tree: Path,
                   into: Measurement, limits: dict[str, int]) -> list[Function]:
     config_dir, config, label = group_config(root, head, config_path)
     measured, enforced, plugin_paths, config_notes = measure_config(config, limits)
     into.notes += [f"{label}: {note}" for note in config_notes]
     plugin_dirs = [os.path.normpath(str(PurePosixPath(config_dir, p).parent)) for p in plugin_paths]
-    materialize(root, head, group + plugin_dirs, tree)
+    installed = [d for d in plugin_dirs if "node_modules" in PurePosixPath(d).parts]
+    materialize(root, head, group + [d for d in plugin_dirs if d not in installed], tree)
     link_node_modules(root, tree, config_dir)
+    if missing := link_installed_plugins(root, tree, installed):
+        into.notes.append(f"{label}: {', '.join(missing)} is not installed (run the package manager's install); "
+                          f"{len(group)} JS/TS file(s) not measured")
+        into.unmeasured += group
+        return []
     oxlint = find_oxlint(root, root / config_dir)
     if oxlint is None:
         into.notes.append(f"{label}: no oxlint in the repository or in this skill (run `pnpm install` in "

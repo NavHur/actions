@@ -124,6 +124,33 @@ class Action(unittest.TestCase):
         self.assertIn("apps/web/src/over.js", result.stdout)
         self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
 
+    def install_rules_plugin(self, package_dir: str) -> None:
+        """Commit a config that loads the pbp rules from an installed package, as consumers of @navhur/oxlint-rules do."""
+        specifier = f"./{package_dir}/node_modules/@navhur/oxlint-rules/pbp.mjs"
+        config = {
+            "jsPlugins": [{"name": "pbp", "specifier": specifier}],
+            "rules": {"pbp/cognitive-complexity": ["error", {"max": 6}]},
+        }
+        self.commit(".gitignore", "node_modules/\n")
+        self.commit(".oxlintrc.json", json.dumps(config))
+
+    def test_a_plugin_installed_under_node_modules_is_loaded_not_archived(self):
+        self.install_rules_plugin("tools")
+        installed = self.repo / "tools/node_modules/@navhur/oxlint-rules"
+        installed.mkdir(parents=True)
+        (installed / "pbp.mjs").write_text((RUN.parent.parent / "oxlint-rules/pbp.mjs").read_text())
+        self.commit("over.js", JS_OVER_THE_LIMIT)
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
+
+    def test_a_plugin_missing_from_node_modules_is_reported_not_measured(self):
+        self.install_rules_plugin("tools")
+        self.commit("over.js", JS_OVER_THE_LIMIT)
+        result = self.run_action()
+        self.assertIn("tools/node_modules/@navhur/oxlint-rules is not installed", result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_a_complexity_exempt_path_is_listed_but_not_measured(self):
         (self.repo / "fixtures").mkdir()
         self.commit(".gitattributes", "fixtures/** complexity-exempt\nfixtures/true.py complexity-exempt=true\n")
