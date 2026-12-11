@@ -32,7 +32,9 @@ Languages and how each is measured:
   by the repository's oxlint or this skill's own. A second pass with the
   repository's real rules tags each excess `[lint: error]`, `[lint: warning]`,
   or `[lint passes]`, and reports functions the repository's stricter max
-  catches.
+  catches. A .oxlintrc.json that loads jsPlugins from node_modules needs
+  those packages installed first; otherwise its files are reported as not
+  measured and --check fails.
 - Python, PHP, Rust: NavHur/actions' pbp-complexity (PBP_COMPLEXITY, PATH, or
   the actions checkout's target/release); GDScript: godot-guard's `complexity --json`
   (0.6+; PBP_GODOT_GUARD, the repository's .venv, or PATH). The action installs
