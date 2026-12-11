@@ -44,13 +44,9 @@ fn rows(value: &Value) -> Result<Vec<Row>, String> {
 }
 
 fn fixture(name: &str) -> Vec<Row> {
-    let path: PathBuf = [
-        env!("CARGO_MANIFEST_DIR"),
-        "../../skills/pedro-best-practices/tests/fixtures",
-        name,
-    ]
-    .iter()
-    .collect();
+    let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "../../parity/fixtures", name]
+        .iter()
+        .collect();
     rows(&run(&path)).expect("the fixture parses")
 }
 

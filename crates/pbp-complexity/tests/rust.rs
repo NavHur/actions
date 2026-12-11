@@ -1,4 +1,4 @@
-//! `pbp-complexity rust` against the skill's probe fixture and hand-scored sources under the mappings in
+//! `pbp-complexity rust` against the probe fixture in parity/fixtures and hand-scored sources under the mappings in
 //! src/rust.rs, and the dispatch shapes the NavHur limits (cognitive 6, cyclomatic 18) were chosen around.
 
 use std::collections::BTreeMap;
@@ -60,12 +60,9 @@ fn expected(rows: &[(&str, u64, Option<u64>, u64)]) -> Scores {
 
 #[test]
 fn probe_fixture_scores() {
-    let fixture: PathBuf = [
-        env!("CARGO_MANIFEST_DIR"),
-        "../../skills/pedro-best-practices/tests/fixtures/probe.rs",
-    ]
-    .iter()
-    .collect();
+    let fixture: PathBuf = [env!("CARGO_MANIFEST_DIR"), "../../parity/fixtures/probe.rs"]
+        .iter()
+        .collect();
     assert_eq!(
         scores(&run(&fixture)),
         expected(&[

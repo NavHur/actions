@@ -1,4 +1,4 @@
-//! `pbp-complexity php` against the skill's probe fixture and hand-written traps where PHP's tokenizer
+//! `pbp-complexity php` against the probe fixture in parity/fixtures and hand-written traps where PHP's tokenizer
 //! and mago's differ. Every expected score is what the retired `complexity_php.py` reported for the same source.
 
 use std::collections::BTreeMap;
@@ -67,7 +67,7 @@ fn error(report: &Value) -> &str {
 fn probe_fixture_scores_match_the_python_analyzer() {
     let fixture: PathBuf = [
         env!("CARGO_MANIFEST_DIR"),
-        "../../skills/pedro-best-practices/tests/fixtures/probe.php",
+        "../../parity/fixtures/probe.php",
     ]
     .iter()
     .collect();
