@@ -8,8 +8,8 @@ pins toward semver tags, so a pin with a `# main` comment would never update.
 Once a push to `main` passes the full Test suite (pull requests ready for
 review run it too; drafts skip it), `.github/workflows/tag.yml` tags the
 pushed commit with the next patch of the highest stable `vX.Y.Z` tag; a commit
-whose Test a newer push cancelled is left untagged. Major bumps are manual. Commits bearing a `v[0-9]*` tag are skipped; prerelease and mirrored
-`pbp-complexity-*` tags are not bump sources. Up to 100 pending runs wait
+whose Test a newer push cancelled is left untagged. Major bumps are manual. Commits bearing a `v[0-9]*` tag are skipped; prerelease tags and the
+`pbp-complexity-*` and `oxlint-rules-*` release tags are not bump sources. Up to 100 pending runs wait
 without replacing one another; additional runs are canceled if the queue
 is full. Queue order can differ from push order: an untagged run fails
 if the highest stable tag's commit is not an ancestor of the pushed commit.
@@ -91,6 +91,26 @@ and the other repositories consume:
   the cognitive-complexity rule to the Rust scorer.
 - `file-size/file_size.py`, `complexity/binaries.py`, and `complexity/skill/`,
   the measurer the `complexity` action runs.
+
+## Releases
+
+Both release from a tag pushed on a `main` commit, and each workflow first
+checks that the tag names the version on that commit:
+
+- `pbp-complexity-vX.Y.Z`: bump `[workspace.package] version` in
+  `Cargo.toml`, merge, and push the tag.
+  `.github/workflows/release-pbp-complexity.yml` builds
+  `pbp-complexity-<target>.tar.gz` for x86_64 and aarch64 Linux and aarch64
+  macOS and attaches them with `SHA256SUMS`. Then pin the new tag and
+  checksums in each `binaries.json`. Rerunning a failed run keeps the assets
+  already published.
+- `oxlint-rules-vX.Y.Z`: bump `oxlint-rules/package.json`'s version, merge,
+  and push the tag. `.github/workflows/publish-oxlint-rules.yml` runs the
+  max-props fixtures and the packed-package check, then publishes
+  `@navhur/oxlint-rules` through npm trusted publishing (OIDC, with
+  provenance); no npm token is stored here.
+
+These tags never count toward the actions' own `vX.Y.Z` versions.
 
 ## Development
 

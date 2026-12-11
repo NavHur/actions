@@ -62,3 +62,4 @@ Astro fixtures need `svelte` and `@astrojs/compiler-rs` installed there).
 Versions follow semver: a change that reports code the previous version passed,
 or stops reporting code it reported, is a minor bump while the version is 0.x;
 fixture-only and documentation changes are patches.
+The repository README's Releases section says how to publish one.
