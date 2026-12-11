@@ -230,6 +230,29 @@ class Action(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
 
+    def test_a_committed_directory_link_preserves_the_plugin_package(self):
+        self.commit_rules_plugin_config({"pbp": f"{PLUGIN_DIR}/src/pbp.mjs"})
+        package = self.repo / "packages/rules"
+        (package / "src").mkdir(parents=True)
+        (package / "src/pbp.mjs").write_text('export { default } from "../shared.mjs";')
+        shared = package / "shared.mjs"
+        shared.write_text(FIXTURE_PLUGIN)
+        link = self.repo / PLUGIN_DIR
+        link.parent.mkdir(parents=True)
+        link.symlink_to("../../../packages/rules", target_is_directory=True)
+        self.git("add", "-f", PLUGIN_DIR, "packages/rules")
+        self.git("commit", "-qm", "commit the linked plugin package")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.commit("over.js", JS_OVER_THE_LIMIT)
+        shared.write_text(FIXTURE_PLUGIN.replace("23", "24"))
+        for installed in (True, False):
+            with self.subTest(installed=installed):
+                if not installed:
+                    shared.unlink()
+                result = self.run_action()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+
     def test_an_installed_plugin_symlink_is_loaded_beside_an_archived_plugin(self):
         sibling = f"{PLUGIN_DIR}/sibling.mjs"
         self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY, "other": sibling})

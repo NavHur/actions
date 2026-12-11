@@ -42,7 +42,7 @@ def revision_path_entry(root: Path, head: str, path: PurePosixPath) -> tuple[Pur
 
 
 def revision_plugin_dirs(root: Path, head: str, path: str) -> list[str]:
-    """Follow committed symlinks; archive their parent directories only for a revision-owned module."""
+    """Archive the symlinks and linked package directories for a revision-owned module."""
     dirs: list[str] = []
     pending = PurePosixPath(path)
     max_symlinks = 40
@@ -53,9 +53,17 @@ def revision_plugin_dirs(root: Path, head: str, path: str) -> list[str]:
             return dirs
         if mode != "120000":
             return []
-        target = git(root, "show", f"{head}:{entry}")
-        pending = entry.parent.joinpath(target, *remaining)
+        target = linked_plugin_target(root, head, entry, dirs)
+        pending = target.joinpath(*remaining)
     return []
+
+
+def linked_plugin_target(root: Path, head: str, entry: PurePosixPath, dirs: list[str]) -> PurePosixPath:
+    target = entry.parent / git(root, "show", f"{head}:{entry}")
+    directory, mode, _ = revision_path_entry(root, head, target)
+    if mode == "040000":
+        dirs.append(str(directory))
+    return target
 
 
 def plugin_locations(root: Path, head: str | None, paths: list[str]) -> tuple[list[str], list[str]]:
