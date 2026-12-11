@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path, PurePosixPath
 
 from measured_function import Function, Measurement
@@ -302,7 +303,9 @@ def measure_js(root: Path, head: str | None, files: list[str], tree: Path, into:
         groups.setdefault(owning_config(path, configs), []).append(path)
     functions: list[Function] = []
     for config_path, group in groups.items():
-        functions += measure_group(root, head, config_path, group, tree, into, limits)
+        # A linked node_modules from one config must not shadow files archived for another.
+        with tempfile.TemporaryDirectory(dir=tree) as group_tree:
+            functions += measure_group(root, head, config_path, group, Path(group_tree), into, limits)
     return functions
 
 
@@ -321,26 +324,43 @@ def group_config(root: Path, head: str | None, path: str | None) -> tuple[str, d
     return ".", {}, "(no .oxlintrc.json)"
 
 
+def link_into_tree(root: Path, tree: Path, path: Path) -> None:
+    source, target = root / path, tree / path
+    if source.exists() and not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(source)
+
+
 def link_node_modules(root: Path, tree: Path, config_dir: str) -> None:
     for directory in {".", config_dir}:
-        if (root / directory / "node_modules").exists() and not (tree / directory / "node_modules").exists():
-            (tree / directory).mkdir(parents=True, exist_ok=True)
-            (tree / directory / "node_modules").symlink_to(root / directory / "node_modules")
+        link_into_tree(root, tree, Path(directory) / "node_modules")
 
 
-def link_installed_plugins(root: Path, tree: Path, plugin_dirs: list[str]) -> list[str]:
-    """Link each plugin's installed node_modules into the tree, since Git has no copy to archive; return the missing ones."""
+def needs_installed_plugin(root: Path, head: str | None, path: str) -> bool:
+    return ("node_modules" in PurePosixPath(path).parts
+            and (head is None or not git(root, "ls-tree", "--name-only", head, "--", path)))
+
+
+def link_installed_plugins(root: Path, tree: Path, plugin_paths: list[str]) -> list[str]:
+    """Link installed plugin entrypoints and return the directories of those missing."""
     missing = []
-    for directory in plugin_dirs:
-        if not (root / directory).is_dir():
-            missing.append(directory)
+    for path in map(Path, plugin_paths):
+        if not (root / path).is_file():
+            missing.append(str(path.parent))
             continue
-        parts = PurePosixPath(directory).parts
+        parts = path.parts
         modules = Path(*parts[:parts.index("node_modules") + 1])
-        if not (tree / modules).exists():
-            (tree / modules).parent.mkdir(parents=True, exist_ok=True)
-            (tree / modules).symlink_to(root / modules)
-    return missing
+        link_into_tree(root, tree, modules)
+        # When the prefix contains archived sources, link only the missing entrypoint.
+        link_into_tree(root, tree, path)
+    return list(dict.fromkeys(missing))
+
+
+def note_missing_plugins(missing: list[str], label: str, group: list[str], into: Measurement) -> None:
+    verb = "is" if len(missing) == 1 else "are"
+    into.notes.append(f"{label}: {', '.join(missing)} {verb} not installed (run the package manager's install); "
+                      f"{len(group)} JS/TS file(s) not measured")
+    into.unmeasured += group
 
 
 def measure_group(root: Path, head: str | None, config_path: str | None, group: list[str], tree: Path,
@@ -348,14 +368,13 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
     config_dir, config, label = group_config(root, head, config_path)
     measured, enforced, plugin_paths, config_notes = measure_config(config, limits)
     into.notes += [f"{label}: {note}" for note in config_notes]
-    plugin_dirs = [os.path.normpath(str(PurePosixPath(config_dir, p).parent)) for p in plugin_paths]
-    installed = [d for d in plugin_dirs if "node_modules" in PurePosixPath(d).parts]
-    materialize(root, head, group + [d for d in plugin_dirs if d not in installed], tree)
+    plugin_paths = [os.path.normpath(str(PurePosixPath(config_dir, p))) for p in plugin_paths]
+    installation_paths = [p for p in plugin_paths if needs_installed_plugin(root, head, p)]
+    plugin_dirs = [str(PurePosixPath(p).parent) for p in plugin_paths if p not in installation_paths]
+    materialize(root, head, group + plugin_dirs, tree)
     link_node_modules(root, tree, config_dir)
-    if missing := link_installed_plugins(root, tree, installed):
-        into.notes.append(f"{label}: {', '.join(missing)} is not installed (run the package manager's install); "
-                          f"{len(group)} JS/TS file(s) not measured")
-        into.unmeasured += group
+    if missing := link_installed_plugins(root, tree, installation_paths):
+        note_missing_plugins(missing, label, group, into)
         return []
     oxlint = find_oxlint(root, root / config_dir)
     if oxlint is None:
