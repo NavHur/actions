@@ -1,0 +1,138 @@
+name: Release pbp-complexity
+
+# Publishes the binaries binaries.json pins (each one's sha256) for a pbp-complexity-vX.Y.Z tag on a main commit.
+# To release, bump [workspace.package] version in Cargo.toml, merge, then push the matching tag on that commit.
+# Rerunning a failed run is safe: assets already published are kept, not rebuilt.
+on:
+  push:
+    tags: ["pbp-complexity-v*"]
+
+permissions:
+  contents: read
+
+# One run per tag, never cancelled: a re-pushed tag waits for the run in flight instead of cutting it off.
+concurrency:
+  group: release-pbp-complexity-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag names Cargo.toml's version on a main commit
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(python3 -I -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          if [[ "$TAG" != "pbp-complexity-v$version" ]]; then
+            echo "::error::$TAG does not match Cargo.toml's version $version"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$TAG points to $GITHUB_SHA, which is not on main"
+            exit 1
+          fi
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-15
+            target: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # rustup reads rust-toolchain.toml, so the runner builds with the pinned toolchain.
+      - run: rustup show active-toolchain
+      - run: cargo build --release --locked -p pbp-complexity --target ${{ matrix.target }}
+      - name: Smoke test
+        run: |
+          report="$(target/${{ matrix.target }}/release/pbp-complexity python)"
+          test "$report" = '{}'
+      - name: Package
+        run: tar --create --gzip --file "pbp-complexity-${{ matrix.target }}.tar.gz" --directory target/${{ matrix.target }}/release pbp-complexity
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pbp-complexity-${{ matrix.target }}
+          path: pbp-complexity-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      # An asset already published stays: consumers pin its checksum, so a rerun reuses it instead of a rebuild.
+      - name: Attach the binaries and their checksums to the release
+        run: |
+          tag_sha="$(gh api "repos/$GH_REPO/commits/refs%2Ftags%2F$TAG" --jq .sha)"
+          if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::$TAG now points to $tag_sha, not the built $GITHUB_SHA"
+            exit 1
+          fi
+          if ! release="$(gh release view "$TAG" --json body,assets)"; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes ""
+            release="$(gh release view "$TAG" --json body,assets)"
+          fi
+          assets="$(jq -r '.assets[] | select(.state == "uploaded") | .name' <<< "$release")"
+          starters="$(jq -r '.assets[] | select(.state == "starter") | .name' <<< "$release")"
+          notes="$(jq -r '.body' <<< "$release")"
+          missing=()
+          for archive in dist/*.tar.gz; do
+            if grep -Fxq "${archive##*/}" <<< "$assets"; then
+              gh release download "$TAG" --pattern "${archive##*/}" --dir dist --clobber
+            else
+              missing+=("$archive")
+            fi
+          done
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+          if [[ -n "$notes" && "$notes" != "$(cat dist/SHA256SUMS)" ]]; then
+            echo "::error::Archives cannot satisfy existing release notes"
+            exit 1
+          fi
+          if grep -Fxq SHA256SUMS <<< "$assets"; then
+            gh release download "$TAG" --pattern SHA256SUMS --output published-sums
+            diff -u published-sums dist/SHA256SUMS
+          fi
+          # An interrupted upload leaves a "starter" asset that blocks a new upload of the same name.
+          for file in "${missing[@]}" dist/SHA256SUMS; do
+            if grep -Fxq "${file##*/}" <<< "$starters"; then
+              gh release delete-asset "$TAG" "${file##*/}" --yes
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            gh release upload "$TAG" "${missing[@]}"
+          fi
+          if ! grep -Fxq SHA256SUMS <<< "$assets"; then
+            gh release upload "$TAG" dist/SHA256SUMS
+          fi
+          if [[ -z "$notes" ]]; then
+            gh release edit "$TAG" --notes-file dist/SHA256SUMS
+          fi
