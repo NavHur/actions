@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -308,6 +309,33 @@ class Action(unittest.TestCase):
         )
         self.commit("over.js", JS_OVER_THE_LIMIT)
         self.assert_plugin_not_measured(f"{PLUGIN_DIR}, {other_dir} are not installed")
+
+    def test_an_installed_plugin_is_resolved_in_working_tree_mode(self):
+        self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY})
+        entry = self.repo / PLUGIN_ENTRY
+        entry.parent.mkdir(parents=True)
+        entry.write_text(FIXTURE_PLUGIN)
+        (self.repo / "over.js").write_text(JS_OVER_THE_LIMIT)  # uncommitted: no HEAD argument
+        skill = self.scratch / "skill"
+        shutil.copytree(RUN.parent / "skill", skill)
+        subprocess.run(["python3", str(RUN.parent / "oxlint.py"), str(skill)], check=True, capture_output=True)
+        command = ["python3", str(skill / "scripts" / "measure_complexity.py"), self.base, "--check", "--over-only"]
+        env = {
+            **os.environ,
+            "TMPDIR": str(self.scratch),
+            "PBP_OXLINT_PLUGIN": str(RUN.parent.parent / "oxlint-rules" / "pbp.mjs"),
+        }
+
+        def measure() -> subprocess.CompletedProcess:
+            return subprocess.run(command, cwd=self.repo, env=env, capture_output=True, text=True)
+
+        result = measure()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+        entry.unlink()
+        result = measure()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"{PLUGIN_DIR} is not installed (run the package manager's install);", result.stdout)
 
     def assert_plugin_not_measured(self, note: str):
         result = self.run_action()

@@ -325,11 +325,14 @@ def group_config(root: Path, head: str | None, path: str | None) -> tuple[str, d
     return ".", {}, "(no .oxlintrc.json)"
 
 
+def skip_group(into: Measurement, label: str, group: list[str], reason: str) -> None:
+    into.notes.append(f"{label}: {reason}; {len(group)} JS/TS file(s) not measured")
+    into.unmeasured += group
+
+
 def note_missing_plugins(missing: list[str], label: str, group: list[str], into: Measurement) -> None:
     verb = "is" if len(missing) == 1 else "are"
-    into.notes.append(f"{label}: {', '.join(missing)} {verb} not installed (run the package manager's install); "
-                      f"{len(group)} JS/TS file(s) not measured")
-    into.unmeasured += group
+    skip_group(into, label, group, f"{', '.join(missing)} {verb} not installed (run the package manager's install)")
 
 
 def measure_group(root: Path, head: str | None, config_path: str | None, group: list[str], tree: Path,
@@ -346,9 +349,7 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
         return []
     oxlint = find_oxlint(root, root / config_dir)
     if oxlint is None:
-        into.notes.append(f"{label}: no oxlint in the repository or in this skill (run `pnpm install` in "
-                          f"{SKILL_DIR}); {len(group)} JS/TS file(s) not measured")
-        into.unmeasured += group
+        skip_group(into, label, group, f"no oxlint in the repository or in this skill (run `pnpm install` in {SKILL_DIR})")
         return []
     temp_config = tree / config_dir / ".pbp-measure.oxlintrc.json"
     temp_config.parent.mkdir(parents=True, exist_ok=True)

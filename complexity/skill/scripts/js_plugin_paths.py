@@ -81,17 +81,17 @@ def revision_plugin_dirs(root: Path, head: str, path: str) -> list[str]:
             return dirs
         if mode != "120000":
             return []
-        target = linked_plugin_target(root, head, entry, dirs)
+        target, linked_dirs = linked_plugin_target(root, head, entry)
+        dirs += linked_dirs
         pending = target.joinpath(*remaining)
     return []
 
 
-def linked_plugin_target(root: Path, head: str, entry: PurePosixPath, dirs: list[str]) -> PurePosixPath:
+def linked_plugin_target(root: Path, head: str, entry: PurePosixPath) -> tuple[PurePosixPath, list[str]]:
+    """Resolve a symlink's target and, when it is a directory, that directory to archive."""
     target = entry.parent / git(root, "show", f"{head}:{entry}")
     directory, mode, _ = revision_path_entry(root, head, target)
-    if mode == "040000":
-        dirs.append(str(directory))
-    return target
+    return target, [str(directory)] if mode == "040000" else []
 
 
 def plugin_locations(root: Path, head: str | None, paths: list[str]) -> tuple[list[str], list[str]]:
