@@ -12,7 +12,7 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 // Every fixtures*.mjs file beside this one is a table.
 const TABLES = await Promise.all(
   readdirSync(here)
-    .filter((file) => /^fixtures(-[\w-]+)?\.mjs$/.test(file))
+    .filter((file) => file.startsWith('fixtures') && file.endsWith('.mjs'))
     .toSorted()
     .map((file) => import(new URL(file, import.meta.url))),
 )
@@ -102,19 +102,24 @@ function expectations() {
   ]
 }
 
+function matchesReports(messages, reports, line) {
+  const remaining = [...messages]
+  for (const report of reports) {
+    const index = remaining.findIndex(
+      (diagnostic) =>
+        diagnostic.message.includes(report) && (line === undefined || diagnostic.line === line),
+    )
+    if (index < 0) return false
+    remaining.splice(index, 1)
+  }
+  return remaining.length === 0
+}
+
 function failures(byFile) {
   const expected = expectations()
   const problems = expected.flatMap(([file, reports, line]) => {
     const messages = byFile.get(file) ?? []
-    const matches =
-      messages.length === reports.length &&
-      reports.every((report) =>
-        messages.some(
-          (diagnostic) =>
-            diagnostic.message.includes(report) && (line === undefined || diagnostic.line === line),
-        ),
-      )
-    return matches
+    return matchesReports(messages, reports, line)
       ? []
       : [
           `${file}: expected ${JSON.stringify(reports)} at line ${line ?? 'any'}, got ${JSON.stringify(messages)}`,

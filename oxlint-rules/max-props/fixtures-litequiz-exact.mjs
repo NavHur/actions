@@ -127,8 +127,8 @@ export function First(props: { ${members(names(9))} }) { return <div /> }
 export function AtLimit(props: { p1: string; p2: string; p3: string; p4: string; p5: string; p6: string; p7: string; p8: string }) { return <div /> }
 export const Second = (props: { ${members(names(9))}; p10: string }) => <div />
 `,
-    ' 9 application-defined',
-    ' 10 application-defined',
+    'Component `First` has 9',
+    'Component `Second` has 10',
   ],
   'react-local-type-namespace.tsx': [
     `namespace React { export type FC<T> = () => null }\ninterface Props { ${members(names(9))} }\nexport const Card: React.FC<Props> = () => null`,

@@ -45,3 +45,8 @@ export const neverReported = {
       .join(', ')} }) };\n  const { ${names(9).join(', ')} } = model.$props();`,
   ),
 }
+
+export const boundaryLines = {
+  'svelte4-identical-module-first.svelte': 2,
+  'svelte4-identical-instance-first.svelte': 1,
+}
