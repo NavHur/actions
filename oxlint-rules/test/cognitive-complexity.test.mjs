@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { fixtureTestTimeoutMs, lintConfig, lintFixture } from './fixture-runner.mjs'
+import { fixturesDirectory, fixtureTestTimeoutMs, lintConfig, lintFixture } from './fixture-runner.mjs'
 
 const timeout = fixtureTestTimeoutMs
+const scores = 'cognitive-complexity-scores.js.fixture'
 const appendixC = 'cognitive-complexity-appendix-c.ts.fixture'
 
 function config(options) {
@@ -19,6 +22,23 @@ function messages(fixture, options = { max: 0 }) {
 function reported(output, name) {
   return output.find((message) => message.startsWith(`Function \`${name}\` has`))
 }
+
+test('the rule scores the whitepaper examples and the recursion cases', { timeout }, () => {
+  const expectations = [
+    ...readFileSync(join(fixturesDirectory, scores), 'utf8').matchAll(
+      /^[ \t]*\/\/ expect (#?\w+) (\d+)$/gm,
+    ),
+  ].map(([, name, score]) => ({ name, score: Number(score) }))
+  assert.ok(expectations.length >= 10, 'fixture declares expected scores')
+
+  const { status, messages: output } = messages(scores)
+  assert.equal(status, 1)
+  for (const { name, score } of expectations) {
+    const message = reported(output, name)
+    if (score === 0) assert.equal(message, undefined, name)
+    else assert.match(message ?? `${name}: not reported`, new RegExp(`cognitive complexity ${score},`))
+  }
+})
 
 test('the rule scores every Appendix C example', { timeout }, () => {
   const { messages: output } = messages(appendixC)

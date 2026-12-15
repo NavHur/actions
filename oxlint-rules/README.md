@@ -56,9 +56,9 @@ the fixture change that shows it:
   every `exports` specifier and the companion.
 - no-nested-ternary: `test_nested_ternary.py` here.
 - cognitive-complexity: `test/cognitive-complexity.test.mjs`, which checks the
-  whitepaper's Appendix C examples in `test/fixtures/`, and
-  `parity/test_parity.py`, which scores the same probe functions with this
-  rule and with `crates/pbp-complexity`.
+  whitepaper's worked examples, its Appendix C and the recursion cases in
+  `test/fixtures/`, and `parity/test_parity.py`, which scores the same probe
+  functions with this rule and with `crates/pbp-complexity`.
 
 `make rules` runs the `node:test` suites in `test/` (`node --test`), each
 fixture linted by `test/fixture-runner.mjs` with the oxlint installed in
