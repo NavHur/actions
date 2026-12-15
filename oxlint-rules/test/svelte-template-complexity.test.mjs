@@ -284,16 +284,22 @@ test('only script-scoped declarations bind assigned handlers', { timeout: fixtur
   assert.deepEqual(messages(markup, { cognitive: 0 }).map((found) => found.length), [1, 0, 0, 0])
 })
 
-test('missing compiler and failed file reads preserve their causes', () => {
+test('a missing compiler preserves its cause', () => {
   const file = join(scratch, 'example.svelte')
   writeFileSync(file, '<p/>')
   assert.throws(() => checkSvelteTemplates([file], { cwd: scratch }), (error) =>
     error instanceof CheckError && error.cause instanceof Error &&
     /svelte-template-complexity needs svelte\/compiler/.test(error.message),
   )
-  const directory = mkdtempSync(join(scratch, 'broken-link-'))
-  symlinkSync(join(directory, 'missing'), join(directory, 'link.svelte'))
-  assert.throws(() => checkSvelteTemplates([directory], { cwd: projectRoot }), (error) =>
-    error instanceof CheckError && error.cause?.code === 'ENOENT' && /link.svelte/.test(error.message),
-  )
 })
+
+for (const [name, code] of [['missing', 'ENOENT'], ['dir', 'EISDIR']]) {
+  test(`a Svelte symlink read failure preserves ${code} and the filename`, () => {
+    const directory = mkdtempSync(join(scratch, 'link-'))
+    const file = join(directory, `${name}.svelte`)
+    symlinkSync(name === 'dir' ? directory : join(directory, name), file)
+    assert.throws(() => checkSvelteTemplates([directory], { cwd: projectRoot }), (error) =>
+      error instanceof CheckError && error.cause?.code === code && error.message.includes(file),
+    )
+  })
+}

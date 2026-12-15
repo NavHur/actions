@@ -68,9 +68,18 @@ function collectRoots(value) {
   return children(value).flatMap(collectRoots)
 }
 
+function readTemplate(file) {
+  try {
+    return readFileSync(file, 'utf8')
+  } catch (cause) {
+    if (!cause?.syscall) throw cause
+    throw new CheckError(`${file}: cannot read: ${cause.message}`, { cause })
+  }
+}
+
 function parseMarkup(file, parse) {
   // The Svelte parser drops a leading byte-order mark from its offsets, so drop it here too.
-  const original = readFileSync(file, 'utf8')
+  const original = readTemplate(file)
   const source = original.replace(/^\uFEFF/, '')
   try {
     return { source, ast: parse(original, { modern: true, filename: file }) }
