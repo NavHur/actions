@@ -1,0 +1,28 @@
+export function flagged(value: string) {
+  return [
+    value.replaceAll("'", "''"),
+    value.replace(/'/g, "''"),
+    value.replace("'", "''"),
+    value.replaceAll(/'/g, "''"),
+    value["replaceAll"]("'", "''"),
+    value['replace'](/'/g, "''"),
+    value[`replaceAll`]("'", "''"),
+    value.replaceAll(`'`, "''"),
+    value.replaceAll("'", `''`),
+    value.replaceAll(`'`, `''`),
+    value.replaceAll(/\'/g, "''"),
+  ];
+}
+
+export function allowed(value: string) {
+  return [
+    value.replaceAll("'", "'\\''"),
+    value.replaceAll('"', '""'),
+    value.replaceAll("'", ''),
+    value.replaceAll(/''/g, "''"),
+    value.padEnd(2, "''"),
+    value['padEnd'](2, "''"),
+    value.replaceAll(`${value}'`, "''"),
+    value.replaceAll("'", `${value}''`),
+  ];
+}

@@ -11,6 +11,7 @@ published to npm from this directory of NavHur/actions.
 | `@navhur/oxlint-rules/no-long-comment` | `comments` | `no-long-comment` | `{ maxLines, docsPath }`, default 2 lines and no path |
 | `@navhur/oxlint-rules/prefer-type-alias` | `types` | `prefer-type-alias` | none |
 | `@navhur/oxlint-rules/design` | `design` | `native-semantics`, `no-arbitrary-text-size`, `no-nested-dialog`, `prefer-radio-for-few-static-options` | none |
+| `@navhur/oxlint-rules/guards` | `guards` | `no-hand-rolled-sql-escape` | `{ helper }`, optional |
 
 - `cognitive-complexity` scores each top-level function, nested functions
   included, per the SonarSource whitepaper v1.7, the same way as the
@@ -46,6 +47,10 @@ published to npm from this directory of NavHur/actions.
   Base UI `Dialog`/`AlertDialog`, or a component named `*Dialog`);
   `prefer-radio-for-few-static-options` reports a `<select>` with 2 or 3
   static options.
+- `guards` sends code to a shared helper: `no-hand-rolled-sql-escape` reports
+  `.replace`/`.replaceAll` calls that double single quotes (`"'"` or `/'/` to
+  `"''"`); `helper` names the helper the report points to. Exempt the
+  helper's own file in the lint config.
 
 ## Use
 

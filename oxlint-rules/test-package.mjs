@@ -81,6 +81,12 @@ const SAMPLES = {
     file: 'Label.tsx',
     source: 'export const Label = () => <p className="text-[10px]">a</p>\n',
   },
+  './guards': {
+    plugin: 'guards',
+    rule: 'no-hand-rolled-sql-escape',
+    file: 'sql.ts',
+    source: 'export const quote = (value: string) => value.replaceAll("\'", "\'\'")\n',
+  },
   './no-long-comment': {
     plugin: 'comments',
     rule: 'no-long-comment',
