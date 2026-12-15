@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -188,4 +189,76 @@ test('rejects a missing target, a target that is not markup, and unparsable mark
     checkError(() => checkSvelteTemplates([broken], options)),
     /broken\.svelte: cannot parse/,
   )
+})
+
+// An oxlint that prints `stdout` and `stderr` and exits with `status`.
+function oxlintStub(name, { status, stdout, stderr = '' }) {
+  const path = join(scratch, name)
+  const script = `process.stdout.write(${JSON.stringify(stdout)}); process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = ${status}`
+  writeFileSync(path, `#!${process.execPath}\n${script}\n`)
+  chmodSync(path, 0o755)
+  return path
+}
+
+test('reports an oxlint that did not lint as an expected failure', () => {
+  const markup = join(scratch, 'handler.svelte')
+  writeFileSync(markup, '<button onclick={(e) => e}>x</button>')
+  const check = (oxlint) => () => checkSvelteTemplates([markup], { cwd: projectRoot, oxlint })
+  const clean = '{"number_of_files":1,"diagnostics":[]}'
+  const diagnostic =
+    '{"filename":"f0.ts","code":"eslint(complexity)","message":"m","labels":[{"span":{"offset":0}}]}'
+  const plain = oxlintStub('plain', { status: 1, stdout: 'Failed to load plugin\n' })
+  assert.equal(checkError(check(plain)), 'oxlint failed (status 1): Failed to load plugin\n')
+  const runs = [
+    ['a failing exit with a clean report', 3, clean],
+    ['a lint exit with a clean report', 1, clean],
+    ['a clean exit with diagnostics', 0, `{"number_of_files":1,"diagnostics":[${diagnostic}]}`],
+    ['a report for another file count', 0, '{"number_of_files":2,"diagnostics":[]}'],
+  ]
+  runs.forEach(([name, status, stdout], index) => {
+    const stub = oxlintStub(`stub-${index}`, { status, stdout, stderr: 'oxlint crashed\n' })
+    assert.equal(
+      checkError(check(stub)),
+      `oxlint failed (status ${status}): oxlint crashed\n`,
+      name,
+    )
+  })
+  assert.match(checkError(check(join(scratch, 'no-oxlint'))), /^cannot run oxlint: /)
+  const foreign = oxlintStub('foreign', {
+    status: 1,
+    stdout: `{"number_of_files":1,"diagnostics":[${diagnostic.replace('eslint(complexity)', 'other(rule)')}]}`,
+  })
+  assert.match(checkError(check(foreign)), /cannot check a template expression: m$/)
+})
+
+// The command line, end to end: exit codes, findings, the summary and a stackless error.
+test('prints findings and a summary and exits 0, 1 or 2', { timeout: fixtureTestTimeoutMs }, () => {
+  const ok = join(scratch, 'ok.svelte')
+  const heavy = join(scratch, 'heavy.svelte')
+  writeFileSync(ok, '<button onclick={() => {}}>x</button>')
+  writeFileSync(heavy, `<p>x</p>\n<i onclick={(e) => { ${ifs(7)} }}></i>`)
+  const run = (...args) =>
+    spawnSync(process.execPath, [cli, '--oxlint', defaultOxlint, '--cognitive', '6', ...args], {
+      cwd: projectRoot,
+      encoding: 'utf8',
+    })
+  const clean = run(ok)
+  assert.equal(clean.status, 0, clean.stderr)
+  assert.match(
+    clean.stdout,
+    /files scanned: 1; template expressions with functions checked: 1; no complexity findings/,
+  )
+  const over = run(heavy)
+  assert.equal(over.status, 1, over.stderr)
+  assert.match(over.stdout, /heavy\.svelte:2:13 Function `<anonymous>` has cognitive/)
+  assert.match(
+    over.stderr,
+    /^1 template expressions exceed the complexity limits \(files scanned: 1;/,
+  )
+  const typo = run(join(scratch, 'no.svelte'))
+  assert.equal(typo.status, 2)
+  assert.match(typo.stderr, /no\.svelte: no such file or directory\n$/)
+  const badLimit = run('--cyclomatic', 'many', ok)
+  assert.equal(badLimit.status, 2)
+  assert.equal(badLimit.stderr, '--cyclomatic must be a nonnegative integer\n')
 })
