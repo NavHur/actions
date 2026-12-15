@@ -957,8 +957,10 @@ function astroVisitor(checker) {
     Program(program) {
       const { module } = checker.scope
       const [declared] = module.types.get('Props') ?? []
+      // Since oxlint 1.94 the Program spans from offset 0, the frontmatter's blanked fence; its first statement does not.
+      const anchor = declared ?? program.body[0] ?? program
       if (declared !== undefined || module.imports.has('Props'))
-        addFileCandidate(checker, declared ?? program, [countNamed('Props', [], checker.scope)])
+        addFileCandidate(checker, anchor, [countNamed('Props', [], checker.scope)])
     },
     VariableDeclarator(node) {
       if (isAstroProps(node.init)) addFileCandidate(checker, node, [destructuredNames(node.id)])
