@@ -1,6 +1,5 @@
-// Cognitive Complexity per the SonarSource whitepaper (G. Ann Campbell, v1.7), matching pbp-complexity
-// except that recursion is detected by binding, not by name (README.md).
-// measure_complexity.py uses this rule when the repository has no cognitive-complexity rule.
+// SonarSource Cognitive Complexity v1.7 with binding-aware recursion (see README.md).
+// measure_complexity.py uses this rule when a repository has no cognitive-complexity rule.
 
 import { functionName, isRecursiveCall } from './function-identity.mjs';
 

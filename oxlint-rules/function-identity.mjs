@@ -1,10 +1,22 @@
-// Function names and self-recursive call detection for the cognitive complexity rule.
-// Recursion is resolved through the scope manager, so a shadowed name or a call through another
-// owner is not recursion, and a call through an alias, a class or object owner, or `new` is.
+// Resolve recursive calls by binding so shadowed names and unrelated owners stay distinct.
+const WRAPPERS = new Set([
+  'TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression',
+  'TSTypeAssertion', 'TSInstantiationExpression', 'ParenthesizedExpression',
+]);
+
+function unwrap(node) {
+  while (WRAPPERS.has(node?.type)) node = node.expression;
+  return node;
+}
+
+function wrappedValue(node) {
+  while (WRAPPERS.has(node.parent?.type)) node = node.parent;
+  return node;
+}
 
 export function functionName(node) {
   if (node.id && node.id.name) return node.id.name;
-  const parent = node.parent;
+  const parent = wrappedValue(node).parent;
   if (!parent) return '<anonymous>';
   switch (parent.type) {
     case 'VariableDeclarator':
@@ -37,20 +49,31 @@ function staticPropertyName(key, computed) {
 }
 
 function identifierRefersToNode(sourceCode, callee, node) {
-  const variable = resolveVariable(sourceCode, callee);
-  if (!variable) return false;
-  return (
-    assignedToVariable(variable, node) ||
-    variable.defs.some((definition) =>
-      definitionInitializesNode(definition, node),
-    )
-  );
+  const seen = new Set();
+  let variable = resolveVariable(sourceCode, callee);
+  while (variable && !seen.has(variable)) {
+    seen.add(variable);
+    if (
+      assignedToVariable(variable, node) ||
+      variable.defs.some((def) => definitionInitializesNode(def, node))
+    ) return true;
+    variable = aliasTarget(sourceCode, variable);
+  }
+  return false;
+}
+
+function aliasTarget(sourceCode, variable) {
+  const [definition] = variable.defs;
+  if (definition?.type !== 'Variable' || definition.parent.kind !== 'const') return null;
+  if (definition.node.id.type !== 'Identifier') return null;
+  const value = unwrap(definition.node.init);
+  return value?.type === 'Identifier' ? resolveVariable(sourceCode, value) : null;
 }
 
 function assignmentTarget(node) {
-  const assignment = node.parent;
+  const assignment = wrappedValue(node).parent;
   if (assignment?.type !== 'AssignmentExpression') return null;
-  return assignment.operator === '=' && assignment.right === node
+  return assignment.operator === '=' && unwrap(assignment.right) === node
     ? assignment.left
     : null;
 }
@@ -69,7 +92,7 @@ function definitionInitializesNode(definition, node) {
     case 'ClassName':
       return definition.node === node;
     case 'Variable':
-      return definition.node.init === node;
+      return unwrap(definition.node.init) === node;
     default:
       return false;
   }
@@ -95,13 +118,8 @@ function sameReceiverBinding(sourceCode, left, right) {
 }
 
 function resolveVariable(sourceCode, identifier) {
-  let scope = sourceCode.getScope(identifier);
-  while (scope) {
-    const variable = scope.set.get(identifier.name);
-    if (variable) return variable;
-    scope = scope.upper;
-  }
-  return null;
+  const scope = sourceCode.getScope(identifier);
+  return scope.references.find((ref) => ref.identifier === identifier)?.resolved;
 }
 
 function isRecursiveMethodCall(sourceCode, callee, node) {
@@ -111,14 +129,14 @@ function isRecursiveMethodCall(sourceCode, callee, node) {
   const key = member.type === 'MemberExpression' ? member.property : member.key;
   return (
     sameMemberKey(key, member.computed, callee.property, callee.computed) &&
-    recursiveReceiver(sourceCode, callee.object, member, node)
+    recursiveReceiver(sourceCode, unwrap(callee.object), member, node)
   );
 }
 
 function methodMember(node) {
   if (!['FunctionExpression', 'ArrowFunctionExpression'].includes(node.type))
     return null;
-  const parent = node.parent;
+  const parent = wrappedValue(node).parent;
   if (!parent) return null;
   const member =
     parent.type === 'AssignmentExpression' ? assignmentTarget(node) : parent;
@@ -182,7 +200,8 @@ function recursionTarget(call, fn) {
 
 export function isRecursiveCall(sourceCode, call, fn) {
   const target = recursionTarget(call, fn);
-  return call.callee.type === 'Identifier'
-    ? identifierRefersToNode(sourceCode, call.callee, target)
-    : isRecursiveMethodCall(sourceCode, call.callee, fn);
+  const callee = unwrap(call.callee);
+  return callee.type === 'Identifier'
+    ? identifierRefersToNode(sourceCode, callee, target)
+    : isRecursiveMethodCall(sourceCode, callee, fn);
 }

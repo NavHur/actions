@@ -413,11 +413,25 @@ function forHeaders(flag) { for (let x = flag ? 1 : 0; flag ? true : false; x = 
 function forInHeader(flag) { for (const x in flag ? {} : {}) {} }
 // expect switchHeader 2
 function switchHeader(flag) { switch (flag ? 1 : 0) { case 1: break; } }
+// The condition stays at the outer nesting depth.
 // expect ternaryHeader 2
 function ternaryHeader(flag) { return (flag ? true : false) ? 1 : 0; }
 // expect branchArrow 4
-function branchArrow(flag) { return flag ? (() => flag ? 1 : 0) : 0; }
+function branchArrow(flag) {
+  return flag ? (() =>
+    flag ? 1 : 0
+  ) : 0;
+}
 // expect elseIfHeaders 4
 function elseIfHeaders(flag) { if (flag ? true : false) {} else if (flag ? true : false) {} }
 // expect unbracedBodies 6
 function unbracedBodies(a, b, c) { if (a) while (b) if (c) return; }
+
+// expect throughAlias 1
+function throughAlias() { const first = throughAlias; const alias = first; alias(); }
+// expect shadowAlias 0
+function shadowAlias(other) { const alias = shadowAlias; { const alias = other; alias(); } }
+// expect aliasCycle 0
+function aliasCycle() { const a = b; const b = a; a(); }
+// expect defaultSelf 1
+function defaultSelf(n = defaultSelf()) { var defaultSelf = 1; }

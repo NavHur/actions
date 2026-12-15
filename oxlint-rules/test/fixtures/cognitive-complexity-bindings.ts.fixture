@@ -1,0 +1,6 @@
+function typeShadow() { type typeShadow = number; typeShadow(); }
+function valueShadow(value: () => void) { const valueShadow = value; valueShadow(); }
+function nonNull() { nonNull!(); }
+const typed = (() => typed()) satisfies () => void;
+let handler: () => void;
+handler = (() => handler()) as () => void;
