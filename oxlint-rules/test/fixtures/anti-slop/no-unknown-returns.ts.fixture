@@ -1,0 +1,145 @@
+type Unknowable = unknown;
+type Chained = Unknowable;
+type Generic<Value> = unknown;
+type CycleOne = CycleTwo;
+type CycleTwo = CycleOne;
+export type Exported = unknown;
+type Known = string;
+type Wrapped = (unknown);
+
+// Direct contracts.
+function direct(): unknown { // bad unknown
+  return 1;
+}
+function parenthesized(): (unknown) { // bad unknown
+  return 1;
+}
+function promised(): Promise<unknown> { // bad unknown
+  return Promise.resolve(1);
+}
+function promiseLike(): PromiseLike<unknown> { // bad unknown
+  return Promise.resolve(1);
+}
+function nestedPromise(): Promise<Promise<unknown>> { // bad unknown
+  return Promise.resolve(Promise.resolve(1));
+}
+function unionMember(): string | unknown { // bad unknown
+  return 1;
+}
+function promisedUnion(): Promise<string | unknown> { // bad unknown
+  return Promise.resolve(1);
+}
+function bareArrow(): void {}
+function bare(): Promise { // ok
+  return Promise.resolve();
+}
+function promisedKnown(): Promise<string> { // ok
+  return Promise.resolve("");
+}
+function arrayOfUnknown(): Unknowable[] { // ok
+  return [];
+}
+function genericUnknown(): Array<unknown> { // ok
+  return [];
+}
+function qualified(): Namespace.Unknowable { // ok
+  return 1;
+}
+function noReturnType() { // ok
+  return 1;
+}
+
+// Aliases.
+function aliased(): Unknowable { // bad unknown
+  return 1;
+}
+function chained(): Chained { // bad unknown
+  return 1;
+}
+function exported(): Exported { // bad unknown
+  return 1;
+}
+function wrappedAlias(): Wrapped { // bad unknown
+  return 1;
+}
+function promisedAlias(): Promise<Unknowable> { // bad unknown
+  return Promise.resolve(1);
+}
+function unionAlias(): Known | Unknowable { // bad unknown
+  return 1;
+}
+function generic(): Generic<string> { // ok
+  return 1;
+}
+function genericBare(): Generic { // ok
+  return 1;
+}
+function cyclic(): CycleOne { // ok
+  return 1;
+}
+function known(): Known { // ok
+  return "";
+}
+function undeclared(): Missing { // ok
+  return 1;
+}
+
+// Every function-like owner.
+const arrow = (): unknown => 1; // bad unknown
+const expression = function (): unknown { // bad unknown
+  return 1;
+};
+class Members {
+  method(): unknown { // bad unknown
+    return 1;
+  }
+  get accessor(): unknown { // bad unknown
+    return 1;
+  }
+  static field = (): unknown => 1; // bad unknown
+}
+abstract class Abstract {
+  abstract abstractMethod(): unknown; // bad unknown
+}
+declare function declared(): unknown; // bad unknown
+interface Signatures {
+  method(): unknown; // bad unknown
+  (): unknown; // bad unknown
+  new (): unknown; // bad unknown
+  property: () => unknown; // bad unknown
+  constructable: new () => unknown; // bad unknown
+  known(): string; // ok
+}
+type FunctionType = () => unknown; // bad unknown
+type ConstructorType = new () => Promise<unknown>; // bad unknown
+
+// Type parameters shadow module aliases.
+function shadowedByFunction<Unknowable>(): Unknowable { // ok
+  return 1 as Unknowable;
+}
+class ShadowedByClass<Unknowable> {
+  method(): Unknowable { // ok
+    return 1 as Unknowable;
+  }
+}
+interface ShadowedByInterface<Unknowable> {
+  method(): Unknowable; // ok
+}
+type ShadowedByAlias<Unknowable> = () => Unknowable; // ok
+function shadowedOuter<Unknowable>() {
+  return (): Unknowable => 1 as Unknowable; // ok
+}
+function otherParameter<Other>(): Unknowable { // bad unknown
+  return 1;
+}
+type ShadowedByMappedKey = { [Unknowable in string]: () => Unknowable }; // ok
+type ShadowedByMappedName = { [Unknowable in string as (() => Unknowable) extends never ? never : Unknowable]: number }; // ok
+type OtherMappedKey = { [Other in string]: () => Unknowable }; // bad unknown
+type ConstraintOnly = { [Unknowable in () => Unknowable]: number }; // bad unknown
+type InferredShadow<Value> = Value extends (infer Unknowable)[] ? () => Unknowable : never; // ok
+type InferredDeep<Value> = Value extends Promise<[string, ...(infer Unknowable)[]]> ? () => Unknowable : never; // ok
+type InferredUnion<Value> = Value extends (infer Unknowable) | string ? () => Unknowable : never; // ok
+type InferredParameter<Value> = Value extends (argument: infer Unknowable) => void ? () => Unknowable : never; // ok
+type InferredOther<Value> = Value extends (infer Other)[] ? () => Unknowable : never; // bad unknown
+type InferredFalse<Value> = Value extends (infer Unknowable)[] ? never : () => Unknowable; // bad unknown
+type InferredNone<Value> = Value extends string ? () => Unknowable : never; // bad unknown

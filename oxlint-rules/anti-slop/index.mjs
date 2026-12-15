@@ -9,6 +9,7 @@ import { noReflectGetRule } from "./rules/no-reflect-get.mjs";
 import { noRuntimeTypeofRule } from "./rules/no-runtime-typeof.mjs";
 import { noForbiddenTermInSymbolNamesRule } from "./rules/no-shape-in-symbol-names.mjs";
 import { noUnknownParametersRule } from "./rules/no-unknown-parameters.mjs";
+import { noUnknownReturnsRule } from "./rules/no-unknown-returns.mjs";
 import { noUnknownTypeAliasesRule } from "./rules/no-unknown-type-aliases.mjs";
 import { requireSafetyCommentForTypeAssertionRule } from "./rules/require-safety-comment-for-type-assertion.mjs";
 
@@ -25,6 +26,7 @@ const antiSlopPlugin = {
 		"no-runtime-typeof": noRuntimeTypeofRule,
 		"no-shape-in-symbol-names": noForbiddenTermInSymbolNamesRule,
 		"no-unknown-parameters": noUnknownParametersRule,
+		"no-unknown-returns": noUnknownReturnsRule,
 		"no-unknown-type-aliases": noUnknownTypeAliasesRule,
 		"require-safety-comment-for-type-assertion": requireSafetyCommentForTypeAssertionRule,
 	},
