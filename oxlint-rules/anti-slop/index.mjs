@@ -11,6 +11,7 @@ import { noForbiddenTermInSymbolNamesRule } from "./rules/no-shape-in-symbol-nam
 import { noUnknownParametersRule } from "./rules/no-unknown-parameters.mjs";
 import { noUnknownReturnsRule } from "./rules/no-unknown-returns.mjs";
 import { noUnknownTypeAliasesRule } from "./rules/no-unknown-type-aliases.mjs";
+import { noUnsafeDictionaryTypeRule } from "./rules/no-unsafe-dictionary-type.mjs";
 import { requireSafetyCommentForTypeAssertionRule } from "./rules/require-safety-comment-for-type-assertion.mjs";
 
 /** Generic Oxlint rules that reject low-evidence and low-signal implementation patterns. */
@@ -24,6 +25,7 @@ const antiSlopPlugin = {
 		"no-reflect-apply": noReflectApplyRule,
 		"no-reflect-get": noReflectGetRule,
 		"no-runtime-typeof": noRuntimeTypeofRule,
+		"no-unsafe-dictionary-type": noUnsafeDictionaryTypeRule,
 		"no-shape-in-symbol-names": noForbiddenTermInSymbolNamesRule,
 		"no-unknown-parameters": noUnknownParametersRule,
 		"no-unknown-returns": noUnknownReturnsRule,

@@ -1,0 +1,30 @@
+// Local declarations named like a built-in utility type shadow it.
+import { Record } from "./record";
+import type { Original as PropertyKey } from "./keys";
+export { reexported } from "./elsewhere";
+export * from "./everything";
+
+type Pick<Source, Keys> = Source;
+interface Partial<Value> {
+  held: Value;
+}
+enum Omit {
+  Member,
+}
+class Readonly<Value> {
+  held!: Value;
+}
+function Required() {}
+export default function () {}
+
+type ShadowedRecord = Record<string, unknown>; // ok
+type ShadowedPick = Pick<{ [key: string]: unknown }, "a">; // bad unknown
+type ShadowedPartial = Partial<{ [key: string]: any }>; // bad any
+type ShadowedOmit = Omit<{ [key: string]: object }, "a">; // bad object
+type ShadowedReadonly = Readonly<{ [key: string]: unknown }>; // bad unknown
+type ShadowedRequired = Required<{ [key: string]: any }>; // bad any
+type ShadowedValue = { [key: string]: Readonly<unknown> }; // ok
+type ShadowedMapped = { [Key in PropertyKey]: unknown }; // bad unknown
+type ShadowedKey = { [Key in string]: Partial<unknown> }; // ok
+type NonNullable<Value> = Value;
+type ShadowedNonNull = { [key: string]: NonNullable<unknown> }; // bad unknown
