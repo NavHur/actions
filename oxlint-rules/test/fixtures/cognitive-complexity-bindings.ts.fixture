@@ -4,3 +4,10 @@ function nonNull() { nonNull!(); }
 const typed = (() => typed()) satisfies () => void;
 let handler: () => void;
 handler = (() => handler()) as () => void;
+function typeFirst() { type alias = number; const alias = typeFirst; alias(); }
+function valueFirst() { const alias = valueFirst; type alias = number; alias(); }
+let asserted: () => void;
+asserted! = () => asserted();
+const target: any = {};
+(target as any).walk = () => target.walk();
+(target!.nested as any).visit = () => (target as any).nested!.visit();

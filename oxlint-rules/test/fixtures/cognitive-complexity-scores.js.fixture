@@ -435,3 +435,27 @@ function shadowAlias(other) { const alias = shadowAlias; { const alias = other; 
 function aliasCycle() { const a = b; const b = a; a(); }
 // expect defaultSelf 1
 function defaultSelf(n = defaultSelf()) { var defaultSelf = 1; }
+
+let wrapper = () => 0;
+const previous = wrapper;
+// expect wrapper 0
+wrapper = () => previous();
+let current;
+// expect current 1
+current = () => captured();
+const captured = current;
+
+const owner = {};
+const sameOwner = owner;
+const anotherOwner = {};
+// expect viaOwner 1
+owner.viaOwner = () => sameOwner.viaOwner();
+// expect viaOriginal 1
+sameOwner.viaOriginal = () => owner.viaOriginal();
+// expect viaOther 0
+owner.viaOther = () => anotherOwner.viaOther();
+let moving = {};
+const original = moving;
+moving = {};
+// expect viaPrevious 0
+moving.viaPrevious = () => original.viaPrevious();

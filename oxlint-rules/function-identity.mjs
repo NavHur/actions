@@ -22,7 +22,7 @@ export function functionName(node) {
     case 'VariableDeclarator':
       return parent.id.type === 'Identifier' ? parent.id.name : '<anonymous>';
     case 'AssignmentExpression':
-      return assignmentName(parent.left);
+      return assignmentName(unwrap(parent.left));
     case 'Property':
     case 'MethodDefinition':
     case 'PropertyDefinition':
@@ -49,32 +49,49 @@ function staticPropertyName(key, computed) {
 }
 
 function identifierRefersToNode(sourceCode, callee, node) {
-  const seen = new Set();
-  let variable = resolveVariable(sourceCode, callee);
-  while (variable && !seen.has(variable)) {
-    seen.add(variable);
+  for (const variable of bindings(sourceCode, callee, node)) {
     if (
       assignedToVariable(variable, node) ||
       variable.defs.some((def) => definitionInitializesNode(def, node))
     ) return true;
-    variable = aliasTarget(sourceCode, variable);
   }
   return false;
 }
 
-function aliasTarget(sourceCode, variable) {
-  const [definition] = variable.defs;
-  if (definition?.type !== 'Variable' || definition.parent.kind !== 'const') return null;
-  if (definition.node.id.type !== 'Identifier') return null;
+function* bindings(sourceCode, identifier, owner) {
+  const seen = new Set();
+  let variable = resolveVariable(sourceCode, identifier);
+  while (variable && !seen.has(variable)) {
+    seen.add(variable);
+    yield variable;
+    variable = capturedBinding(sourceCode, variable, owner);
+  }
+}
+
+function reassignedBetween(variable, capture, owner) {
+  const start = Math.min(capture.range[0], owner.range[0]);
+  const end = Math.max(capture.range[0], owner.range[0]);
+  return variable.references.some((ref) =>
+    !ref.init && ref.isWrite() && start < ref.identifier.range[0] && ref.identifier.range[0] < end,
+  );
+}
+
+function capturedBinding(sourceCode, variable, owner) {
+  const definition = variable.defs.find(
+    (def) => def.type === 'Variable' && def.parent.kind === 'const',
+  );
+  if (definition?.node.id.type !== 'Identifier') return null;
   const value = unwrap(definition.node.init);
-  return value?.type === 'Identifier' ? resolveVariable(sourceCode, value) : null;
+  if (value?.type !== 'Identifier') return null;
+  const target = resolveVariable(sourceCode, value);
+  return target && !reassignedBetween(target, value, owner) ? target : null;
 }
 
 function assignmentTarget(node) {
   const assignment = wrappedValue(node).parent;
   if (assignment?.type !== 'AssignmentExpression') return null;
   return assignment.operator === '=' && unwrap(assignment.right) === node
-    ? assignment.left
+    ? unwrap(assignment.left)
     : null;
 }
 
@@ -98,7 +115,9 @@ function definitionInitializesNode(definition, node) {
   }
 }
 
-function sameReceiverBinding(sourceCode, left, right) {
+function sameReceiverBinding(sourceCode, receiver, target) {
+  const left = unwrap(receiver);
+  const right = unwrap(target);
   if (left.type === 'MemberExpression' && right.type === 'MemberExpression') {
     return (
       sameMemberKey(
@@ -110,11 +129,8 @@ function sameReceiverBinding(sourceCode, left, right) {
     );
   }
   if (left.type !== 'Identifier' || right.type !== 'Identifier') return false;
-  const variable = resolveVariable(sourceCode, left);
-  return (
-    variable?.references.some((reference) => reference.identifier === right) ??
-    false
-  );
+  const owners = new Set(bindings(sourceCode, right, right));
+  return [...bindings(sourceCode, left, right)].some((variable) => owners.has(variable));
 }
 
 function resolveVariable(sourceCode, identifier) {
