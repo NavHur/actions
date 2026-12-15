@@ -20,13 +20,18 @@ except the one deliberate change below.
 
 - Deliberate behavior change: `no-module-mocking` also treats `vi` imported
   from `vite-plus/test` as Vitest's, so `vi.mock` there is reported.
-- Refactored rules: `no-module-mocking`, `no-object-parameters`,
-  `no-unknown-parameters`, `no-unknown-returns`, `no-unknown-type-aliases` and
-  `require-safety-comment-for-type-assertion`. The other rules and
-  `shared/reflect-method` are unchanged.
+- Refactored rules: `no-known-value-widening`, `no-module-mocking`,
+  `no-object-parameters`, `no-unknown-parameters`, `no-unknown-returns`,
+  `no-unknown-type-aliases`, `no-unsafe-dictionary-type`,
+  `no-widen-then-assert` and `require-safety-comment-for-type-assertion`. The
+  other rules and `shared/reflect-method` are unchanged.
+- `shared/dictionary-types` is split into `type-environment`,
+  `dictionary-types`, `widening-target` and `known-evidence`.
 - `shared/type-aliases` is new. `no-object-parameters`, `no-unknown-returns`
   and `no-unknown-type-aliases` share it.
 - `shared/lexical-type-parameters` is refactored.
+- `no-widen-then-assert` uses `shared/assertion-type-comparison` for broad
+  type classification and assertion narrowing checks.
 
 This package ships the plugin as JavaScript, because Node does not strip types
 from files under `node_modules`:
