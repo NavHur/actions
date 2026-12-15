@@ -1,0 +1,8 @@
+declare function twice(value: number): number;
+Reflect.apply(twice, undefined, [1]); // bad
+Reflect["apply"](twice, undefined, [1]); // bad
+Reflect.get({ a: 1 }, "a"); // ok
+twice.apply(undefined, [1]); // ok
+function local(Reflect: { apply(): void }) {
+  Reflect.apply(); // ok
+}

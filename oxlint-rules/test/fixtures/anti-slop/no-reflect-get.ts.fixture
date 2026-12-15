@@ -1,0 +1,8 @@
+declare const record: { a: number };
+Reflect.get(record, "a"); // bad
+Reflect["get"](record, "a"); // bad
+Reflect.has(record, "a"); // ok
+record.a; // ok
+function local(Reflect: { get(): void }) {
+  Reflect.get(); // ok
+}

@@ -75,6 +75,12 @@ function lintPackagedRules() {
 // name, a rule it reports, and a file that rule reports.
 const COMBINED_EXPORTS = ['./cognitive-complexity', './max-props', './nested-ternary']
 const SAMPLES = {
+  './anti-slop': {
+    plugin: 'anti-slop',
+    rule: 'no-reflect-get',
+    file: 'read.ts',
+    source: 'export const read = (record: object) => Reflect.get(record, "key")\n',
+  },
   './design': {
     plugin: 'design',
     rule: 'no-arbitrary-text-size',

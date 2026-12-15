@@ -12,6 +12,7 @@ published to npm from this directory of NavHur/actions.
 | `@navhur/oxlint-rules/prefer-type-alias` | `types` | `prefer-type-alias` | none |
 | `@navhur/oxlint-rules/design` | `design` | `native-semantics`, `no-arbitrary-text-size`, `no-nested-dialog`, `prefer-radio-for-few-static-options` | none |
 | `@navhur/oxlint-rules/guards` | `guards` | `no-hand-rolled-sql-escape`, `no-hand-written-fixture` | `{ helper }`, optional; `{ fields, factory, minFields, name }`, `fields` and `factory` required, `minFields` default 8 |
+| `@navhur/oxlint-rules/anti-slop` | `anti-slop` | Rules from [dmmulroy/anti-slop](https://github.com/dmmulroy/anti-slop), listed in [`anti-slop/index.mjs`](anti-slop/index.mjs); MIT, see [`anti-slop/UPSTREAM.md`](anti-slop/UPSTREAM.md) | `no-runtime-typeof`: `{ allowInTypeGuards }`, default false |
 
 - `cognitive-complexity` scores each top-level function, nested functions
   included, per the SonarSource whitepaper v1.7, the same way as the

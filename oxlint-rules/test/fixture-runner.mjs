@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -57,10 +57,11 @@ export function parseLintReport(result, fixtureName) {
   }
 }
 
-// Lints a copy of fixtures/NAME, named without its `.fixture` suffix, and returns the finished run.
+// Lints a copy of fixtures/NAME (NAME may name a subdirectory), named without its directory and
+// `.fixture` suffix, and returns the finished run.
 export function runFixture(fixtureName, config, { oxlint = defaultOxlint, args = [] } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'oxlint-rules-'))
-  const file = join(directory, fixtureName.replace(/\.fixture$/, ''))
+  const file = join(directory, basename(fixtureName).replace(/\.fixture$/, ''))
   const configPath = join(directory, '.oxlintrc.json')
   try {
     copyFileSync(join(fixturesDirectory, fixtureName), file)

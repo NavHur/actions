@@ -1,7 +1,7 @@
 {
   "name": "@navhur/oxlint-rules",
   "version": "0.1.1",
-  "description": "Shared Oxlint JS plugin rules: cognitive complexity, max props per component, nested ternaries",
+  "description": "Shared Oxlint JS plugin rules: cognitive complexity, max props per component, nested ternaries, comments, type aliases, design, guards and the vendored anti-slop rules",
   "type": "module",
   "repository": {
     "type": "git",
@@ -13,6 +13,7 @@
     "url": "https://github.com/NavHur/actions/issues"
   },
   "exports": {
+    "./anti-slop": "./anti-slop/index.mjs",
     "./cognitive-complexity": "./pbp.mjs",
     "./design": "./design/index.mjs",
     "./guards": "./guards/index.mjs",
@@ -29,6 +30,11 @@
     "nested-ternary.mjs",
     "no-long-comment.mjs",
     "prefer-type-alias.mjs",
+    "anti-slop/LICENSE",
+    "anti-slop/UPSTREAM.md",
+    "anti-slop/*.mjs",
+    "anti-slop/rules/*.mjs",
+    "anti-slop/shared/*.mjs",
     "design/*.mjs",
     "guards/*.mjs",
     "max-props/README.md",

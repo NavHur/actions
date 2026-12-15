@@ -1,4 +1,5 @@
 // Fixtures mark each line a rule must report with `// bad <rule>` and each line no rule may report with `// ok`.
+// One-rule fixtures, such as anti-slop's, mark `// bad <detail>`, a text the report's message contains.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -41,4 +42,17 @@ export function assertMarkedFindings(fixtureName, plugin, diagnostics) {
     assert.ok(!ok.has(line), `line ${line} is marked ok but ${rule} reported it\n${output}`)
     assert.ok(bad.has(line), `line ${line} reported by ${rule} without a marker\n${output}`)
   }
+}
+
+// The `// bad <detail>` lines, in order, and the `// ok` lines of a one-rule fixture.
+export function expectedDetails(fixtureName) {
+  const lines = readFileSync(join(fixturesDirectory, fixtureName), 'utf8').split('\n')
+  const bad = []
+  const ok = new Set()
+  lines.forEach((text, index) => {
+    const marker = /\/\/ (bad|ok)\b ?(.*)$/.exec(text)
+    if (marker?.[1] === 'ok') ok.add(index + 1)
+    if (marker?.[1] === 'bad') bad.push({ line: index + 1, detail: marker[2] })
+  })
+  return { bad, ok }
 }
