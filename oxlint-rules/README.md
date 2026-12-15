@@ -50,8 +50,14 @@ the fixture change that shows it:
 - the export map: `test-package.mjs` packs the package, installs it and runs
   every `exports` specifier and the companion.
 - no-nested-ternary: `test_nested_ternary.py` here.
-- cognitive-complexity: `parity/test_parity.py`, which scores the same probe
-  functions with this rule and with `crates/pbp-complexity`.
+- cognitive-complexity: `test/cognitive-complexity.test.mjs`, which checks the
+  whitepaper's Appendix C examples in `test/fixtures/`, and
+  `parity/test_parity.py`, which scores the same probe functions with this
+  rule and with `crates/pbp-complexity`.
+
+`make rules` runs the `node:test` suites in `test/` (`node --test`), each
+fixture linted by `test/fixture-runner.mjs` with the oxlint installed in
+`max-props/`. `make parity` and `make max-props` run the rest.
 
 A consumer that finds a gap adds the case here, not to a local copy. It can run
 the installed version against the max-props tables with
