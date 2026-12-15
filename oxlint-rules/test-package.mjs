@@ -75,6 +75,12 @@ function lintPackagedRules() {
 // name, a rule it reports, and a file that rule reports.
 const COMBINED_EXPORTS = ['./cognitive-complexity', './max-props', './nested-ternary']
 const SAMPLES = {
+  './design': {
+    plugin: 'design',
+    rule: 'no-arbitrary-text-size',
+    file: 'Label.tsx',
+    source: 'export const Label = () => <p className="text-[10px]">a</p>\n',
+  },
   './no-long-comment': {
     plugin: 'comments',
     rule: 'no-long-comment',

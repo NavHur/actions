@@ -1,0 +1,37 @@
+// Each `// bad <rule>` line must be reported by that rule; `// ok` lines must not.
+export function Forms({ years }: { years: number[] }) {
+  return (
+    <form>
+      <select name="need"> {/* bad prefer-radio-for-few-static-options */}
+        <option value="prospective">Prospective</option>
+        <option value="present">Present</option>
+      </select>
+      <select name="review"> {/* bad prefer-radio-for-few-static-options */}
+        <option value="">Any</option>
+        <option value="verified">Verified</option>
+        <option value="nominated">Nominated</option>
+      </select>
+      <select name="year"> {/* ok */}
+        <option value="">All years</option>
+        {years.map((year) => (
+          <option key={year} value={year}>
+            {year}
+          </option>
+        ))}
+      </select>
+      <select name="county"> {/* ok */}
+        <option value="">All</option>
+        <option value="atlantic">Atlantic</option>
+        <option value="bergen">Bergen</option>
+        <option value="camden">Camden</option>
+      </select>
+      <select name="spaced"> {/* bad prefer-radio-for-few-static-options */}
+        <option value="yes">Yes</option>{" "}
+        <option value="no">No</option>
+      </select>
+      <select name="one"> {/* ok */}
+        <option value="">Only</option>
+      </select>
+    </form>
+  );
+}

@@ -14,6 +14,7 @@
   },
   "exports": {
     "./cognitive-complexity": "./pbp.mjs",
+    "./design": "./design/index.mjs",
     "./max-props": "./max-props/max-props.mjs",
     "./nested-ternary": "./nested-ternary.mjs",
     "./no-long-comment": "./no-long-comment.mjs",
@@ -27,6 +28,7 @@
     "nested-ternary.mjs",
     "no-long-comment.mjs",
     "prefer-type-alias.mjs",
+    "design/*.mjs",
     "max-props/README.md",
     "max-props/.oxfmtrc.json",
     "max-props/*.mjs",
