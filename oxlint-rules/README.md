@@ -8,6 +8,7 @@ published to npm from this directory of NavHur/actions.
 | `@navhur/oxlint-rules/cognitive-complexity` | `pbp` | `cognitive-complexity` | `{ max }`, default 15 |
 | `@navhur/oxlint-rules/max-props` | `props` | `max-props` | `{ max }`, default 8 |
 | `@navhur/oxlint-rules/nested-ternary` | `nested-conditional` | `no-nested-ternary` | `{ acrossFunctions }`, default false |
+| `@navhur/oxlint-rules/no-long-comment` | `comments` | `no-long-comment` | `{ maxLines, docsPath }`, default 2 lines and no path |
 
 - `cognitive-complexity` scores each top-level function, nested functions
   included, per the SonarSource whitepaper v1.7, the same way as the
@@ -25,6 +26,12 @@ published to npm from this directory of NavHur/actions.
   consequent and alternate positions, missing test positions and deeper nests.
   With `acrossFunctions: true` it also reports a conditional inside a function
   that is itself inside a conditional, such as `a ? () => (b ? 1 : 2) : null`.
+- `no-long-comment` caps each source comment at `maxLines` lines of prose.
+  JSDoc, trailing comments, blank lines, tooling directives (`oxlint-`,
+  `@ts-`, ...) and references (`See `, `Ref:`, URLs, issue keys such as
+  `ABC-12`) don't count. With `docsPath`, such as `"docs/adr/"`, a line naming
+  that path is a reference too, and the report says to extract the rationale
+  there.
 
 ## Use
 
@@ -57,6 +64,7 @@ the fixture change that shows it:
 - the export map: `test-package.mjs` packs the package, installs it and runs
   every `exports` specifier and the companion.
 - no-nested-ternary: `test_nested_ternary.py` here.
+- the other rules: `test/<rule>.test.mjs` and their `test/fixtures/`.
 - cognitive-complexity: `test/cognitive-complexity.test.mjs`, which checks the
   whitepaper's worked examples, its Appendix C and the recursion cases in
   `test/fixtures/`, and `parity/test_parity.py`, which scores the same probe

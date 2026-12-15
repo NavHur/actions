@@ -1,7 +1,7 @@
 // Exercise the packed consumer contract in an isolated pnpm-style workspace.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -71,6 +71,47 @@ function lintPackagedRules() {
   )
 }
 
+// The exports lintPackagedRules loads together, and one sample for each other export: its plugin
+// name, a rule it reports, and a file that rule reports.
+const COMBINED_EXPORTS = ['./cognitive-complexity', './max-props', './nested-ternary']
+const SAMPLES = {
+  './no-long-comment': {
+    plugin: 'comments',
+    rule: 'no-long-comment',
+    file: 'notes.ts',
+    source: '// one\n// two\n// three\nexport const notes = 1\n',
+  },
+}
+
+function lintSample(entry, { plugin, rule, ruleOptions, file, source }) {
+  writeFileSync(
+    join(cwd, '.oxlintrc.json'),
+    JSON.stringify({
+      categories: { correctness: 'off' },
+      jsPlugins: [{ name: plugin, specifier: `@navhur/oxlint-rules${entry.slice(1)}` }],
+      rules: { [`${plugin}/${rule}`]: ruleOptions === undefined ? 'error' : ['error', ruleOptions] },
+    }),
+  )
+  writeFileSync(join(cwd, file), source)
+  assert.throws(
+    () => execFileSync(oxlint, ['-f', 'json', file], options),
+    (error) => {
+      assert.equal(error.status, 1, `${entry}: ${error.stdout}${error.stderr}`)
+      const codes = JSON.parse(error.stdout).diagnostics.map(({ code }) => code)
+      assert.deepEqual(codes, [`${plugin}(${rule})`], entry)
+      return true
+    },
+  )
+}
+
+// Every export but the max-props/* files loads from the tarball and reports.
+function lintEachExport() {
+  const manifest = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'))
+  const entries = Object.keys(manifest.exports).filter((entry) => !entry.endsWith('/*'))
+  assert.deepEqual(entries.toSorted(), [...COMBINED_EXPORTS, ...Object.keys(SAMPLES)].toSorted())
+  for (const [entry, sample] of Object.entries(SAMPLES)) lintSample(entry, sample)
+}
+
 function checkCompanionCli() {
   writeFileSync(join(cwd, 'bad.svelte'), '<p>{a ? (b ? 1 : 2) : 3}</p>')
   const args = [
@@ -100,6 +141,7 @@ function checkInstalledFixtures() {
 try {
   installPackedRules()
   lintPackagedRules()
+  lintEachExport()
   checkCompanionCli()
   checkInstalledFixtures()
   console.log('packed oxlint rules consumer checks passed')

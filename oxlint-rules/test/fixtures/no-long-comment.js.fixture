@@ -1,0 +1,54 @@
+// rationale one
+// rationale two
+// rationale three
+const longRun = 1;
+
+// one
+// https://example.com/reference
+// two
+const references = 2;
+
+/**
+ * An API description.
+ * With several lines.
+ * And a third line.
+ */
+function api() {}
+
+/* first
+ * second
+ * third */
+const block = 3;
+
+const trailing = 4; // one
+// two
+// three
+const separate = 5;
+
+// one
+
+// two
+// three
+const blank = 6;
+
+/* one
+ * two */
+// three
+// four
+const blockBoundary = 7;
+
+// oxlint-disable no-unused-vars
+// one
+// Ref: documented somewhere
+// two
+const directives = 8;
+
+const inline = 9; /* one
+ * two
+ * three */
+
+// one
+// two
+// three
+// four
+const fourLines = 10;
