@@ -16,6 +16,7 @@ for (const fixture of [
   'design-dialogs.tsx.fixture',
   'design-forms.tsx.fixture',
   'design-native-semantics.tsx.fixture',
+  'design-native-semantics-children.tsx.fixture',
 ])
   test(`${fixture} reports every bad line and no ok line`, { timeout: fixtureTestTimeoutMs }, () => {
     assertMarkedFindings(fixture, 'design', lintFixture(fixture, config).diagnostics)
