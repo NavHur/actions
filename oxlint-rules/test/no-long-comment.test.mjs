@@ -57,3 +57,7 @@ test('a line naming docsPath is a pointer, and the report names it', { timeout }
   )
   assert.match(diagnostics[0].message, /Extract it to docs\/adr\/ and leave a one-line pointer\.$/)
 })
+
+test('bare carriage returns separate line and block comment prose', { timeout }, () => {
+  assert.equal(lint('comments-cr.js.fixture').length, 2)
+})

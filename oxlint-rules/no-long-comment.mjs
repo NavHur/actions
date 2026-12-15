@@ -47,11 +47,11 @@ function proseLineCount(lines, reference) {
   }).length;
 }
 
+const LINE_BREAK = /\r\n|[\r\n\u2028\u2029]/g;
+
 function lineStartOffsets(text) {
   const starts = [0];
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === '\n') starts.push(i + 1);
-  }
+  for (const match of text.matchAll(LINE_BREAK)) starts.push(match.index + match[0].length);
   return starts;
 }
 
@@ -101,7 +101,7 @@ class CommentGroups {
     if (this.text.startsWith('/**', comment.range[0])) return;
     if (!this.startsLine(comment.range[0])) return;
     this.groups.push({
-      lines: comment.value.split('\n'),
+      lines: comment.value.split(LINE_BREAK),
       startLine,
       endLine: this.lineOf(comment.range[1]),
     });

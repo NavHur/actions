@@ -88,8 +88,7 @@ and the other repositories consume:
 
 - `crates/pbp-complexity`: the Rust scorer for Python, PHP, and Rust
   functions, released as binaries for `binaries.json` pins.
-- `oxlint-rules/`: the `@navhur/oxlint-rules` npm package (cognitive
-  complexity, max props, nested ternaries). See its README.
+- `oxlint-rules/`: the `@navhur/oxlint-rules` npm package. See its [README](oxlint-rules/README.md).
 - `parity/`: the probe functions both of them score, and the tests that hold
   the cognitive-complexity rule to the Rust scorer.
 - `file-size/file_size.py`, `complexity/binaries.py`, and `complexity/skill/`,

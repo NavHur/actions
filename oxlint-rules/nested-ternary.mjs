@@ -2,9 +2,9 @@
 // `acrossFunctions` is set. The built-in rule checks only direct consequent/alternate positions.
 const FUNCTIONS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
 
-function insideConditional(node, acrossFunctions) {
+function insideConditional(node, stopsAt) {
   for (let parent = node.parent; parent; parent = parent.parent) {
-    if (!acrossFunctions && FUNCTIONS.has(parent.type)) return false;
+    if (stopsAt(parent)) return false;
     if (parent.type === "ConditionalExpression") return true;
   }
   return false;
@@ -19,10 +19,12 @@ const noNestedTernary = {
     ],
   },
   create(context) {
-    const acrossFunctions = context.options[0]?.acrossFunctions ?? false;
+    const stopsAt = context.options[0]?.acrossFunctions
+      ? () => false
+      : (node) => FUNCTIONS.has(node.type);
     return {
       ConditionalExpression(node) {
-        if (!insideConditional(node, acrossFunctions)) return;
+        if (!insideConditional(node, stopsAt)) return;
         context.report({ node, message: "Nested conditional expression; use if/else or a named helper." });
       },
     };

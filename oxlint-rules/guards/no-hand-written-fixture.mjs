@@ -1,6 +1,5 @@
-// Rejects an object literal that writes out most of a fixture type's fields, so tests build
-// fixtures with one factory and a new field costs one edit there. Expected values passed to
-// `expect(...)` are exempt.
+// Count distinct fixture fields written by hand. Direct matcher arguments such as
+// the expected value in expect(actual).toEqual(expected) are exempt.
 
 const DEFAULT_MIN_FIELDS = 8;
 
@@ -26,12 +25,12 @@ function staticKey(node) {
   if (key.type === 'TemplateLiteral' && key.expressions.length === 0) {
     return key.quasis[0].value.cooked;
   }
-  return key.type === 'Literal' ? key.value : undefined;
+  return key.type === 'Literal' ? String(key.value) : undefined;
 }
 
 function writtenFields(object, fields) {
-  return object.properties.filter((property) => fields.has(keyName(property)))
-    .length;
+  const names = object.properties.map(keyName).filter((name) => fields.has(name));
+  return new Set(names).size;
 }
 
 function memberRoot(node) {

@@ -71,10 +71,17 @@ test('without options the rule fails loudly instead of passing', { timeout }, ()
 test('incomplete options fail the configuration', { timeout }, () => {
   for (const [options, error] of [
     [{ fields: LISTING.fields }, /required property 'factory'/],
+    [{ factory: LISTING.factory }, /required property 'fields'/],
     [{ factory: LISTING.factory, fields: [] }, /fewer than 1 items/],
   ]) {
     const result = runFixture(fixture, config(options))
     assert.equal(result.status, 1)
     assert.match(result.stdout + result.stderr, error)
   }
+})
+
+test('counts distinct fields using JavaScript property names', { timeout }, () => {
+  const options = { fields: ['a', 'b', '0'], minFields: 2, factory: 'make' }
+  const { diagnostics } = lintFixture('fixture-keys.js.fixture', config(options))
+  assert.deepEqual(diagnostics.map(({ line }) => line), [3])
 })
