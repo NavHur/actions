@@ -1,14 +1,22 @@
 // The anti-slop Oxlint plugin, vendored from dmmulroy/anti-slop (MIT, see LICENSE and UPSTREAM.md).
 
+import { noChainedTypeAssertionsRule } from "./rules/no-chained-type-assertions.mjs";
+import { noConditionalEmptyObjectSpreadRule } from "./rules/no-conditional-empty-object-spread.mjs";
 import { noReflectApplyRule } from "./rules/no-reflect-apply.mjs";
 import { noReflectGetRule } from "./rules/no-reflect-get.mjs";
+import { noRuntimeTypeofRule } from "./rules/no-runtime-typeof.mjs";
+import { noForbiddenTermInSymbolNamesRule } from "./rules/no-shape-in-symbol-names.mjs";
 
 /** Generic Oxlint rules that reject low-evidence and low-signal implementation patterns. */
 const antiSlopPlugin = {
 	meta: { name: "anti-slop" },
 	rules: {
+		"no-chained-type-assertions": noChainedTypeAssertionsRule,
+		"no-conditional-empty-object-spread": noConditionalEmptyObjectSpreadRule,
 		"no-reflect-apply": noReflectApplyRule,
 		"no-reflect-get": noReflectGetRule,
+		"no-runtime-typeof": noRuntimeTypeofRule,
+		"no-shape-in-symbol-names": noForbiddenTermInSymbolNamesRule,
 	},
 };
 

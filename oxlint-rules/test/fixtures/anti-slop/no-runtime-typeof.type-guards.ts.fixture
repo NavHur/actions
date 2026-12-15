@@ -1,0 +1,11 @@
+function isText(value: unknown): value is string {
+  return typeof value === "string"; // ok
+}
+const isNumber = (value: unknown): value is number => typeof value === "number"; // ok
+function plain(value: unknown) {
+  return typeof value === "string"; // bad
+}
+function outer(value: unknown): value is string {
+  const inner = () => typeof value === "string"; // bad
+  return inner();
+}

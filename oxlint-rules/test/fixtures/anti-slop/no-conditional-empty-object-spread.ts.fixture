@@ -1,0 +1,8 @@
+declare const flag: boolean;
+declare const extra: { a: number };
+const left = { ...(flag ? extra : {}) }; // bad
+const right = { ...(flag ? {} : extra) }; // bad
+const bare = { ...flag ? {} : extra }; // bad
+const both = { ...(flag ? extra : { a: 2 }) }; // ok
+const logical = { ...(flag && extra) }; // ok
+const array = [...(flag ? [] : [1])]; // ok
