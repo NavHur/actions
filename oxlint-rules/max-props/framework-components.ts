@@ -144,7 +144,9 @@ export function svelteScript(
   )
   const range = parse(source).instance?.content
   if (!range) return undefined
-  const { start, end } = range
+  // The Svelte parser drops one leading byte-order mark and reports offsets without it.
+  const bom = source.startsWith('\uFEFF') ? 1 : 0
+  const [start, end] = [range.start + bom, range.end + bom]
   if (start < 0 || end < start || end > source.length)
     throw new Error('max-props: invalid parsed Svelte instance script range')
   return { start, text: source.slice(start, end) }

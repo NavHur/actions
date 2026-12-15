@@ -107,7 +107,9 @@ isolated TypeScript input. Whitespace before the script preserves diagnostic
 line numbers. Module scripts, client scripts and script-looking template text
 never enter this prop check, regardless of native oxlint visits. Both parsers
 are loaded from the project root, directly or through the framework package;
-missing parsers and parser errors fail the companion check.
+missing parsers and parser errors fail the companion check. The Svelte parser
+drops one leading byte-order mark and reports offsets without it, so the script
+range is shifted back by it; a file may start with more than one.
 
 ## Rulings that are documented limitations
 
