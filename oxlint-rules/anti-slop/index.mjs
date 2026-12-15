@@ -2,10 +2,12 @@
 
 import { noChainedTypeAssertionsRule } from "./rules/no-chained-type-assertions.mjs";
 import { noConditionalEmptyObjectSpreadRule } from "./rules/no-conditional-empty-object-spread.mjs";
+import { noModuleMockingRule } from "./rules/no-module-mocking.mjs";
 import { noReflectApplyRule } from "./rules/no-reflect-apply.mjs";
 import { noReflectGetRule } from "./rules/no-reflect-get.mjs";
 import { noRuntimeTypeofRule } from "./rules/no-runtime-typeof.mjs";
 import { noForbiddenTermInSymbolNamesRule } from "./rules/no-shape-in-symbol-names.mjs";
+import { requireSafetyCommentForTypeAssertionRule } from "./rules/require-safety-comment-for-type-assertion.mjs";
 
 /** Generic Oxlint rules that reject low-evidence and low-signal implementation patterns. */
 const antiSlopPlugin = {
@@ -13,10 +15,12 @@ const antiSlopPlugin = {
 	rules: {
 		"no-chained-type-assertions": noChainedTypeAssertionsRule,
 		"no-conditional-empty-object-spread": noConditionalEmptyObjectSpreadRule,
+		"no-module-mocking": noModuleMockingRule,
 		"no-reflect-apply": noReflectApplyRule,
 		"no-reflect-get": noReflectGetRule,
 		"no-runtime-typeof": noRuntimeTypeofRule,
 		"no-shape-in-symbol-names": noForbiddenTermInSymbolNamesRule,
+		"require-safety-comment-for-type-assertion": requireSafetyCommentForTypeAssertionRule,
 	},
 };
 
