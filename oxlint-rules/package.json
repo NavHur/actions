@@ -21,6 +21,7 @@
     "./nested-ternary": "./nested-ternary.mjs",
     "./no-long-comment": "./no-long-comment.mjs",
     "./prefer-type-alias": "./prefer-type-alias.mjs",
+    "./svelte-template-complexity": "./svelte-template-complexity.mjs",
     "./max-props/*": "./max-props/*"
   },
   "files": [
@@ -30,6 +31,7 @@
     "nested-ternary.mjs",
     "no-long-comment.mjs",
     "prefer-type-alias.mjs",
+    "svelte-template-complexity.mjs",
     "anti-slop/LICENSE",
     "anti-slop/UPSTREAM.md",
     "anti-slop/*.mjs",

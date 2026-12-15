@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const scratch = mkdtempSync(join(tmpdir(), 'oxlint-rules-package-'))
@@ -132,7 +132,8 @@ function lintSample(entry, { plugin, rule, ruleOptions, file, source }) {
 function lintEachExport() {
   const manifest = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'))
   const entries = Object.keys(manifest.exports).filter((entry) => !entry.endsWith('/*'))
-  assert.deepEqual(entries.toSorted(), [...COMBINED_EXPORTS, ...Object.keys(SAMPLES)].toSorted())
+  const covered = [...COMBINED_EXPORTS, ...Object.keys(SAMPLES), TEMPLATE_COMPLEXITY]
+  assert.deepEqual(entries.toSorted(), covered.toSorted())
   for (const [entry, sample] of Object.entries(SAMPLES)) lintSample(entry, sample)
 }
 
@@ -152,6 +153,27 @@ function checkCompanionCli() {
     )
 }
 
+const TEMPLATE_COMPLEXITY = './svelte-template-complexity'
+
+// The template complexity check runs from the tarball as an import and as a command.
+async function checkTemplateComplexity() {
+  const handler = `(e) => { ${'if (e) {} '.repeat(7)} }`
+  writeFileSync(join(cwd, 'Heavy.svelte'), `<i onclick={${handler}}></i>`)
+  const require = createRequire(join(cwd, 'package.json'))
+  const entry = require.resolve(`@navhur/oxlint-rules/${TEMPLATE_COMPLEXITY.slice(2)}`)
+  const { checkSvelteTemplates } = await import(pathToFileURL(entry).href)
+  const report = checkSvelteTemplates(['Heavy.svelte'], { cwd, oxlint, cognitive: 6 })
+  assert.deepEqual([report.files, report.expressions, report.findings.length], [1, 1, 1])
+  const command = join(installed, 'svelte-template-complexity.mjs')
+  const args = [command, '--oxlint', oxlint, '--cognitive', '6']
+  const reported = /Heavy\.svelte:1:13 Function `<anonymous>` has cognitive complexity 7,/
+  for (const flags of [[], ['--preserve-symlinks-main']])
+    assert.throws(
+      () => execFileSync(process.execPath, [...flags, ...args, 'Heavy.svelte'], options),
+      (error) => error.status === 1 && reported.test(error.stdout),
+    )
+}
+
 function checkInstalledFixtures() {
   const require = createRequire(join(cwd, 'package.json'))
   for (const entry of ['test.mjs', 'template-ternaries.mjs'])
@@ -167,6 +189,7 @@ try {
   lintPackagedRules()
   lintEachExport()
   checkCompanionCli()
+  await checkTemplateComplexity()
   checkInstalledFixtures()
   console.log('packed oxlint rules consumer checks passed')
 } finally {
