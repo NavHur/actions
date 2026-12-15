@@ -2,6 +2,7 @@
 
 import { noChainedTypeAssertionsRule } from "./rules/no-chained-type-assertions.mjs";
 import { noConditionalEmptyObjectSpreadRule } from "./rules/no-conditional-empty-object-spread.mjs";
+import { noKnownValueWideningRule } from "./rules/no-known-value-widening.mjs";
 import { noModuleMockingRule } from "./rules/no-module-mocking.mjs";
 import { noObjectParametersRule } from "./rules/no-object-parameters.mjs";
 import { noReflectApplyRule } from "./rules/no-reflect-apply.mjs";
@@ -20,6 +21,7 @@ const antiSlopPlugin = {
 	rules: {
 		"no-chained-type-assertions": noChainedTypeAssertionsRule,
 		"no-conditional-empty-object-spread": noConditionalEmptyObjectSpreadRule,
+		"no-known-value-widening": noKnownValueWideningRule,
 		"no-module-mocking": noModuleMockingRule,
 		"no-object-parameters": noObjectParametersRule,
 		"no-reflect-apply": noReflectApplyRule,
