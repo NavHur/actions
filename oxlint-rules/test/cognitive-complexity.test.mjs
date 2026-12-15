@@ -30,6 +30,13 @@ test('the rule scores every Appendix C example', { timeout }, () => {
     assert.match(reported(output, name) ?? name, new RegExp(`cognitive complexity ${score},`))
 })
 
+test('a report names the limit and asks for smaller functions', { timeout }, () => {
+  const { messages: output } = messages(appendixC, { max: 20 })
+  assert.deepEqual(output, [
+    'Function `addVersion` has cognitive complexity 35, above the limit of 20. Split the branching into smaller named functions.',
+  ])
+})
+
 test('the default limit is 15', { timeout }, () => {
   const { messages: output } = messages(appendixC, {})
   assert.deepEqual(

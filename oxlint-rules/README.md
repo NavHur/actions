@@ -11,7 +11,12 @@ published to npm from this directory of NavHur/actions.
 
 - `cognitive-complexity` scores each top-level function, nested functions
   included, per the SonarSource whitepaper v1.7, the same way as the
-  `pbp-complexity` scorer in `crates/pbp-complexity`.
+  `pbp-complexity` scorer in `crates/pbp-complexity` with one known
+  difference: this rule detects recursion by binding through the scope
+  manager, so a shadowed name is not recursion and a call through an alias,
+  a class or object owner, a computed key or `new` is. The crate matches
+  recursion by name ([#33](https://github.com/NavHur/actions/issues/33)).
+  A report ends with "Split the branching into smaller named functions."
 - `max-props` caps the application-defined props of each React, Svelte and Astro
   component. Svelte and Astro props also need the companion CLI,
   `max-props/template-ternaries.mjs`. See [max-props/README.md](max-props/README.md).

@@ -21,6 +21,7 @@
   "files": [
     "README.md",
     "pbp.mjs",
+    "function-identity.mjs",
     "nested-ternary.mjs",
     "max-props/README.md",
     "max-props/.oxfmtrc.json",
