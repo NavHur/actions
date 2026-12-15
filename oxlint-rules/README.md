@@ -10,7 +10,7 @@ published to npm from this directory of NavHur/actions.
 | `@navhur/oxlint-rules/nested-ternary` | `nested-conditional` | `no-nested-ternary` | `{ acrossFunctions }`, default false |
 | `@navhur/oxlint-rules/no-long-comment` | `comments` | `no-long-comment` | `{ maxLines, docsPath }`, default 2 lines and no path |
 | `@navhur/oxlint-rules/prefer-type-alias` | `types` | `prefer-type-alias` | none |
-| `@navhur/oxlint-rules/design` | `design` | `no-arbitrary-text-size`, `no-nested-dialog`, `prefer-radio-for-few-static-options` | none |
+| `@navhur/oxlint-rules/design` | `design` | `native-semantics`, `no-arbitrary-text-size`, `no-nested-dialog`, `prefer-radio-for-few-static-options` | none |
 
 - `cognitive-complexity` scores each top-level function, nested functions
   included, per the SonarSource whitepaper v1.7, the same way as the
@@ -37,7 +37,10 @@ published to npm from this directory of NavHur/actions.
 - `prefer-type-alias` reports an `interface` unless it must merge into another
   declaration: in a `.d.ts` with no imports or exports (a global script), or
   inside `declare global`, `declare module 'name'` or a `declare namespace`.
-- `design` checks React JSX: `no-arbitrary-text-size` reports Tailwind
+- `design` checks React JSX: `native-semantics` reports an explicit ARIA
+  `role` that has a native element (`role="button"` on a `<div>`), except a
+  named listbox of options that carry ids and selection state;
+  `no-arbitrary-text-size` reports Tailwind
   `text-[Npx]` and `text-[Nrem]` classes (use the type scale);
   `no-nested-dialog` reports a dialog that opens inside another (`<dialog>`,
   Base UI `Dialog`/`AlertDialog`, or a component named `*Dialog`);

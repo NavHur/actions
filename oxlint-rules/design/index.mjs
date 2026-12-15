@@ -1,4 +1,7 @@
-// Design rules for React JSX: Tailwind type scale, dialog nesting, few static options.
+// Design rules for React JSX: native semantics, Tailwind type scale, dialog nesting, few static options.
+
+import { nativeSemanticsRule } from './native-semantics.mjs';
+
 // Arbitrary Tailwind font sizes like text-[10px] or text-[0.8rem].
 const ARBITRARY_TEXT = /(?:^|[\s"'`:!(])text-\[([0-9]*\.?[0-9]+)(px|rem)\]/g;
 
@@ -124,6 +127,7 @@ const preferRadioRule = {
 const plugin = {
   meta: { name: 'design' },
   rules: {
+    'native-semantics': nativeSemanticsRule,
     'no-arbitrary-text-size': stringRule(checkStringForTextSize),
     'no-nested-dialog': noNestedDialogRule,
     'prefer-radio-for-few-static-options': preferRadioRule,
