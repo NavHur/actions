@@ -31,8 +31,12 @@ class NestedTernary(unittest.TestCase):
         self.dir = Path(scratch.name)
         (self.dir / ".oxlintrc.json").write_text(json.dumps(CONFIG))
 
-    def reported(self, sources: dict[str, str]) -> set[str]:
+    def reported(self, sources: dict[str, str], options: dict | None = None) -> set[str]:
         """The files oxlint fails, each linted with only this rule on."""
+        if options is not None:
+            rule = ["error", options]
+            config = {**CONFIG, "rules": {"nested-conditional/no-nested-ternary": rule}}
+            (self.dir / ".oxlintrc.json").write_text(json.dumps(config))
         for name, source in sources.items():
             (self.dir / name).write_text(source)
         result = subprocess.run(
@@ -90,6 +94,18 @@ class NestedTernary(unittest.TestCase):
             "siblings.ts": "const x = (a ? 1 : 2) + (b ? 3 : 4);\n",
         }
         self.assertEqual(self.reported({**nested, **separate}), set(nested))
+
+    # leetwiz, LiteQuiz and slopsubs report a conditional nested in a function inside another.
+    def test_across_functions_sees_a_conditional_inside_a_nested_function(self):
+        across = {
+            "arrow.ts": "const x = a ? () => (b ? 1 : 2) : null;\n",
+            "callback.ts": "const x = a ? items.map((y) => (y ? 1 : 2)) : [];\n",
+            "function.ts": "const x = a ? function () { return b ? 1 : 2; } : null;\n",
+        }
+        separate = {"siblings.ts": "const x = (a ? 1 : 2) + (b ? 3 : 4);\n", "clean.ts": CLEAN}
+        sources = {**across, **separate}
+        self.assertEqual(self.reported(sources, {"acrossFunctions": True}), set(across))
+        self.assertEqual(self.reported(sources, {"acrossFunctions": False}), set())
 
     def test_checks_every_js_family_suffix(self):
         samples = {f"sample.{suffix}": NESTED for suffix in SUFFIXES}

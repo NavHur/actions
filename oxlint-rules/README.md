@@ -7,7 +7,7 @@ published to npm from this directory of NavHur/actions.
 |---|---|---|---|
 | `@navhur/oxlint-rules/cognitive-complexity` | `pbp` | `cognitive-complexity` | `{ max }`, default 15 |
 | `@navhur/oxlint-rules/max-props` | `props` | `max-props` | `{ max }`, default 8 |
-| `@navhur/oxlint-rules/nested-ternary` | `nested-conditional` | `no-nested-ternary` | none |
+| `@navhur/oxlint-rules/nested-ternary` | `nested-conditional` | `no-nested-ternary` | `{ acrossFunctions }`, default false |
 
 - `cognitive-complexity` scores each top-level function, nested functions
   included, per the SonarSource whitepaper v1.7, the same way as the
@@ -23,6 +23,8 @@ published to npm from this directory of NavHur/actions.
 - `no-nested-ternary` reports a conditional expression anywhere inside another,
   up to the nearest function. Oxlint's built-in rule checks only direct
   consequent and alternate positions, missing test positions and deeper nests.
+  With `acrossFunctions: true` it also reports a conditional inside a function
+  that is itself inside a conditional, such as `a ? () => (b ? 1 : 2) : null`.
 
 ## Use
 
