@@ -124,12 +124,14 @@ function frameworkParser(require: NodeJS.Require, specifier: string, via: string
   return requireOptional(createRequire(require.resolve(`${via}/package.json`)), specifier)
 }
 
+export class MissingProjectParser extends Error {}
+
 // The project's own parser, from its root or through the framework package that ships it.
 export function projectParser<T>(context: Pick<Context, 'cwd'>, specifier: string, via: string): T {
   const require = createRequire(join(context.cwd, 'package.json'))
   const parser = requireOptional(require, specifier) ?? frameworkParser(require, specifier, via)
   if (parser === undefined)
-    throw new Error(`max-props needs ${specifier} to find component scripts; install ${via}.`)
+    throw new MissingProjectParser(`max-props needs ${specifier} to find component scripts; install ${via}.`)
   return parser as T
 }
 

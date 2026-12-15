@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -141,12 +141,13 @@ test(
   { timeout: fixtureTestTimeoutMs },
   () => {
     const pattern = `<p>one</p>\n{#each rows as { f = (e) => { ${ifs(6)} }, g = (e) => { ${ifs(7)} } }}<i></i>{/each}`
-    const [[handler], [method], patternDefaults, [constant], [marked], [destructured]] = findings([
+    const [[handler], [method], patternDefaults, [constant], [marked], [doubleMarked], [destructured]] = findings([
       `<p>one</p>\n<p>two</p>\n  <button onclick={(e) => { ${ifs(7)} }}>x</button>`,
       `<p>one</p>\n<p>{new (class { run(e) { ${ifs(7)} } })().run(1)}</p>`,
       pattern,
       `{#if ok}{@const f = (e) => { ${ifs(6)} f(e); }}{/if}`,
       `\uFEFF<button onclick={(e) => { ${ifs(7)} }}>x</button>`,
+      `\uFEFF\uFEFF<button onclick={(e) => { ${ifs(7)} }}>x</button>`,
       `<script>let { café, ...rest } = {}; let [, handler] = [];</script>\n<button onclick={handler = (e) => { ${ifs(6)} handler(e); }}>x</button>`,
     ])
     assert.deepEqual([handler.line, handler.column], [3, 20])
@@ -159,6 +160,7 @@ test(
     assert.deepEqual([patternDefaults[0].line, patternDefaults[0].column], [2, column])
     assert.match(constant.message, /Function `f` has cognitive/)
     assert.deepEqual([marked.line, marked.column], [1, 18], 'a byte-order mark takes no column')
+    assert.deepEqual([doubleMarked.line, doubleMarked.column], [1, 19])
     // Script bindings from any pattern are declared, and a non-ASCII name shifts no column.
     assert.deepEqual([destructured.line, destructured.column], [2, 28])
   },
@@ -261,4 +263,37 @@ test('prints findings and a summary and exits 0, 1 or 2', { timeout: fixtureTest
   const badLimit = run('--cyclomatic', 'many', ok)
   assert.equal(badLimit.status, 2)
   assert.equal(badLimit.stderr, '--cyclomatic must be a nonnegative integer\n')
+})
+
+test('checks the custom element extension once at its source position', { timeout: fixtureTestTimeoutMs }, () => {
+  const markup = '<svelte:options customElement={{tag:"my-el",extend:(base)=>{if(base)return base}}}/>'
+  const [reports] = findings([markup], { cognitive: 0 })
+  assert.deepEqual(reports.map(({ line, column }) => [line, column]), [[1, markup.indexOf('(base)') + 1]])
+})
+
+test('only script-scoped declarations bind assigned handlers', { timeout: fixtureTestTimeoutMs }, () => {
+  const declarations = [
+    'if (true) { var handler; }',
+    'if (true) { let handler; }',
+    'function local() { var handler; }',
+    'class Local { static { var handler; } }',
+  ]
+  const markup = declarations.map((code) =>
+    `<script lang="ts">${code}</script><button onclick={handler = ((e) => handler(e)) as Handler}>x</button>`,
+  )
+  assert.deepEqual(messages(markup, { cognitive: 0 }).map((found) => found.length), [1, 0, 0, 0])
+})
+
+test('missing compiler and failed file reads preserve their causes', () => {
+  const file = join(scratch, 'example.svelte')
+  writeFileSync(file, '<p/>')
+  assert.throws(() => checkSvelteTemplates([file], { cwd: scratch }), (error) =>
+    error instanceof CheckError && error.cause instanceof Error &&
+    /svelte-template-complexity needs svelte\/compiler/.test(error.message),
+  )
+  const directory = mkdtempSync(join(scratch, 'broken-link-'))
+  symlinkSync(join(directory, 'missing'), join(directory, 'link.svelte'))
+  assert.throws(() => checkSvelteTemplates([directory], { cwd: projectRoot }), (error) =>
+    error instanceof CheckError && error.cause?.code === 'ENOENT' && /link.svelte/.test(error.message),
+  )
 })

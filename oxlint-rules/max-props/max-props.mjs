@@ -990,12 +990,16 @@ function frameworkParser(require, specifier, via) {
   return requireOptional(createRequire(require.resolve(`${via}/package.json`)), specifier)
 }
 
+class MissingProjectParser extends Error {}
+
 // The project's own parser, from its root or through the framework package that ships it.
 function projectParser(context, specifier, via) {
   const require = createRequire(join(context.cwd, 'package.json'))
   const parser = requireOptional(require, specifier) ?? frameworkParser(require, specifier, via)
   if (parser === undefined)
-    throw new Error(`max-props needs ${specifier} to find component scripts; install ${via}.`)
+    throw new MissingProjectParser(
+      `max-props needs ${specifier} to find component scripts; install ${via}.`,
+    )
   return parser
 }
 
@@ -1112,4 +1116,4 @@ const plugin = {
   rules: { 'max-props': maxProps },
 }
 export default plugin
-export { maxProps, parseAstro, projectParser, svelteScript, astroScript }
+export { maxProps, MissingProjectParser, parseAstro, projectParser, svelteScript, astroScript }

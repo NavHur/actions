@@ -1,18 +1,14 @@
-// Oxlint lints only <script> blocks, so functions in Svelte markup escape its complexity rules.
-// This companion scores each template expression that holds a function with the same rules, in a
-// virtual .ts file. max-props/template-ternaries.mjs checks the markup's nested ternaries.
-// Usage, from the project root that has svelte installed:
-//   node svelte-template-complexity.mjs [--oxlint BIN] [--cognitive N] [--cyclomatic N] [TARGET...]
-// A target is a .svelte file or a directory; the default is the current directory. Exit 0 means
-// no findings, 1 findings, and 2 that the check could not run.
+// Oxlint checks scripts. Score functions embedded in Svelte markup in virtual TypeScript files.
+// See README.md for command options and exit codes.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
-import { rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { projectParser } from './max-props/max-props.mjs'
+import { MissingProjectParser, projectParser } from './max-props/max-props.mjs'
 
 const COMPLEXITY_PLUGIN = fileURLToPath(new URL('pbp.mjs', import.meta.url))
 const RULE_CODES = new Set(['eslint(complexity)', 'pbp(cognitive-complexity)'])
@@ -31,7 +27,7 @@ const CHILD_OUTPUT_LIMIT_BYTES = 64 * 1024 * 1024
 // The rules' own defaults: pbp/cognitive-complexity's 15 and Oxlint's complexity 20.
 export const DEFAULT_LIMITS = { cognitive: 15, cyclomatic: 20 }
 
-/** An expected failure: a bad target, unparsable markup, or an oxlint that did not lint. */
+/** An expected setup, file access, parsing or lint failure. */
 export class CheckError extends Error {}
 
 function svelteFiles(directory) {
@@ -48,8 +44,9 @@ function entryFiles(directory, entry) {
 
 function expandTarget(target, cwd) {
   const path = resolve(cwd, target)
-  if (!existsSync(path)) throw new CheckError(`${target}: no such file or directory`)
-  if (statSync(path).isDirectory()) return svelteFiles(path)
+  const stat = statSync(path, { throwIfNoEntry: false })
+  if (!stat) throw new CheckError(`${target}: no such file or directory`)
+  if (stat.isDirectory()) return svelteFiles(path)
   if (!path.endsWith('.svelte')) throw new CheckError(`${target}: not a .svelte file or directory`)
   return [path]
 }
@@ -73,9 +70,10 @@ function collectRoots(value) {
 
 function parseMarkup(file, parse) {
   // The Svelte parser drops a leading byte-order mark from its offsets, so drop it here too.
-  const source = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+  const original = readFileSync(file, 'utf8')
+  const source = original.replace(/^\uFEFF/, '')
   try {
-    return { source, ast: parse(source, { modern: true, filename: file }) }
+    return { source, ast: parse(original, { modern: true, filename: file }) }
   } catch (cause) {
     throw new CheckError(`${file}: cannot parse: ${cause.message}`, { cause })
   }
@@ -87,7 +85,7 @@ function templateExpressions(file, parse) {
   const scriptNames = new Set(
     scripts.flatMap((script) => script.content.body.flatMap(declaredNames)),
   )
-  return collectRoots(ast.fragment).map((node) => ({
+  return collectRoots([ast.fragment, ast.options?.attributes]).map((node) => ({
     file,
     source,
     start: node.start,
@@ -105,6 +103,15 @@ function wrapperFor(node, scriptNames) {
   return [names.length ? `let ${names.join(', ')}; ${prefix}` : prefix, suffix]
 }
 
+// Only var escapes a control-flow block. Functions, classes and TS namespaces own their vars.
+const VAR_SCOPES = new Set([...FUNCTIONS, 'ClassDeclaration', 'ClassExpression', 'TSModuleDeclaration'])
+
+function hoistedNames(value) {
+  if (value === null || typeof value !== 'object' || VAR_SCOPES.has(value.type)) return []
+  if (value.type === 'VariableDeclaration') return value.kind === 'var' ? declaredNames(value) : []
+  return children(value).flatMap(hoistedNames)
+}
+
 // The names a top-level script statement binds.
 function declaredNames(statement) {
   switch (statement.type) {
@@ -118,7 +125,7 @@ function declaredNames(statement) {
     case 'ImportDeclaration':
       return statement.specifiers.map((specifier) => specifier.local.name)
     default:
-      return []
+      return hoistedNames(statement)
   }
 }
 
@@ -214,12 +221,21 @@ function scan(entries, { oxlint, cognitive, cyclomatic }) {
   }
 }
 
-/**
- * Scores every function in the markup of the .svelte files under `targets`, relative to `cwd`,
- * with Oxlint's complexity rules. Returns the files scanned, the template expressions checked, and each
- * finding with its position in the .svelte file. Throws CheckError when the check cannot run.
- */
+// Scores functions in Svelte markup and returns findings at their original source positions.
+// Expected failures throw CheckError. Unexpected errors propagate.
 export function checkSvelteTemplates(targets, options = {}) {
+  try {
+    return checkFiles(targets, options)
+  } catch (cause) {
+    if (cause instanceof MissingProjectParser)
+      throw new CheckError('svelte-template-complexity needs svelte/compiler. Install svelte.', { cause })
+    if (cause?.syscall && cause.path)
+      throw new CheckError(`svelte-template-complexity: ${cause.message}`, { cause })
+    throw cause
+  }
+}
+
+function checkFiles(targets, options) {
   const { cwd = process.cwd(), cognitive, cyclomatic } = { ...DEFAULT_LIMITS, ...options }
   const oxlint = options.oxlint ?? resolve(cwd, 'node_modules/.bin/oxlint')
   const files = targets.flatMap((target) => expandTarget(target, cwd)).toSorted()
