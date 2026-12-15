@@ -53,9 +53,9 @@ published to npm from this directory of NavHur/actions.
   helper's own file in the lint config.
   `no-hand-written-fixture` reports an object literal that writes out
   `minFields` or more of `fields`, the fields of one fixture type, unless it
-  is an expected value passed to `expect(...)`; the report says to build it
-  with `factory` and names the type when `name` is set. Enable it for test
-  files only. Enabled without options, it fails the lint run.
+  is a direct matcher argument such as `expected` in `expect(actual).toEqual(expected)`.
+  The report says to build it with `factory` and names the type when `name` is
+  set. Enable it for test files only. Enabled without options, it fails the lint run.
 
 ## Use
 
