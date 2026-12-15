@@ -459,3 +459,33 @@ const original = moving;
 moving = {};
 // expect viaPrevious 0
 moving.viaPrevious = () => original.viaPrevious();
+
+var redeclared = () => 0;
+const prior = redeclared;
+// expect redeclared 0
+var redeclared = () => prior();
+var receiver = {};
+const savedReceiver = receiver;
+var receiver;
+// expect bareRedeclaration 1
+receiver.bareRedeclaration = () => savedReceiver.bareRedeclaration();
+var receiver = {};
+// expect replacedReceiver 0
+receiver.replacedReceiver = () => savedReceiver.replacedReceiver();
+
+let source = {};
+const firstCapture = source, secondCapture = source;
+source = {};
+const laterCapture = source;
+// expect sharedCapture 1
+firstCapture.sharedCapture = () => secondCapture.sharedCapture();
+// expect separateCapture 0
+firstCapture.separateCapture = () => laterCapture.separateCapture();
+
+const leaf = nestedAssigned.methods;
+// expect viaLeaf 1
+nestedAssigned.methods.viaLeaf = () => leaf.viaLeaf();
+// expect viaPath 1
+leaf.viaPath = () => nestedAssigned["methods"].viaPath();
+// expect viaSibling 0
+leaf.viaSibling = () => nestedAssigned.other.viaSibling();

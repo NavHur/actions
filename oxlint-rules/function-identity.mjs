@@ -71,17 +71,23 @@ function* bindings(sourceCode, identifier, owner) {
 function reassignedBetween(variable, capture, owner) {
   const start = Math.min(capture.range[0], owner.range[0]);
   const end = Math.max(capture.range[0], owner.range[0]);
+  const isVar = variable.defs.some((def) => def.parent?.kind === 'var');
   return variable.references.some((ref) =>
-    !ref.init && ref.isWrite() && start < ref.identifier.range[0] && ref.identifier.range[0] < end,
+    ref.isWrite() && (!ref.init || isVar) &&
+    start < ref.identifier.range[0] && ref.identifier.range[0] < end,
   );
 }
 
-function capturedBinding(sourceCode, variable, owner) {
+function constInitializer(variable) {
   const definition = variable.defs.find(
     (def) => def.type === 'Variable' && def.parent.kind === 'const',
   );
   if (definition?.node.id.type !== 'Identifier') return null;
-  const value = unwrap(definition.node.init);
+  return unwrap(definition.node.init);
+}
+
+function capturedBinding(sourceCode, variable, owner) {
+  const value = constInitializer(variable);
   if (value?.type !== 'Identifier') return null;
   const target = resolveVariable(sourceCode, value);
   return target && !reassignedBetween(target, value, owner) ? target : null;
@@ -115,25 +121,43 @@ function definitionInitializesNode(definition, node) {
   }
 }
 
-function sameReceiverBinding(sourceCode, receiver, target) {
-  const left = unwrap(receiver);
-  const right = unwrap(target);
-  if (left.type === 'MemberExpression' && right.type === 'MemberExpression') {
-    return (
-      sameMemberKey(
-        left.property,
-        left.computed,
-        right.property,
-        right.computed,
-      ) && sameReceiverBinding(sourceCode, left.object, right.object)
-    );
+function* receiverPaths(sourceCode, receiver) {
+  const seen = new Set();
+  const path = [];
+  let node = unwrap(receiver);
+  while (node) {
+    while (node.type === 'MemberExpression') {
+      path.push(node);
+      node = unwrap(node.object);
+    }
+    const variable = resolveVariable(sourceCode, node);
+    if (!variable || seen.has(variable)) return;
+    seen.add(variable);
+    yield { variable, capture: node, path: [...path] };
+    node = constInitializer(variable);
   }
-  if (left.type !== 'Identifier' || right.type !== 'Identifier') return false;
-  const owners = new Set(bindings(sourceCode, right, right));
-  return [...bindings(sourceCode, left, right)].some((variable) => owners.has(variable));
+}
+
+function sameReceiverPath(left, right) {
+  return left.variable === right.variable &&
+    !reassignedBetween(left.variable, left.capture, right.capture) &&
+    left.path.length === right.path.length &&
+    left.path.every((member, index) => {
+      const other = right.path[index];
+      return sameMemberKey(member.property, member.computed, other.property, other.computed);
+    });
+}
+
+function sameReceiverBinding(sourceCode, receiver, target) {
+  const owners = [...receiverPaths(sourceCode, target)];
+  for (const path of receiverPaths(sourceCode, receiver)) {
+    if (owners.some((owner) => sameReceiverPath(path, owner))) return true;
+  }
+  return false;
 }
 
 function resolveVariable(sourceCode, identifier) {
+  if (identifier.type !== 'Identifier') return;
   const scope = sourceCode.getScope(identifier);
   return scope.references.find((ref) => ref.identifier === identifier)?.resolved;
 }
