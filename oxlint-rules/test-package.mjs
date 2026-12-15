@@ -81,6 +81,12 @@ const SAMPLES = {
     file: 'notes.ts',
     source: '// one\n// two\n// three\nexport const notes = 1\n',
   },
+  './prefer-type-alias': {
+    plugin: 'types',
+    rule: 'prefer-type-alias',
+    file: 'shape.ts',
+    source: 'export interface Shape { side: number }\n',
+  },
 }
 
 function lintSample(entry, { plugin, rule, ruleOptions, file, source }) {

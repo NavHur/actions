@@ -1,0 +1,25 @@
+interface Ordinary { value: string }
+type OrdinaryType = { value: string };
+declare module 'library' {
+  interface Register { value: string }
+}
+declare namespace Platform {
+  interface Env { value: string }
+}
+declare module 'exported' {
+  export interface Register { value: string }
+}
+declare global {
+  namespace NodeJS {
+    interface ProcessEnv { value: string }
+  }
+}
+declare module 'nested' {
+  namespace Inner {
+    interface Env { value: string }
+  }
+}
+export interface Exported { value: string }
+namespace Local {
+  interface Inner { value: string }
+}

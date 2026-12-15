@@ -9,6 +9,7 @@ published to npm from this directory of NavHur/actions.
 | `@navhur/oxlint-rules/max-props` | `props` | `max-props` | `{ max }`, default 8 |
 | `@navhur/oxlint-rules/nested-ternary` | `nested-conditional` | `no-nested-ternary` | `{ acrossFunctions }`, default false |
 | `@navhur/oxlint-rules/no-long-comment` | `comments` | `no-long-comment` | `{ maxLines, docsPath }`, default 2 lines and no path |
+| `@navhur/oxlint-rules/prefer-type-alias` | `types` | `prefer-type-alias` | none |
 
 - `cognitive-complexity` scores each top-level function, nested functions
   included, per the SonarSource whitepaper v1.7, the same way as the
@@ -32,6 +33,9 @@ published to npm from this directory of NavHur/actions.
   `ABC-12`) don't count. With `docsPath`, such as `"docs/adr/"`, a line naming
   that path is a reference too, and the report says to extract the rationale
   there.
+- `prefer-type-alias` reports an `interface` unless it must merge into another
+  declaration: in a `.d.ts` with no imports or exports (a global script), or
+  inside `declare global`, `declare module 'name'` or a `declare namespace`.
 
 ## Use
 
