@@ -1,0 +1,106 @@
+const BASE = {
+  id: 'a',
+  listingKey: 'id:a',
+  at: [-74.17, 40.73],
+  address: '1 Main St, Newark, NJ 07102',
+  price: 450_000,
+  beds: 3,
+  baths: 2,
+  homeType: 'condo',
+} as const;
+export function listing(name: string) {
+  return {
+    id: name,
+    listingKey: `mls:${name}`,
+    at: [-74, 40],
+    'address': `${name} Main St`,
+    price: 400_000,
+    beds: 3,
+    baths: 2,
+    commutes: [{ mode: 'drive', within: 30 }],
+  };
+}
+
+export const allowed = [
+  { ...BASE, id: 'b', listingKey: 'id:b', price: 1, beds: 1, baths: 1 },
+  { id: 'a', price: 1, beds: 1, baths: 1, yearBuilt: null, office: null, squareFeet: null },
+];
+
+type Assertion = (actual: unknown) => {
+  toEqual(expected: unknown): void;
+  not: { toEqual(expected: unknown): void };
+};
+declare const expect: Assertion & { soft: Assertion };
+expect(BASE).toEqual({
+  id: 'a',
+  listingKey: 'id:a',
+  at: [-74.17, 40.73],
+  address: '1 Main St, Newark, NJ 07102',
+  price: 450_000,
+  beds: 3,
+  baths: 2,
+  homeType: 'condo',
+});
+expect(BASE).not.toEqual({
+  id: 'a',
+  listingKey: 'id:a',
+  at: [-74.17, 40.73],
+  address: '1 Main St, Newark, NJ 07102',
+  price: 450_000,
+  beds: 3,
+  baths: 2,
+  homeType: 'condo',
+});
+
+const { id, listingKey, at, address, price, beds, baths, homeType } = BASE;
+expect.soft({ id, listingKey, at, address, price, beds, baths, homeType }).toEqual({
+  id, listingKey, at, address, price, beds, baths, homeType,
+});
+expect(BASE).toEqual({ id, listingKey, at, address, price, beds, baths, homeType } as const);
+expect(BASE).toEqual({ id, listingKey, at, address, price, beds, baths, homeType } satisfies typeof BASE);
+expect(BASE).toEqual([{ id, listingKey, at, address, price, beds, baths, homeType }]);
+export const bracketed = { id, listingKey, at, address, price, beds, baths, ['homeType']: homeType };
+export const dynamic = { id, listingKey, at, address, price, beds, baths, [homeType]: homeType };
+expect.configure({ soft: true })(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+).toEqual(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+);
+expect.extend({})(
+  { id, listingKey, at, address, price, beds, baths, homeType } as const,
+).toEqual(
+  { id, listingKey, at, address, price, beds, baths, homeType } as const,
+);
+export const template = { id, listingKey, at, address, price, beds, baths, [`homeType`]: homeType };
+export const annotated = { id, listingKey, at, address, price, beds, baths, ['homeType' as const]: homeType };
+export const interpolated = { id, listingKey, at, address, price, beds, baths, [`${homeType}`]: homeType };
+expect.configure({}).soft(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+).toEqual(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+);
+expect['configure']({})(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+).toEqual(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+);
+expect['configure']({}).soft(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+).toEqual(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+);
+expect.extend({}).soft(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+).toEqual(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+);
+expect['extend']({})(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+).toEqual(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+);
+expect['extend']({}).soft(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+).toEqual(
+  { id, listingKey, at, address, price, beds, baths, homeType },
+);
