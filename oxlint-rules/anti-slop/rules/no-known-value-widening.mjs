@@ -1,3 +1,4 @@
+import { resolveVariable } from "../shared/scope.mjs";
 import { isKnownEvidenceExpression } from "../shared/known-evidence.mjs";
 import { createTypeEnvironment } from "../shared/type-environment.mjs";
 import { classifyWideningTarget } from "../shared/widening-target.mjs";
@@ -14,16 +15,6 @@ function unwrapExpression(expression) {
 		current = current.expression;
 	}
 	return current;
-}
-
-function resolveVariable(sourceCode, identifier) {
-	let scope = sourceCode.getScope(identifier);
-	while (scope !== null) {
-		const variable = scope.set.get(identifier.name);
-		if (variable !== undefined) return variable;
-		scope = scope.upper;
-	}
-	return null;
 }
 
 function variableDeclarator(variable) {
@@ -214,7 +205,7 @@ export const noKnownValueWideningRule = {
 
 		return {
 			Program(node) {
-				state.environment = createTypeEnvironment(node);
+				state.environment = createTypeEnvironment(node, context.sourceCode);
 			},
 			VariableDeclarator: (node) => checkDeclarator(context, state, node),
 			PropertyDefinition: (node) => checkProperty(context, state, node),

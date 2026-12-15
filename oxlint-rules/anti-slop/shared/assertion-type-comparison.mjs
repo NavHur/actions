@@ -1,11 +1,9 @@
+import { typeReferenceName } from "./type-environment.mjs";
+
 function unwrapTypeParentheses(type) {
 	let current = type;
 	while (current.type === "TSParenthesizedType") current = current.typeAnnotation;
 	return current;
-}
-
-function typeReferenceName(type) {
-	return type.typeName.type === "Identifier" ? type.typeName.name : null;
 }
 
 function isUnknownOrAnyType(type) {

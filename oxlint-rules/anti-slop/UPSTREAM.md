@@ -15,8 +15,8 @@ functions.
 
 The code came here from the copies vendored in NavHur's web repos, which
 refactored it to fit cognitive complexity 6 and cyclomatic complexity 18 per
-function without changing diagnostics, report locations or visitor traversal,
-except the one deliberate change below.
+function. Local changes also correct alias resolution across lexical scopes
+and bind generic arguments in the scope where they were written.
 
 - Deliberate behavior change: `no-module-mocking` also treats `vi` imported
   from `vite-plus/test` as Vitest's, so `vi.mock` there is reported.
@@ -24,7 +24,12 @@ except the one deliberate change below.
   `no-object-parameters`, `no-unknown-parameters`, `no-unknown-returns`,
   `no-unknown-type-aliases`, `no-unsafe-dictionary-type`,
   `no-widen-then-assert` and `require-safety-comment-for-type-assertion`. The
-  other rules and `shared/reflect-method` are unchanged.
+  other rules are unchanged.
+- Both parameter rules share annotation traversal. They share visitor
+  registration with the return rule via `shared/parameters`.
+- The mocking and widening rules and `shared/reflect-method` use
+  `shared/scope`. Assertion and dictionary checks share type reference
+  names through `shared/type-environment`.
 - `shared/dictionary-types` is split into `type-environment`,
   `dictionary-types`, `widening-target` and `known-evidence`.
 - `shared/type-aliases` is new. `no-object-parameters`, `no-unknown-returns`

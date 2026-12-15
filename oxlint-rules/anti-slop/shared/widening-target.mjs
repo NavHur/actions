@@ -4,8 +4,8 @@ import {
 	isBuiltIn,
 	isBuiltInRecord,
 	isTransparentWrapper,
-	isUnappliedReferenceTo,
-	typeReferenceName,
+	moduleReferenceName,
+	substitutionFor,
 	unwrapTransparentType,
 } from "./type-environment.mjs";
 
@@ -46,7 +46,7 @@ function aliasTarget(name, alias, type, environment) {
 }
 
 function referenceTarget(type, environment) {
-	const name = typeReferenceName(type);
+	const name = moduleReferenceName(type, environment);
 	if (name === null) return null;
 	if (isTransparentWrapper(name, environment)) {
 		const wrapped = type.typeArguments?.params[0];
@@ -74,12 +74,12 @@ export function classifyWideningTarget(type, environment) {
 }
 
 function isBroadKeyReference(type, environment, substitutions) {
-	const name = typeReferenceName(type);
-	if (name === null) return false;
-	const substitution = substitutions.get(name);
-	if (substitution !== undefined && !isUnappliedReferenceTo(substitution, name)) {
-		return isBroadMappedKey(substitution, environment, substitutions);
+	const argument = substitutionFor(type, environment, substitutions);
+	if (argument !== undefined) {
+		return isBroadMappedKey(argument.type, environment, argument.substitutions);
 	}
+	const name = moduleReferenceName(type, environment);
+	if (name === null) return false;
 	return name === "PropertyKey" && isBuiltIn(name, environment);
 }
 
@@ -92,12 +92,6 @@ function isBroadMappedKey(type, environment, substitutions) {
 	return unwrapped.type === "TSTypeReference"
 		? isBroadKeyReference(unwrapped, environment, substitutions)
 		: false;
-}
-
-function substitutedBroadTarget(name, substitution, environment, substitutions, resolvingAliases) {
-	return isUnappliedReferenceTo(substitution, name)
-		? null
-		: classifyAliasBroadTarget(substitution, environment, substitutions, resolvingAliases);
 }
 
 function referencedAliasBroadTarget(name, type, environment, substitutions, resolvingAliases) {
@@ -123,12 +117,12 @@ function wrappedBroadTarget(type, environment, substitutions, resolvingAliases) 
 }
 
 function aliasReferenceBroadTarget(type, environment, substitutions, resolvingAliases) {
-	const name = typeReferenceName(type);
-	if (name === null) return null;
-	const substitution = substitutions.get(name);
-	if (substitution !== undefined) {
-		return substitutedBroadTarget(name, substitution, environment, substitutions, resolvingAliases);
+	const argument = substitutionFor(type, environment, substitutions);
+	if (argument !== undefined) {
+		return classifyAliasBroadTarget(argument.type, environment, argument.substitutions, resolvingAliases);
 	}
+	const name = moduleReferenceName(type, environment);
+	if (name === null) return null;
 	if (isTransparentWrapper(name, environment)) {
 		return wrappedBroadTarget(type, environment, substitutions, resolvingAliases);
 	}

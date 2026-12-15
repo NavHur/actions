@@ -40,7 +40,7 @@ type OmittedAny = Omit<{ [key: string]: any }, "a">; // bad any
 type PickBare = Pick; // ok
 type PickKnown = Pick<Record<string, string>, "a">; // ok
 
-// Nested dictionaries report only the innermost unsafe one.
+// A safe outer dictionary leaves the unsafe inner dictionary visible.
 type NestedKnown = Record<string, Record<string, string>>; // ok
 type NestedUnsafe = Record<string, Record<string, unknown>>; // bad unknown
 
@@ -114,4 +114,19 @@ interface IndexedUnion {
 }
 interface IndexedThroughAlias {
   [key: string]: AnyAlias; // bad unknown
+}
+
+type Nullable<Value> = Dictionary<Value | null>; // ok
+type NullableUnsafe<Value> = Dictionary<Value | unknown>; // bad union
+type NullableUnknown = Nullable<unknown>; // bad union
+type OuterValue = unknown;
+type Good<OuterValue> = Record<string, OuterValue>; // ok
+type GoodString = Good<string>; // ok
+function localTypes() {
+  type OuterValue = string;
+  type Local = Record<string, OuterValue>; // ok
+}
+function localRecord() {
+  type Record<K, V> = V;
+  type Local = Record<string, unknown>; // ok
 }

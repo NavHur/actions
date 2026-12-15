@@ -2,7 +2,7 @@ import {
 	classifyUnsafeDictionary,
 	classifyUnsafeDictionaryValue,
 } from "../shared/dictionary-types.mjs";
-import { createTypeEnvironment } from "../shared/type-environment.mjs";
+import { createTypeEnvironment, moduleReferenceName } from "../shared/type-environment.mjs";
 
 const typeNodeKinds = new Set([
 	"JSDocNonNullableType",
@@ -48,10 +48,6 @@ function isTypeNode(node) {
 	return typeNodeKinds.has(node.type);
 }
 
-function typeReferenceName(type) {
-	return type.typeName.type === "Identifier" ? type.typeName.name : null;
-}
-
 function isInsideTypeAliasDeclaration(node) {
 	let current = node.parent;
 	while (current !== null && current.type !== "Program") {
@@ -63,7 +59,7 @@ function isInsideTypeAliasDeclaration(node) {
 
 function isPlainAliasConsumerUse(node, environment) {
 	if (node.type !== "TSTypeReference" || node.typeArguments?.params.length) return false;
-	const name = typeReferenceName(node);
+	const name = moduleReferenceName(node, environment);
 	return name !== null && environment.aliases.has(name) && !isInsideTypeAliasDeclaration(node);
 }
 
@@ -76,20 +72,14 @@ function hasUnsafeTypeAncestor(node, environment) {
 	return false;
 }
 
-function shouldReportType(node, environment) {
-	if (isPlainAliasConsumerUse(node, environment)) return false;
-	if (classifyUnsafeDictionary(node, environment) === null) return false;
-	return !hasUnsafeTypeAncestor(node, environment);
-}
-
 function reportUnsafe(context, node, value) {
 	context.report({ node, messageId: "unsafeDictionary", data: { value } });
 }
 
 function reportIfUnsafe(context, state, node) {
-	if (state.environment === null || !shouldReportType(node, state.environment)) return;
+	if (state.environment === null || isPlainAliasConsumerUse(node, state.environment)) return;
 	const unsafe = classifyUnsafeDictionary(node, state.environment);
-	if (unsafe === null) return;
+	if (unsafe === null || hasUnsafeTypeAncestor(node, state.environment)) return;
 	reportUnsafe(context, node, unsafe.unsafeValue);
 }
 
@@ -125,7 +115,7 @@ export const noUnsafeDictionaryTypeRule = {
 
 		return {
 			Program(node) {
-				state.environment = createTypeEnvironment(node);
+				state.environment = createTypeEnvironment(node, context.sourceCode);
 			},
 			TSTypeReference: (node) => reportIfUnsafe(context, state, node),
 			TSTypeLiteral: (node) => reportIfUnsafe(context, state, node),

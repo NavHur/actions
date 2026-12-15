@@ -217,3 +217,14 @@ const doubled = { a: 1 } as unknown as { a: number }; // bad anonymous object ty
 const doubledCast = <{ a: number }>(<unknown>{ a: 1 }); // bad anonymous object type on assertion
 const assertedCall = produce() as object; // ok
 const assertedConst = { a: 1 } as const; // ok
+
+type OuterValue = unknown;
+function genericTarget<OuterValue>() {
+  const generic: OuterValue = ""; // ok
+}
+function localTarget() {
+  type OuterValue = string;
+  type Record<K, V> = V;
+  const local: OuterValue = ""; // ok
+  const custom: Record<string, number> = 1; // ok
+}

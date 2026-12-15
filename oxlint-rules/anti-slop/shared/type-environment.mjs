@@ -1,3 +1,5 @@
+import { resolveVariable } from "./scope.mjs";
+
 const BUILT_INS = new Set([
 	"Record",
 	"Readonly",
@@ -60,8 +62,9 @@ function declareStatement(environment, declaration) {
 	}
 }
 
-export function createTypeEnvironment(program) {
+export function createTypeEnvironment(program, sourceCode) {
 	const environment = {
+		sourceCode,
 		aliases: new Map(),
 		interfaces: new Map(),
 		shadowedBuiltIns: new Set(),
@@ -87,15 +90,19 @@ export function isBuiltInRecord(name, environment) {
 	return name === "Record" && isBuiltIn(name, environment);
 }
 
-export function isUnappliedReferenceTo(type, name) {
-	const unwrapped = unwrapTransparentType(type);
-	return (
-		unwrapped.type === "TSTypeReference" &&
-		typeReferenceName(unwrapped) === name &&
-		(unwrapped.typeArguments === null ||
-			unwrapped.typeArguments === undefined ||
-			unwrapped.typeArguments.params.length === 0)
-	);
+export function moduleReferenceName(type, environment) {
+	const name = typeReferenceName(type);
+	if (name === null) return null;
+	const variable = resolveVariable(environment.sourceCode, type.typeName);
+	if (variable === null || variable.scope.type === "module" || variable.scope.type === "global")
+		return name;
+	return null;
+}
+
+export function substitutionFor(type, environment, substitutions) {
+	if (!substitutions.size || type.typeName.type !== "Identifier") return undefined;
+	const variable = resolveVariable(environment.sourceCode, type.typeName);
+	return substitutions.get(variable?.defs[0]?.node);
 }
 
 export function unwrapTransparentType(type) {
@@ -109,26 +116,16 @@ export function unwrapTransparentType(type) {
 	return current;
 }
 
-function resolvedSubstitutionArgument(type, base, resolving = new Set()) {
-	const unwrapped = unwrapTransparentType(type);
-	if (unwrapped.type !== "TSTypeReference") return type;
-	const name = typeReferenceName(unwrapped);
-	if (name === null || resolving.has(name)) return type;
-	const substitution = base.get(name);
-	if (substitution === undefined) return type;
-	const nextResolving = new Set(resolving);
-	nextResolving.add(name);
-	return resolvedSubstitutionArgument(substitution, base, nextResolving);
-}
-
 export function aliasSubstitution(alias, type, base) {
 	const parameters = alias.typeParameters?.params ?? [];
 	const arguments_ = type.typeArguments?.params ?? [];
-	const next = new Map(base);
+	const next = new Map();
 	for (const [index, parameter] of parameters.entries()) {
 		const argument = arguments_[index] ?? parameter.default;
-		if (argument === null || argument === undefined) return null;
-		next.set(parameter.name.name, resolvedSubstitutionArgument(argument, next));
+		if (argument == null) return null;
+		// Explicit arguments bind in the caller. Defaults see only preceding parameters.
+		const substitutions = arguments_[index] ? base : new Map(next);
+		next.set(parameter, { type: argument, substitutions });
 	}
 	return next;
 }

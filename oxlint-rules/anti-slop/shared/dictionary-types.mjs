@@ -3,8 +3,8 @@ import {
 	isBuiltIn,
 	isBuiltInRecord,
 	isTransparentWrapper,
-	isUnappliedReferenceTo,
-	typeReferenceName,
+	moduleReferenceName,
+	substitutionFor,
 	unwrapTransparentType,
 } from "./type-environment.mjs";
 
@@ -86,21 +86,15 @@ function unsafeWrappedValue(type, environment, substitutions, resolvingAliases) 
 		: unsafeDirectValue(wrapped, environment, substitutions, resolvingAliases);
 }
 
-function unsafeSubstitutedValue(name, substitution, environment, substitutions, resolvingAliases) {
-	return isUnappliedReferenceTo(substitution, name)
-		? null
-		: unsafeDirectValue(substitution, environment, substitutions, resolvingAliases);
-}
-
 function unsafeReferenceValue(type, environment, substitutions, resolvingAliases) {
-	const name = typeReferenceName(type);
+	const argument = substitutionFor(type, environment, substitutions);
+	if (argument !== undefined) {
+		return unsafeDirectValue(argument.type, environment, argument.substitutions, resolvingAliases);
+	}
+	const name = moduleReferenceName(type, environment);
 	if (name === null) return null;
 	if (isTransparentWrapper(name, environment)) {
 		return unsafeWrappedValue(type, environment, substitutions, resolvingAliases);
-	}
-	const substitution = substitutions.get(name);
-	if (substitution !== undefined) {
-		return unsafeSubstitutedValue(name, substitution, environment, substitutions, resolvingAliases);
 	}
 	const interfaceDeclarations = environment.interfaces.get(name);
 	if (interfaceDeclarations !== undefined) return unsafeInterfaceValue(interfaceDeclarations);
@@ -160,19 +154,13 @@ function aliasValueTypes(name, type, environment, substitutions, resolvingAliase
 	return dictionaryValueTypes(alias.typeAnnotation, environment, nextSubstitutions, nextResolving);
 }
 
-function substitutedValueTypes(name, substitution, environment, substitutions, resolvingAliases) {
-	return isUnappliedReferenceTo(substitution, name)
-		? []
-		: dictionaryValueTypes(substitution, environment, substitutions, resolvingAliases);
-}
-
 function referenceValueTypes(type, environment, substitutions, resolvingAliases) {
-	const name = typeReferenceName(type);
-	if (name === null) return [];
-	const substitution = substitutions.get(name);
-	if (substitution !== undefined) {
-		return substitutedValueTypes(name, substitution, environment, substitutions, resolvingAliases);
+	const argument = substitutionFor(type, environment, substitutions);
+	if (argument !== undefined) {
+		return dictionaryValueTypes(argument.type, environment, argument.substitutions, resolvingAliases);
 	}
+	const name = moduleReferenceName(type, environment);
+	if (name === null) return [];
 	if (isTransparentWrapper(name, environment) || isSourceSelector(name, environment)) {
 		return firstArgumentValueTypes(type, environment, substitutions, resolvingAliases);
 	}
