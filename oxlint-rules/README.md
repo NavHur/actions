@@ -13,6 +13,7 @@ published to npm from this directory of NavHur/actions.
 | `@navhur/oxlint-rules/design` | `design` | `native-semantics`, `no-arbitrary-text-size`, `no-nested-dialog`, `prefer-radio-for-few-static-options` | none |
 | `@navhur/oxlint-rules/guards` | `guards` | `no-hand-rolled-sql-escape`, `no-hand-written-fixture` | `{ helper }`, optional; `{ fields, factory, minFields, name }`, `fields` and `factory` required, `minFields` default 8 |
 | `@navhur/oxlint-rules/anti-slop` | `anti-slop` | Rules from [dmmulroy/anti-slop](https://github.com/dmmulroy/anti-slop), listed in [`anti-slop/index.mjs`](anti-slop/index.mjs); MIT, see [`anti-slop/UPSTREAM.md`](anti-slop/UPSTREAM.md) | `no-runtime-typeof`: `{ allowInTypeGuards }`, default false |
+| `@navhur/oxlint-rules/svelte-template-complexity` | none, a command | Scores Svelte markup with `pbp/cognitive-complexity` and `complexity` | `--cognitive`, `--cyclomatic`, defaults 15 and 20 |
 
 - `cognitive-complexity` scores each top-level function, nested functions
   included, per the SonarSource whitepaper v1.7, the same way as the
@@ -57,6 +58,20 @@ published to npm from this directory of NavHur/actions.
   is a direct matcher argument such as `expected` in `expect(actual).toEqual(expected)`.
   The report says to build it with `factory` and names the type when `name` is
   set. Enable it for test files only. Enabled without options, it fails the lint run.
+- `svelte-template-complexity` scores the functions written in Svelte markup,
+  which Oxlint does not lint: event handlers, functions in attributes,
+  `{@const}` declarations, snippet and `each` destructuring defaults. It lints
+  each template expression that holds a function as its own file, with the
+  script's top-level bindings declared so recursion resolves as it does in
+  the component, and reports each finding at its line and column in the
+  `.svelte` file. Script blocks are left to Oxlint; nested template ternaries
+  are `max-props/template-ternaries.mjs`'s. Run
+  `node node_modules/@navhur/oxlint-rules/svelte-template-complexity.mjs
+  --cognitive 6 --cyclomatic 18 src` from the project root, with `svelte`
+  and `oxlint` installed there (`--oxlint BIN` names another oxlint). It
+  exits 0 when every function is within the limits, 1 with findings and 2
+  when it cannot check. `checkSvelteTemplates(targets, { cwd, oxlint,
+  cognitive, cyclomatic })` returns the same report.
 
 ## Use
 
@@ -87,7 +102,7 @@ the fixture change that shows it:
   `max-props/` after installing its dependencies. They include the tables
   slopsubs and nearwork grew in their vendored copies.
 - the export map: `test-package.mjs` packs the package, installs it and runs
-  every `exports` specifier and the companion.
+  every `exports` specifier and both commands.
 - no-nested-ternary: `test_nested_ternary.py` here.
 - the other rules: `test/<rule>.test.mjs` and their `test/fixtures/`.
 - cognitive-complexity: `test/cognitive-complexity.test.mjs`, which checks the
@@ -105,7 +120,8 @@ the installed version against the max-props tables with
 (from the consuming project root, with an absolute oxlint path; the Svelte and
 Astro fixtures need `svelte` and `@astrojs/compiler-rs` installed there).
 
-Versions follow semver: a change that reports code the previous version passed,
-or stops reporting code it reported, is a minor bump while the version is 0.x;
+[CHANGELOG.md](CHANGELOG.md) lists what each version changed. Versions follow
+semver: a change that reports code the previous version passed, or stops
+reporting code it reported, is a minor bump while the version is 0.x;
 fixture-only and documentation changes are patches.
 The repository README's Releases section says how to publish one.
