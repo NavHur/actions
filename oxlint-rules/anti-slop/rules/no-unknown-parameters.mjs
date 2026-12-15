@@ -1,15 +1,4 @@
-function parameterAnnotation(parameter) {
-	if (parameter.type === "TSParameterProperty") {
-		return parameterAnnotation(parameter.parameter);
-	}
-	if (parameter.type === "RestElement") {
-		return parameter.typeAnnotation ?? parameterAnnotation(parameter.argument);
-	}
-	if (parameter.type === "AssignmentPattern") {
-		return parameter.typeAnnotation ?? parameter.left.typeAnnotation;
-	}
-	return parameter.typeAnnotation;
-}
+import { parameterAnnotation, parameterVisitors } from "../shared/parameters.mjs";
 
 function parameterName(parameter, sourceText) {
 	if (parameter.type === "TSParameterProperty") {
@@ -52,21 +41,8 @@ export const noUnknownParametersRule = {
 		},
 	},
 	createOnce(context) {
-		const checkParameters = (node) => {
+		return parameterVisitors((node) => {
 			for (const parameter of node.params) reportUnknownParameter(context, parameter);
-		};
-
-		return {
-			ArrowFunctionExpression: checkParameters,
-			FunctionDeclaration: checkParameters,
-			FunctionExpression: checkParameters,
-			TSCallSignatureDeclaration: checkParameters,
-			TSConstructSignatureDeclaration: checkParameters,
-			TSConstructorType: checkParameters,
-			TSDeclareFunction: checkParameters,
-			TSEmptyBodyFunctionExpression: checkParameters,
-			TSFunctionType: checkParameters,
-			TSMethodSignature: checkParameters,
-		};
+		});
 	},
 };

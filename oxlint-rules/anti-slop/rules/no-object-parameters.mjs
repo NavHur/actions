@@ -1,22 +1,10 @@
+import { parameterAnnotation, parameterVisitors } from "../shared/parameters.mjs";
 import { lexicalTypeParameterNames } from "../shared/lexical-type-parameters.mjs";
 import {
 	isGenericAlias,
 	referencedAliasName,
 	topLevelTypeAliases,
 } from "../shared/type-aliases.mjs";
-
-function parameterAnnotation(parameter) {
-	if (parameter.type === "TSParameterProperty") {
-		return parameterAnnotation(parameter.parameter);
-	}
-	if (parameter.type === "RestElement") {
-		return parameter.typeAnnotation ?? parameterAnnotation(parameter.argument);
-	}
-	if (parameter.type === "AssignmentPattern") {
-		return parameter.typeAnnotation ?? parameter.left.typeAnnotation;
-	}
-	return parameter.typeAnnotation;
-}
 
 function parameterName(parameter, sourceCode) {
 	return parameter.type === "Identifier"
@@ -30,7 +18,7 @@ function referenceResolvesToObject(type, aliases, shadowedAliases, visited) {
 	const alias = aliases.get(name);
 	return (
 		alias !== undefined &&
-		resolvesToObject(alias, aliases, shadowedAliases, new Set(visited).add(name))
+		resolvesToObject(alias, aliases, new Set(), new Set(visited).add(name))
 	);
 }
 
@@ -101,16 +89,7 @@ export const noObjectParametersRule = {
 			Program(node) {
 				state.aliases = plainAliasTypes(node);
 			},
-			ArrowFunctionExpression: check,
-			FunctionDeclaration: check,
-			FunctionExpression: check,
-			TSCallSignatureDeclaration: check,
-			TSConstructSignatureDeclaration: check,
-			TSConstructorType: check,
-			TSDeclareFunction: check,
-			TSEmptyBodyFunctionExpression: check,
-			TSFunctionType: check,
-			TSMethodSignature: check,
+			...parameterVisitors(check),
 		};
 	},
 };

@@ -23,3 +23,6 @@ declare namespace Inner {
 function local() {
   type Hidden = unknown; // ok
 }
+
+type Identity<Direct> = Direct; // ok
+type ModuleChain<Direct> = Chained; // bad ModuleChain

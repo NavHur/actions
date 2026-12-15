@@ -143,3 +143,5 @@ type InferredParameter<Value> = Value extends (argument: infer Unknowable) => vo
 type InferredOther<Value> = Value extends (infer Other)[] ? () => Unknowable : never; // bad unknown
 type InferredFalse<Value> = Value extends (infer Unknowable)[] ? never : () => Unknowable; // bad unknown
 type InferredNone<Value> = Value extends string ? () => Unknowable : never; // bad unknown
+
+function moduleOutput<Unknowable>(): Chained { return 1; } // bad unknown

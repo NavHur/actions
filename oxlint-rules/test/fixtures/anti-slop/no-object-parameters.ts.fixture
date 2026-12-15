@@ -85,3 +85,5 @@ type InferredShadow<Value> = Value extends (infer Plain)[] ? (value: Plain) => v
 type InferredTuple<Value> = Value extends [string, ...(infer Plain)[]] ? (value: Plain) => void : never; // ok
 type InferredOther<Value> = Value extends (infer Other)[] ? (value: Plain) => void : never; // bad `value`
 type InferredFalse<Value> = Value extends (infer Plain)[] ? never : (value: Plain) => void; // bad `value`
+
+function moduleInput<Plain>(value: Chained) {} // bad object

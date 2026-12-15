@@ -15,6 +15,8 @@ function resolvesToUnknown(type, aliases, visited) {
 
 function reportUnknownAliases(context, aliases) {
 	for (const alias of aliases.values()) {
+		const name = referencedAliasName(alias.typeAnnotation);
+		if (alias.typeParameters?.params.some((param) => param.name.name === name)) continue;
 		if (!resolvesToUnknown(alias.typeAnnotation, aliases, new Set([alias.id.name]))) continue;
 		context.report({
 			node: alias.id,

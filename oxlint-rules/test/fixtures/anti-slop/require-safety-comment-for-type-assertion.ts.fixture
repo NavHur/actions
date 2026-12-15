@@ -83,7 +83,7 @@ class Fields {
 }
 
 // Exports and statements that own no comment boundary.
-// SAFETY: covers the exported declaration.
+// SAFETY: before export, outside the variable declaration.
 export const exported = value as Target; // bad
 // SAFETY: covers the default export.
 export default value as Target; // ok

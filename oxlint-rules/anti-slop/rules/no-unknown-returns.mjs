@@ -1,3 +1,4 @@
+import { parameterVisitors } from "../shared/parameters.mjs";
 import { lexicalTypeParameterNames } from "../shared/lexical-type-parameters.mjs";
 import { plainAlias, referencedAliasName, topLevelAliasesByName } from "../shared/type-aliases.mjs";
 
@@ -17,7 +18,7 @@ function referenceResolvesToUnknown(type, aliases, shadowedAliases, visited) {
 	const alias = plainAlias(aliases, name);
 	return (
 		alias !== null &&
-		resolvesToUnknown(alias.typeAnnotation, aliases, shadowedAliases, new Set(visited).add(name))
+		resolvesToUnknown(alias.typeAnnotation, aliases, new Set(), new Set(visited).add(name))
 	);
 }
 
@@ -69,16 +70,7 @@ export const noUnknownReturnsRule = {
 			Program(node) {
 				state.aliases = topLevelAliasesByName(node);
 			},
-			ArrowFunctionExpression: check,
-			FunctionDeclaration: check,
-			FunctionExpression: check,
-			TSCallSignatureDeclaration: check,
-			TSConstructSignatureDeclaration: check,
-			TSConstructorType: check,
-			TSDeclareFunction: check,
-			TSEmptyBodyFunctionExpression: check,
-			TSFunctionType: check,
-			TSMethodSignature: check,
+			...parameterVisitors(check),
 		};
 	},
 };
