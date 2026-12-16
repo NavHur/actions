@@ -368,3 +368,12 @@ fn probe(v: Option<i32>) { if let p!(if true {1} else {2}) = v {} }
         ])
     );
 }
+
+#[test]
+fn method_type_parameter_shadows_owner() {
+    let source = "trait Other { fn m(); } struct A; impl A { fn m<A: Other>() { A::m() } }";
+    assert_eq!(
+        scores(&analyze("generic", source)),
+        expected(&[("A::m", 1, Some(0), 1)])
+    );
+}

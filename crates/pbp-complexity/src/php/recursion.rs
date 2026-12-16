@@ -77,7 +77,11 @@ impl Parser<'_> {
 
     fn method_calls_itself(&self, method: &Method, called: &str) -> bool {
         match self.before() {
-            "T_NEW" => method.constructor && (called == "self" || self.names_class(self.i, method)),
+            "T_NEW" => {
+                method.constructor
+                    && self.kind(1) != "T_DOUBLE_COLON"
+                    && (called == "self" || self.names_class(self.i, method))
+            }
             "T_OBJECT_OPERATOR" | "T_NULLSAFE_OBJECT_OPERATOR" | "T_DOUBLE_COLON" => {
                 called == method.name && self.method_owner(method)
             }
@@ -149,28 +153,48 @@ impl Parser<'_> {
 
     /// The variable a closure at the cursor (`function` or `static function`) is assigned to and captures by
     /// reference, if both hold. `use` follows the parameters, which end at `parameters_end`.
-    pub(super) fn self_capture(&self, start: usize, parameters_end: usize) -> Option<String> {
-        let variable = self.assigned_variable(start)?;
+    pub(super) fn self_capture(
+        &self,
+        start: usize,
+        parameters_end: usize,
+        body_end: usize,
+    ) -> Option<String> {
+        let variable = self.assigned_variable(start, body_end)?;
         self.captures_by_reference(parameters_end, variable)
             .then(|| variable.to_owned())
     }
 
     /// `$variable` in `$variable = [static] function` with `function` at `start`.
-    fn assigned_variable(&self, start: usize) -> Option<&str> {
-        let mut prefix = &self.tokens[..start];
-        while let [rest @ .., last] = prefix {
-            match last.kind {
-                "T_STATIC" | "(" => prefix = rest,
-                "]" => prefix = &rest[..self.attribute_start(rest.len())?],
-                _ => break,
-            }
-        }
-        match prefix {
-            [.., variable, assign] if assign.kind == "=" && variable.kind == "T_VARIABLE" => {
+    fn assigned_variable(&self, start: usize, body_end: usize) -> Option<&str> {
+        let (begin, end) = self.closure_span(start, body_end)?;
+        let invoked = self
+            .tokens
+            .get(end + 1)
+            .is_some_and(|token| token.kind == "(");
+        match &self.tokens[..begin] {
+            [.., variable, assign]
+                if !invoked && assign.kind == "=" && variable.kind == "T_VARIABLE" =>
+            {
                 Some(variable.text)
             }
             _ => None,
         }
+    }
+
+    fn closure_span(&self, start: usize, mut end: usize) -> Option<(usize, usize)> {
+        let mut prefix = &self.tokens[..start];
+        while let [rest @ .., last] = prefix {
+            match last.kind {
+                "T_STATIC" => prefix = rest,
+                "(" if self.closer(rest.len(), usize::MAX) == end + 1 => {
+                    end += 1;
+                    prefix = rest;
+                }
+                "]" => prefix = &rest[..self.attribute_start(rest.len())?],
+                _ => break,
+            }
+        }
+        Some((prefix.len(), end))
     }
 
     fn attribute_start(&self, end: usize) -> Option<usize> {

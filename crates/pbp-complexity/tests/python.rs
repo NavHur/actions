@@ -460,3 +460,50 @@ def f():
         ])
     );
 }
+
+#[test]
+fn class_values_follow_evaluation_order() {
+    let source = "\
+def f():
+    class C:
+        for f in [print]: f()
+def g():
+    class C:
+        g = None
+        del g
+        g()
+def a():
+    class C:
+        a: object
+        a()
+def w():
+    class C:
+        pair = ((w := print), w())
+def k():
+    class C[k](k()): pass
+def b():
+    class C:
+        with manager() as b: b()
+def e():
+    class C:
+        try: pass
+        except Exception as e: e()
+def p():
+    class C:
+        match x:
+            case p: p()
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[
+            ("f", 1, Some(1), 2),
+            ("g", 4, Some(1), 1),
+            ("a", 9, Some(1), 1),
+            ("w", 13, Some(0), 1),
+            ("k", 16, Some(0), 1),
+            ("b", 18, Some(0), 1),
+            ("e", 21, Some(1), 2),
+            ("p", 25, Some(1), 1)
+        ])
+    );
+}

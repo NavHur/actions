@@ -130,6 +130,7 @@ impl Walker {
         let last = end_line(block.brace_token.span.close());
         self.scorer.function(name, first, last);
         let mut frame = Frame::new(own);
+        frame.bind_generics(&signature.generics);
         for input in &signature.inputs {
             if let FnArg::Typed(typed) = input {
                 frame.bind_pattern(&typed.pat);

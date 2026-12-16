@@ -101,13 +101,10 @@ impl Parser<'_> {
         let start = self.i;
         self.i += 1;
         self.i += usize::from(self.text(0) == "&");
-        let mut variable = None;
-        if self.kind(0) == "(" {
-            let parameters_end = self.skip_group();
-            variable = self.self_capture(start, parameters_end);
-        }
+        let parameters_end = (self.kind(0) == "(").then(|| self.skip_group());
         self.skip_until(&["{"]);
         let closer = self.closer(self.i, self.tokens.len() - 1);
+        let variable = parameters_end.and_then(|end| self.self_capture(start, end, closer));
         let (line, end_line) = (self.line(start), self.line(closer));
         self.scorer.function("<closure>".to_owned(), line, end_line);
         self.frames.push(Own::Closure { variable });

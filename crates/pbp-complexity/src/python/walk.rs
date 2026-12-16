@@ -95,15 +95,18 @@ impl<'a> Analyzer<'a> {
                 false,
             ),
             Stmt::For(node) => {
-                self.loop_stmt(&[&node.target, &node.iter], &node.body, &node.orelse)
+                self.loop_stmt(&node.iter, Some(&node.target), &node.body, &node.orelse)
             }
-            Stmt::While(node) => self.loop_stmt(&[&node.test], &node.body, &node.orelse),
+            Stmt::While(node) => self.loop_stmt(&node.test, None, &node.body, &node.orelse),
             Stmt::Try(node) => self.try_stmt(node),
             Stmt::Match(node) => self.match_stmt(node),
             Stmt::With(node) => {
                 for item in &node.items {
                     self.expr(&item.context_expr);
-                    self.optional(item.optional_vars.as_deref());
+                    if let Some(target) = &item.optional_vars {
+                        self.expr(target);
+                        self.scopes.publish_target(target);
+                    }
                 }
                 self.body(&node.body);
             }
@@ -168,15 +171,15 @@ impl<'a> Analyzer<'a> {
         for decorator in &class.decorator_list {
             self.expr(&decorator.expression);
         }
+        self.classes.push(self.scopes.bound_name(&class.name));
+        if let Some(params) = &class.type_params {
+            self.scopes.push(Scope::type_parameters(params));
+        }
         if let Some(arguments) = &class.arguments {
             self.exprs(&arguments.args);
             for keyword in &arguments.keywords {
                 self.expr(&keyword.value);
             }
-        }
-        self.classes.push(self.scopes.bound_name(&class.name));
-        if let Some(params) = &class.type_params {
-            self.scopes.push(Scope::type_parameters(params));
         }
         self.scopes.push(Scope::class(&class.body));
         self.body(&class.body);
@@ -187,8 +190,8 @@ impl<'a> Analyzer<'a> {
         self.classes.pop();
     }
 
-    /// Decorators and defaults belong to the enclosing scope; annotations, type parameters, and the return
-    /// annotation are not walked at all.
+    /// Decorators and defaults score in the enclosing scope. Type parameter names bind,
+    /// but their bounds and defaults, like annotations, receive no score.
     fn function_def(&mut self, function: &'a StmtFunctionDef) {
         for decorator in &function.decorator_list {
             self.expr(&decorator.expression);
@@ -343,11 +346,19 @@ impl<'a> Analyzer<'a> {
         self.scorer.leave_nesting(region);
     }
 
-    fn loop_stmt(&mut self, header: &[&'a Expr], body: &'a [Stmt], orelse: &'a [Stmt]) {
+    fn loop_stmt(
+        &mut self,
+        input: &'a Expr,
+        target: Option<&'a Expr>,
+        body: &'a [Stmt],
+        orelse: &'a [Stmt],
+    ) {
         self.scorer.structural();
         self.scorer.decision(1);
-        for expression in header {
-            self.expr(expression);
+        self.expr(input);
+        if let Some(target) = target {
+            self.expr(target);
+            self.scopes.publish_target(target);
         }
         self.nested_body(body);
         if !orelse.is_empty() {
@@ -363,7 +374,13 @@ impl<'a> Analyzer<'a> {
             self.scorer.structural();
             self.scorer.decision(1);
             self.optional(handler.type_.as_deref());
+            if let Some(name) = &handler.name {
+                self.scopes.bind_exception(name);
+            }
             self.nested_body(&handler.body);
+            if let Some(name) = &handler.name {
+                self.scopes.clear_exception(name);
+            }
         }
         self.body(&node.orelse);
         self.body(&node.finalbody);
@@ -374,6 +391,7 @@ impl<'a> Analyzer<'a> {
         self.scorer.structural();
         self.expr(&node.subject);
         for case in &node.cases {
+            self.scopes.publish_pattern(&case.pattern);
             let capture =
                 matches!(&case.pattern, Pattern::MatchAs(capture) if capture.pattern.is_none());
             if !capture || case.guard.is_some() {
@@ -466,6 +484,7 @@ impl<'a> Analyzer<'a> {
             Expr::Named(node) => {
                 self.expr(&node.target);
                 self.assignment(std::slice::from_ref(&*node.target), &node.value);
+                self.scopes.publish_target(&node.target);
             }
             Expr::BinOp(node) => {
                 self.expr(&node.left);

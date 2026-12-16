@@ -124,13 +124,57 @@ fn is_static(function: &StmtFunctionDef) -> bool {
 pub struct Scopes(Vec<Scope>);
 
 impl Scopes {
+    fn class_values(&mut self) -> Option<&mut Names> {
+        match &mut self.0.last_mut()?.kind {
+            Kind::Class(values) => Some(values),
+            _ => None,
+        }
+    }
+
     pub fn finish_statement(&mut self, statement: &Stmt) {
-        if let Some(Scope {
-            kind: Kind::Class(visible),
-            ..
-        }) = self.0.last_mut()
-        {
-            visible.visit_stmt(statement);
+        let Some(values) = self.class_values() else {
+            return;
+        };
+        match statement {
+            Stmt::For(_)
+            | Stmt::While(_)
+            | Stmt::If(_)
+            | Stmt::With(_)
+            | Stmt::Match(_)
+            | Stmt::Try(_) => {}
+            Stmt::AnnAssign(node) if node.value.is_none() => {}
+            Stmt::Delete(node) => {
+                let mut deleted = Names::default();
+                for target in &node.targets {
+                    deleted.visit_expr(target);
+                }
+                values.locals.retain(|name| !deleted.locals.contains(name));
+            }
+            _ => values.visit_stmt(statement),
+        }
+    }
+
+    pub fn publish_target(&mut self, target: &Expr) {
+        if let Some(values) = self.class_values() {
+            values.visit_expr(target);
+        }
+    }
+
+    pub fn publish_pattern(&mut self, pattern: &Pattern) {
+        if let Some(values) = self.class_values() {
+            values.visit_pattern(pattern);
+        }
+    }
+
+    pub fn bind_exception(&mut self, name: &str) {
+        if let Some(values) = self.class_values() {
+            values.bind(name);
+        }
+    }
+
+    pub fn clear_exception(&mut self, name: &str) {
+        if let Some(values) = self.class_values() {
+            values.locals.remove(name);
         }
     }
 

@@ -355,3 +355,19 @@ $a = #[Attr([1])] function () use (&$a) {return $a();};
         ])
     );
 }
+
+#[test]
+fn dynamic_construction_and_invoked_closures_do_not_recurse() {
+    let source = r#"<?php
+class A { static $target = B::class; function __construct(){ new self::$target(); } }
+$f = strlen(...);
+$f = (function () use (&$f) { return $f("abc"); })();
+"#;
+    assert_eq!(
+        scores(&analyze("dynamic", source)),
+        expected(&[
+            ("A::__construct", 2, Some(0), 1),
+            ("<closure>", 4, Some(0), 1)
+        ])
+    );
+}

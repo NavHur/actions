@@ -41,6 +41,14 @@ impl Frame {
         }
     }
 
+    pub fn bind_generics(&mut self, generics: &syn::Generics) {
+        self.blocks[0].types.extend(
+            generics
+                .type_params()
+                .map(|param| param.ident.unraw().to_string()),
+        );
+    }
+
     pub fn open(&mut self) {
         self.blocks.push(Block::default());
     }
