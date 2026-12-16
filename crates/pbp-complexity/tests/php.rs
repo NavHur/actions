@@ -362,12 +362,15 @@ fn dynamic_construction_and_invoked_closures_do_not_recurse() {
 class A { static $target = B::class; function __construct(){ new self::$target(); } }
 $f = strlen(...);
 $f = (function () use (&$f) { return $f("abc"); })();
+$f = strlen(...);
+$f = (function () use (&$f) { return $f("abc"); })->__invoke();
 "#;
     assert_eq!(
         scores(&analyze("dynamic", source)),
         expected(&[
             ("A::__construct", 2, Some(0), 1),
-            ("<closure>", 4, Some(0), 1)
+            ("<closure>", 4, Some(0), 1),
+            ("<closure>", 6, Some(0), 1)
         ])
     );
 }

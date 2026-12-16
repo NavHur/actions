@@ -151,8 +151,7 @@ impl Parser<'_> {
         }
     }
 
-    /// The variable a closure at the cursor (`function` or `static function`) is assigned to and captures by
-    /// reference, if both hold. `use` follows the parameters, which end at `parameters_end`.
+    /// The variable assigned the closure spanning `start` through `body_end`, if captured by reference.
     pub(super) fn self_capture(
         &self,
         start: usize,
@@ -167,10 +166,12 @@ impl Parser<'_> {
     /// `$variable` in `$variable = [static] function` with `function` at `start`.
     fn assigned_variable(&self, start: usize, body_end: usize) -> Option<&str> {
         let (begin, end) = self.closure_span(start, body_end)?;
-        let invoked = self
-            .tokens
-            .get(end + 1)
-            .is_some_and(|token| token.kind == "(");
+        let invoked = self.tokens.get(end + 1).is_some_and(|token| {
+            matches!(
+                token.kind,
+                "(" | "T_OBJECT_OPERATOR" | "T_NULLSAFE_OBJECT_OPERATOR"
+            )
+        });
         match &self.tokens[..begin] {
             [.., variable, assign]
                 if !invoked && assign.kind == "=" && variable.kind == "T_VARIABLE" =>
