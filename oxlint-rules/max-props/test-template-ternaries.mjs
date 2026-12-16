@@ -81,6 +81,31 @@ function checkTemplateTernaries(extension) {
 const NESTED_MESSAGE = 'Nested conditional expression; use if/else or a named helper.'
 
 // The companion takes acrossFunctions from the nested-ternary rule in the project's oxlint config.
+function checkOverrideGlobs(extension, config, command, options, jsPlugins, rules) {
+  for (const dir of ['group', '(group)']) mkdirSync(join(scratch, dir), { recursive: true })
+  for (const [glob, excluded, included] of [
+    ['App[.-9]', 'App!', 'App1'],
+    ['**/App[!a]', 'Appa', 'Appb'],
+    ['(group)/*', 'group/App', '(group)/App'],
+  ]) {
+    const outside = join(scratch, `${excluded}.${extension}`)
+    const inside = join(scratch, `${included}.${extension}`)
+    for (const path of [outside, inside]) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
+    writeFileSync(config, JSON.stringify({
+      jsPlugins,
+      overrides: [{ files: [`${glob}.${extension}`], rules }],
+    }))
+    assert.throws(
+      () => execFileSync(process.execPath, [...command, outside, inside], options),
+      (error) => {
+        assert.equal(error.status, 1)
+        assert.equal(error.stderr.trim(), `${inside}:1: ${NESTED_MESSAGE}`)
+        return true
+      },
+    )
+  }
+}
+
 function checkTemplateTernariesAcrossFunctions(extension) {
   mkdirSync(join(scratch, '.hidden'), { recursive: true })
   const file = join(scratch, '.hidden', `across.${extension}`)
@@ -128,21 +153,7 @@ function checkTemplateTernariesAcrossFunctions(extension) {
   const other = join(scratch, 'excluded.' + extension)
   writeFileSync(other, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
   const { jsPlugins, rules } = rule({ acrossFunctions: true })
-  const outside = join(scratch, `App!.${extension}`)
-  const inside = join(scratch, `App1.${extension}`)
-  for (const path of [outside, inside]) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
-  writeFileSync(config, JSON.stringify({
-    jsPlugins,
-    overrides: [{ files: [`App[.-9].${extension}`], rules }],
-  }))
-  assert.throws(
-    () => execFileSync(process.execPath, [...command, outside, inside], options),
-    (error) => {
-      assert.equal(error.status, 1)
-      assert.equal(error.stderr.trim(), `${inside}:1: ${NESTED_MESSAGE}`)
-      return true
-    },
-  )
+  checkOverrideGlobs(extension, config, command, options, jsPlugins, rules)
   const scoped = {
     jsPlugins,
     overrides: [

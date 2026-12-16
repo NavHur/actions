@@ -77,6 +77,11 @@ export function acrossFunctionsOption({ rules = {} }) {
   )
 }
 
+function matchesOverride(path, glob) {
+  const pattern = glob.replace(/(?<!\\)[()]/g, '\\$&')
+  return picomatch.isMatch(path, pattern, { dot: true, literalBrackets: false, posix: true })
+}
+
 function templateOptions(oxlint, config) {
   const root = config ? dirname(resolve(config)) : process.cwd()
   const { rules, overrides = [] } = effectiveConfig(oxlint, config)
@@ -84,7 +89,7 @@ function templateOptions(oxlint, config) {
     const path = relative(root, file)
     const effective = { ...rules }
     for (const override of overrides) {
-      if (override.files.some((glob) => picomatch.isMatch(path, glob, { dot: true, literalBrackets: false })))
+      if (override.files.some((glob) => matchesOverride(path, glob)))
         Object.assign(effective, override.rules)
     }
     return { acrossFunctions: acrossFunctionsOption({ rules: effective }) }
