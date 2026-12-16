@@ -147,14 +147,16 @@ impl Scopes {
             | Stmt::Match(_)
             | Stmt::Try(_) => {}
             Stmt::AnnAssign(node) if node.value.is_none() => {}
-            Stmt::Delete(node) => {
-                let mut deleted = Names::default();
-                for target in &node.targets {
-                    deleted.visit_expr(target);
-                }
-                values.locals.retain(|name| !deleted.locals.contains(name));
-            }
+            Stmt::Delete(_) | Stmt::Assign(_) => {}
             _ => values.visit_stmt(statement),
+        }
+    }
+
+    pub fn delete_target(&mut self, target: &Expr) {
+        if let Some(values) = self.class_values() {
+            let mut deleted = Names::default();
+            deleted.visit_expr(target);
+            values.locals.retain(|name| !deleted.locals.contains(name));
         }
     }
 
@@ -213,7 +215,12 @@ impl Scopes {
     /// The scope whose binding `name` reaches from the innermost scope; the module's for globals and builtins.
     pub fn resolve(&self, name: &str) -> Binding {
         let innermost = self.0.len() - 1;
-        let current = self.innermost();
+        let annotation = matches!(self.innermost().kind, Kind::TypeParameters);
+        if annotation && let Some(binding) = self.innermost().binding(name, innermost) {
+            return binding;
+        }
+        let innermost = innermost - usize::from(annotation);
+        let current = &self.0[innermost];
         // A pending class local falls back to the module, skipping enclosing functions.
         if let Kind::Class(visible) = &current.kind
             && current.binding(name, innermost) == Some(innermost)

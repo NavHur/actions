@@ -524,3 +524,44 @@ def q(flag):
         named(&[("p", 1, Some(3), 2), ("q", 5, Some(1), 2)])
     );
 }
+
+#[test]
+fn class_sibling_paths_and_ordered_targets() {
+    let source = "def p(x):
+    class C:
+        match x:
+            case 1: p = print
+            case _: p(x)
+def e():
+    class C:
+        try: pass
+        except Exception: e = print
+        else: e()
+def w(flag):
+    class C:
+        x = (w := print) if flag else w(flag)
+def q():
+    class C:
+        q = lambda: object
+        class D[T](q()): pass
+def a(obj):
+    class C:
+        a = obj[a()] = print
+def d(obj):
+    class C:
+        d = print
+        del d, obj[d()]
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[
+            ("p", 1, Some(2), 2),
+            ("e", 6, Some(2), 2),
+            ("w", 11, Some(2), 2),
+            ("q", 14, Some(0), 1),
+            ("<lambda>", 16, None, 1),
+            ("a", 18, Some(0), 1),
+            ("d", 21, Some(1), 1)
+        ])
+    );
+}
