@@ -1,0 +1,37 @@
+interface Local {
+  value: string;
+}
+
+export interface Generic<T> extends Local {
+  item: T;
+}
+
+type Alias = { value: string };
+
+declare global {
+  interface Window {
+    current: Alias;
+  }
+}
+
+declare module 'example' {
+  interface Options {
+    current: Alias;
+  }
+}
+
+declare namespace Ambient {
+  interface Options {
+    current: Alias;
+  }
+}
+
+declare interface ExplicitAmbient {
+  current: Alias;
+}
+
+namespace Ordinary {
+  export interface Options {
+    current: Alias;
+  }
+}

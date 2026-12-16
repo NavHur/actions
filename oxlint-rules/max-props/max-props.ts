@@ -6,6 +6,7 @@ import { verdictMessage, type Checker } from './candidates.ts'
 import {
   astroScript,
   astroVisitor,
+  MissingProjectParser,
   parseAstro,
   projectParser,
   svelteScript,
@@ -80,4 +81,4 @@ const plugin = {
   rules: { 'max-props': maxProps },
 }
 export default plugin
-export { maxProps, parseAstro, projectParser, svelteScript, astroScript }
+export { maxProps, MissingProjectParser, parseAstro, projectParser, svelteScript, astroScript }

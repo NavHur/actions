@@ -1,5 +1,5 @@
 # The gate's steps, run by fleet's pre-commit skill. CI runs the same ones.
-.PHONY: format lint typecheck test hooks rust parity max-props plugin-typecheck
+.PHONY: format lint typecheck test hooks rust parity max-props plugin-typecheck rules
 
 format:
 	ruff format .
@@ -46,6 +46,10 @@ max-props:
 	node oxlint-rules/test-package.mjs
 	cd $(MAX_PROPS) && node test.mjs "$(CURDIR)/$(MAX_PROPS)/node_modules/.bin/oxlint" max-props.mjs
 	cd $(MAX_PROPS) && node test.mjs "$(CURDIR)/$(MAX_PROPS)/node_modules/.bin/oxlint" max-props.ts
+
+# The rules' node:test suites against their fixtures, with the max-props package's oxlint.
+rules:
+	node --test "oxlint-rules/test/*.test.mjs"
 
 plugin-typecheck:
 	$(MAX_PROPS)/node_modules/.bin/tsc -p $(MAX_PROPS)/tsconfig.json

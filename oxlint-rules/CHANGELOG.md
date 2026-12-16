@@ -1,0 +1,48 @@
+# Changelog
+
+## 0.2.0
+
+The package now holds every local Oxlint rule NavHur's web repositories ran
+from their own copies, so each repository can drop its copy and pin this
+version.
+
+New exports:
+
+- `no-long-comment` (plugin `comments`): caps a comment at `maxLines` lines of
+  prose, default 2; `docsPath` names the directory rationale belongs in.
+- `prefer-type-alias` (plugin `types`): reports an `interface` that does not
+  need to merge into another declaration.
+- `design` (plugin `design`): `native-semantics`, `no-arbitrary-text-size`,
+  `no-nested-dialog` and `prefer-radio-for-few-static-options`.
+- `guards` (plugin `guards`): `no-hand-rolled-sql-escape`, with an optional
+  `helper`, and `no-hand-written-fixture`, which requires `fields` and
+  `factory`.
+- `anti-slop` (plugin `anti-slop`): the rules of
+  [dmmulroy/anti-slop](https://github.com/dmmulroy/anti-slop), vendored as
+  plain JavaScript under its MIT license; see `anti-slop/UPSTREAM.md`.
+- `svelte-template-complexity`: a command and a `checkSvelteTemplates`
+  function that score the functions in Svelte markup with
+  `cognitive-complexity` and Oxlint's `complexity`.
+
+Changed rules:
+
+- `cognitive-complexity` detects recursion by binding through the scope
+  manager instead of by name, so a shadowed name is no longer recursion and a
+  call through an alias, a class or object owner, a computed key or `new` now
+  is. It names private methods `#name` and member-assigned functions by their
+  key, and a report ends with "Split the branching into smaller named
+  functions." Other scores are unchanged.
+- `no-nested-ternary` takes `acrossFunctions`, default false: when true, a
+  conditional inside a function that sits inside a conditional is reported
+  too.
+- `max-props` reads a Svelte script after a second byte-order mark at the
+  right offset. Before, the Svelte parser's dropped first mark shifted the
+  script by one character and the component failed to parse. An Astro
+  component whose `Props` is imported is reported on its first statement
+  under Oxlint 1.94, not on the frontmatter fence.
+- The max-props tables now include every case the consuming repositories
+  pinned in their local copies, with this package's result for each one.
+
+The package has no runtime dependencies: the vendored anti-slop rules
+drop upstream's `@oxlint/plugins` wrappers, which returned their argument
+unchanged. It is tested on Oxlint 1.94.0.

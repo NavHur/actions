@@ -1,0 +1,9 @@
+export interface Local {
+  value: string;
+}
+
+declare global {
+  interface ImportMetaEnv {
+    readonly API_URL?: string;
+  }
+}

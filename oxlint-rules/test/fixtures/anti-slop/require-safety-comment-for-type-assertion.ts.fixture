@@ -1,0 +1,99 @@
+const bare = value as Target; // bad
+const cast = <Target>value; // bad
+const constAssertion = value as const; // ok
+const constCast = <const>value; // ok
+const constNamed = value as Constant; // bad
+const constQualified = value as Namespace.const; // bad
+
+// SAFETY: the loader validated this value.
+const documented = value as Target; // ok
+
+// SAFETY: the loader validated this value.
+const documentedCast = <Target>value; // ok
+
+/* SAFETY: block comments count. */
+const blockComment = value as Target; // ok
+
+/**
+ * SAFETY: documentation comments count.
+ */
+const docComment = value as Target; // ok
+
+// SAFETY : spacing before the colon is fine.
+const spaced = value as Target; // ok
+
+// safety: lowercase does not count.
+const lowercase = value as Target; // bad
+
+// SAFETY without a colon does not count.
+const noColon = value as Target; // bad
+
+// UNSAFETY: a longer word does not count.
+const longerWord = value as Target; // bad
+
+// NOTE: other comments do not count.
+const otherComment = value as Target; // bad
+
+const inlineComment = /* SAFETY: inline before the assertion. */ value as Target; // ok
+const trailingComment = value as Target; /* SAFETY: after the assertion. */ // bad
+
+// SAFETY: covers the whole statement.
+const nested = { first: value as Target, second: [value as Target] }; // ok
+
+// Comments before the owning statement.
+function returned() {
+  // SAFETY: covers the return.
+  return { held: value as Target }; // ok
+}
+function undocumentedReturn() {
+  return { held: value as Target }; // bad
+}
+function thrown() {
+  // SAFETY: covers the throw.
+  throw value as Error; // ok
+}
+function undocumentedThrow() {
+  throw value as Error; // bad
+}
+function expressionStatement() {
+  // SAFETY: covers the call.
+  (value as Target).run(); // ok
+}
+function undocumentedExpression() {
+  (value as Target).run(); // bad
+}
+function insideCall() {
+  call(
+    // SAFETY: covers this argument.
+    value as Target, // ok
+    other as Target, // bad
+  );
+}
+function arrowBody() {
+  // SAFETY: covers the declaration.
+  const arrow = () => value as Target; // ok
+}
+class Fields {
+  // SAFETY: covers the field.
+  documented = value as Target; // ok
+  undocumented = value as Target; // bad
+  method() {
+    return value as Target; // bad
+  }
+}
+
+// Exports and statements that own no comment boundary.
+// SAFETY: before export, outside the variable declaration.
+export const exported = value as Target; // bad
+// SAFETY: covers the default export.
+export default value as Target; // ok
+export default function () {
+  return other as Target; // bad
+}
+// SAFETY: covers the if statement only through its own expression owner.
+if (value as Target) {
+  // ok
+}
+for (const item of value as Target[]) {} // bad
+// SAFETY: covers the loop header.
+for (const item of other as Target[]) {} // ok

@@ -1,0 +1,127 @@
+// Appendix C, SonarSource Cognitive Complexity whitepaper v1.7, pages 17–19.
+// https://www.sonarsource.com/docs/CognitiveComplexity.pdf
+// Domain APIs are reduced to typed inputs; the scored control flow is retained.
+
+type MethodSymbol = {
+  method: boolean;
+  static: boolean;
+  overridable: boolean;
+  overriding: boolean | null;
+};
+
+// expect overriddenSymbolFrom 19
+function overriddenSymbolFrom(unknownType: boolean, symbols: MethodSymbol[]) {
+  if (unknownType) {
+    return "unknown";
+  }
+  let unknownFound = false;
+  for (const symbol of symbols) {
+    if (symbol.method && !symbol.static) {
+      if (symbol.overridable) {
+        const overriding = symbol.overriding;
+        if (overriding === null) {
+          if (!unknownFound) {
+            unknownFound = true;
+          }
+        } else if (overriding) {
+          return symbol;
+        }
+      }
+    }
+  }
+  if (unknownFound) {
+    return "unknown";
+  }
+  return null;
+}
+
+type VersionEntry = {
+  version: number;
+  previous: VersionEntry | null;
+};
+type VersionTransaction = {
+  active: boolean;
+  dependency: (version: number) => number;
+  awaitDependency: () => number;
+};
+
+// Java synchronized has no ESTree equivalent and contributes no score.
+// Nested try blocks model Java's sibling typed catches at the same nesting level.
+// expect addVersion 35
+function addVersion(
+  entry: VersionEntry,
+  transaction: VersionTransaction,
+  first: VersionEntry | null
+) {
+  while (true) {
+    try {
+      try {
+        if (first !== null) {
+          if (first.version > entry.version) {
+            throw new Error("rollback");
+          }
+          if (transaction.active) {
+            for (let current: VersionEntry | null = first; current !== null; current = current.previous) {
+              const dependency = transaction.dependency(current.version);
+              if (dependency === -1) {
+                throw new Error("retry");
+              }
+              if (dependency !== 0 && dependency !== -2) {
+                throw new Error("rollback");
+              }
+            }
+          }
+        }
+        entry.previous = first;
+        first = entry;
+        break;
+      } catch (retryError) {
+        try {
+          const dependency = transaction.awaitDependency();
+          if (dependency !== 0 && dependency !== -2) {
+            throw new Error("rollback");
+          }
+        } catch (interruptedError) {
+          throw new Error("interrupted", { cause: interruptedError });
+        }
+      }
+    } catch (interruptedError) {
+      throw new Error("interrupted", { cause: interruptedError });
+    }
+  }
+}
+
+// expect toRegexp 20
+function toRegexp(pattern: string, separator: string) {
+  const escapedSeparator = "\\" + separator;
+  let result = "^";
+  let index = pattern.startsWith("/") || pattern.startsWith("\\") ? 1 : 0;
+  while (index < pattern.length) {
+    const character = pattern.charAt(index);
+    if (".()[]{}+$^|\\".includes(character)) {
+      result += "\\" + character;
+    } else if (character === "*") {
+      if (index + 1 < pattern.length && pattern.charAt(index + 1) === "*") {
+        if (index + 2 < pattern.length && isSlash(pattern.charAt(index + 2))) {
+          result += "(?:.*" + escapedSeparator + "|)";
+          index += 2;
+        } else {
+          result += ".*";
+          index += 1;
+        }
+      } else {
+        result += "[^" + escapedSeparator + "]*?";
+      }
+    } else if (character === "?") {
+      result += "[^" + escapedSeparator + "]";
+    } else if (isSlash(character)) {
+      result += escapedSeparator;
+    } else {
+      result += character;
+    }
+    index++;
+  }
+  return result + "$";
+}
+
+declare function isSlash(character: string): boolean;

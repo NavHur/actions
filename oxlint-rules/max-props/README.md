@@ -107,7 +107,9 @@ isolated TypeScript input. Whitespace before the script preserves diagnostic
 line numbers. Module scripts, client scripts and script-looking template text
 never enter this prop check, regardless of native oxlint visits. Both parsers
 are loaded from the project root, directly or through the framework package;
-missing parsers and parser errors fail the companion check.
+missing parsers and parser errors fail the companion check. The Svelte parser
+drops one leading byte-order mark and reports offsets without it, so the script
+range is shifted back by it; a file may start with more than one.
 
 ## Rulings that are documented limitations
 
@@ -144,9 +146,10 @@ missing parsers and parser errors fail the companion check.
 | `fixtures.mjs`, `fixtures-react.mjs`, `fixtures-frameworks.mjs` | Boundary forms rendered at 8 (no report) and 9 (one report), and shapes never reported. |
 | `fixtures-unknown.mjs` | Files with their exact reports: the unknown cases and their reasons. |
 | `fixtures-slopsubs*.mjs`, `fixtures-nearwork.mjs` | The tables slopsubs and nearwork grew in their vendored copies, minus entries the other tables hold verbatim. Shapes the rulings above report as unknown are exact reports. |
-| `fixture-sources.mjs` | Builders the fixture tables share. |
+| `fixtures-govstructure*.mjs`, `fixtures-pnav*.mjs`, `fixtures-hivefront*.mjs`, `fixtures-leetwiz*.mjs`, `fixtures-litequiz*.mjs`, `fixtures-nj-impact.mjs` | The other repos' copies' tables, minus entries the other tables already hold (the same source up to whitespace, or exactly for Astro, whose fences are whitespace-sensitive), each pinning what this rule reports. A form that is not a plain boundary is an exact form, rendered at 9 with its reports: the shapes the rulings report as unknown, and the narrowing cases a copy never reported that this rule counts. |
+| `fixture-sources.mjs` | Builders the fixture tables share, and `sourcesOf`/`reporting` for tables generated from a list. |
 | `template-ternaries.mjs` | Companion CLI for framework props and template ternaries, including files without scripts. |
-| `test.mjs` | `node test.mjs ABSOLUTE_OXLINT_BIN [max-props.mjs\|max-props.ts\|PLUGIN_PATH]` (PLUGIN_PATH resolves from the current directory; the two bare names resolve beside `test.mjs`) writes the fixtures to a temporary directory and asserts every table. |
+| `test.mjs` | `node test.mjs ABSOLUTE_OXLINT_BIN [max-props.mjs\|max-props.ts\|PLUGIN_PATH]` (PLUGIN_PATH resolves from the current directory; the two bare names resolve beside `test.mjs`) writes the fixtures of every `fixtures*.mjs` beside it to a temporary directory and asserts every table: `boundaryForms`, `neverReported`, `boundaryLines`, `exactReports` and `exactForms`. |
 | `.oxfmtrc.json` | The oxfmt style `build.mjs` formats the `.mjs` with. |
 
 `make max-props` runs boundary checks, the packed-consumer check `../test-package.mjs`, and `test.mjs` against both plugin

@@ -1,0 +1,41 @@
+<div role="button" />; // bad native-semantics
+<div role="listbox" />; // bad native-semantics
+<div role="option" id="orphan" aria-selected={false} />; // bad native-semantics
+<div role="image" />; // bad native-semantics
+<img role="image" />; // ok
+<button role="button" />; // ok
+<select role="listbox" />; // ok
+<div role="listbox" id="choices" aria-label="Choices"> {/* ok */}
+  <div role="option" id="first" aria-selected={true}>Choice</div> {/* ok */}
+  <div role="option">Missing option state</div> {/* bad native-semantics */}
+  <div role="button" /> {/* bad native-semantics */}
+</div>;
+
+<div role="listbox" id="" aria-label=""> {/* bad native-semantics */}
+  <div role="option" id="" aria-selected={false}>Choice</div> {/* bad native-semantics */}
+</div>;
+<div role="listbox" id="two choices" aria-label="Choices"> {/* bad native-semantics */}
+  <div role="option" id="first" aria-selected={true}>Choice</div> {/* bad native-semantics */}
+</div>;
+<div role="listbox" id="choices" aria-label={'   '}> {/* bad native-semantics */}
+  <div role="option" id="first" aria-selected={true}>Choice</div> {/* bad native-semantics */}
+</div>;
+<div role="listbox" id="choices" aria-labelledby={null}> {/* bad native-semantics */}
+  <div role="option" id="first" aria-selected={true}>Choice</div> {/* bad native-semantics */}
+</div>;
+<div role="listbox" id="choices" aria-label="Choices" />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices"> {/* bad native-semantics */}
+  <span>Not an option</span>
+</div>;
+<div role="listbox" id="choices" aria-label="Choices"> {/* ok */}
+  <div role="option" id={' '} aria-selected={false}>Choice</div> {/* bad native-semantics */}
+  <div role="option" id="first" aria-selected="mixed">Choice</div> {/* bad native-semantics */}
+  <div role="option" id="second" aria-selected={null}>Choice</div> {/* bad native-semantics */}
+  <div role="option" id="third" aria-selected="false">Choice</div> {/* ok */}
+</div>;
+<div role={'listbox'} id={listId} aria-labelledby="caption helper"> {/* ok */}
+  {choices.map((choice) => (
+    <div role={'option'} id={choice.id} aria-selected={choice.selected}>Choice</div> // ok
+  ))}
+</div>;
+<div role={'button'} />; // bad native-semantics

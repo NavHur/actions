@@ -1,0 +1,56 @@
+function plain(value: unknown) {} // bad `value`
+function known(value: string) {} // ok
+function untyped(value) {} // ok
+function allowedCause(cause: unknown) {} // ok
+function two(
+  first: unknown, // bad `first`
+  second: unknown, // bad `second`
+) {}
+function arrayOf(value: unknown[]) {} // ok
+function parenthesized(value: (unknown)) {} // bad `value`
+function union(value: unknown | string) {} // ok
+
+// Parameter shapes.
+function withDefault(value: unknown = 1) {} // bad `value`
+function withRest(...values: unknown) {} // bad `values`
+function withRestPattern(...[head]: unknown) {} // bad `...[head]`
+function withObjectPattern({ a }: unknown) {} // bad `{ a }`
+function withArrayPattern([a]: unknown) {} // bad `[a]`
+function withDefaultPattern({ a }: unknown = {}) {} // bad `{ a }: unknown = {}`
+class Properties {
+  constructor(
+    private readonly held: unknown, // bad `held`
+    public heldDefault: unknown = 1, // bad `heldDefault`
+    protected cause: unknown, // ok
+  ) {}
+}
+
+// The cause exception applies only to a parameter literally named cause.
+function causeDefault(cause: unknown = undefined) {} // ok
+function causeRest(...cause: unknown) {} // ok
+function causePattern({ cause }: unknown) {} // bad `{ cause }`
+function causeNear(causes: unknown) {} // bad `causes`
+function causeAndOther(cause: unknown, other: unknown) {} // bad `other`
+
+// Every function-like owner.
+const arrow = (value: unknown) => value; // bad `value`
+const expression = function (value: unknown) {}; // bad `value`
+class Members {
+  method(value: unknown) {} // bad `value`
+  static field = (value: unknown) => value; // bad `value`
+  set accessor(value: unknown) {} // bad `value`
+}
+abstract class Abstract {
+  abstract abstractMethod(value: unknown): void; // bad `value`
+}
+declare function declared(value: unknown): void; // bad `value`
+interface Signatures {
+  method(value: unknown): void; // bad `value`
+  (value: unknown): void; // bad `value`
+  new (value: unknown): void; // bad `value`
+  property: (value: unknown) => void; // bad `value`
+  constructable: new (value: unknown) => void; // bad `value`
+  allowed(cause: unknown): void; // ok
+}
+type FunctionType = (value: unknown) => void; // bad `value`
+type ConstructorType = new (value: unknown) => void; // bad `value`

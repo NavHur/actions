@@ -1,0 +1,9 @@
+// one
+// two
+// docs/adr/0001-pointer.md holds the rest
+const pointer = 1;
+
+// one
+// two
+// docs/other/0002-elsewhere.md is prose here
+const elsewhere = 2;

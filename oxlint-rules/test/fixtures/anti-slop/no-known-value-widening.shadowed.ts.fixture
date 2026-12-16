@@ -1,0 +1,20 @@
+// A local or imported Record is not the built-in dictionary.
+import { Readonly } from "./readonly";
+
+type Record<Key, Value> = Value;
+interface Partial<Value> {
+  held: Value;
+}
+enum NonNullable {
+  Member,
+}
+type PropertyKey = string;
+type KeyedMapped = { [Key in PropertyKey]: number };
+
+const shadowedRecord: Record<string, number> = 1; // ok
+const shadowedReadonly: Readonly<unknown> = { a: 1 }; // ok
+const shadowedPartial: Partial<unknown> = { a: 1 }; // ok
+const shadowedNonNull: NonNullable<object> = { a: 1 }; // ok
+const shadowedKey: KeyedMapped = { a: 1 }; // ok
+const stillUnknown: unknown = { a: 1 }; // bad unknown type on binding `stillUnknown`
+const stillIndexed: { [key: string]: number } = { a: 1 }; // bad open dictionary type on binding `stillIndexed`

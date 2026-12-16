@@ -1,7 +1,7 @@
 {
   "name": "@navhur/oxlint-rules",
-  "version": "0.1.1",
-  "description": "Shared Oxlint JS plugin rules: cognitive complexity, max props per component, nested ternaries",
+  "version": "0.2.0",
+  "description": "Shared Oxlint JS plugin rules: cognitive complexity, max props per component, nested ternaries, comments, type aliases, design, guards and the vendored anti-slop rules",
   "type": "module",
   "repository": {
     "type": "git",
@@ -13,15 +13,33 @@
     "url": "https://github.com/NavHur/actions/issues"
   },
   "exports": {
+    "./anti-slop": "./anti-slop/index.mjs",
     "./cognitive-complexity": "./pbp.mjs",
+    "./design": "./design/index.mjs",
+    "./guards": "./guards/index.mjs",
     "./max-props": "./max-props/max-props.mjs",
     "./nested-ternary": "./nested-ternary.mjs",
+    "./no-long-comment": "./no-long-comment.mjs",
+    "./prefer-type-alias": "./prefer-type-alias.mjs",
+    "./svelte-template-complexity": "./svelte-template-complexity.mjs",
     "./max-props/*": "./max-props/*"
   },
   "files": [
     "README.md",
+    "CHANGELOG.md",
     "pbp.mjs",
+    "function-identity.mjs",
     "nested-ternary.mjs",
+    "no-long-comment.mjs",
+    "prefer-type-alias.mjs",
+    "svelte-template-complexity.mjs",
+    "anti-slop/LICENSE",
+    "anti-slop/UPSTREAM.md",
+    "anti-slop/*.mjs",
+    "anti-slop/rules/*.mjs",
+    "anti-slop/shared/*.mjs",
+    "design/*.mjs",
+    "guards/*.mjs",
     "max-props/README.md",
     "max-props/.oxfmtrc.json",
     "max-props/*.mjs",

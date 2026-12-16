@@ -1,0 +1,6 @@
+// Each `// bad <rule>` line must be reported by that rule; `// ok` lines must not.
+const SIZE = "text-[13px] leading-5"; // bad no-arbitrary-text-size
+const REM = "sm:text-[2.5rem]"; // bad no-arbitrary-text-size
+const SCALE = "text-sm sm:text-[length:var(--display)]"; // ok
+const COLORS = "bg-blue-600 text-[#0056ad]"; // ok
+export const all = [SIZE, REM, SCALE, COLORS];

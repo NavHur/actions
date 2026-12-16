@@ -1,0 +1,28 @@
+type Direct = unknown; // bad Direct
+type Parenthesized = (unknown); // bad Parenthesized
+type Chained = Direct; // bad Chained
+type DeepChain = Chained; // bad DeepChain
+export type Exported = unknown; // bad Exported
+type Generic<Value> = unknown; // bad Generic
+type UsesGeneric = Generic<string>; // ok
+type UsesBareGeneric = Generic; // ok
+type Union = unknown | string; // ok
+type Known = string; // ok
+type Missing = Undeclared; // ok
+type Qualified = Namespace.Direct; // ok
+type SelfReference = SelfReference; // ok
+type CycleOne = CycleTwo; // ok
+type CycleTwo = CycleOne; // ok
+type ArrayOf = unknown[]; // ok
+type WithArguments = Direct<string>; // ok
+type Later = Defined; // bad Later
+type Defined = unknown; // bad Defined
+declare namespace Inner {
+  type Hidden = unknown; // ok
+}
+function local() {
+  type Hidden = unknown; // ok
+}
+
+type Identity<Direct> = Direct; // ok
+type ModuleChain<Direct> = Chained; // bad ModuleChain

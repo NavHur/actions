@@ -1,0 +1,83 @@
+<div role="listbox" id="choices" aria-label="Choices" children={<div role="option" id="first" aria-selected={true}>Choice</div>} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" children={[[<div role="option" id="first" aria-selected={true}>Choice</div>]]} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" children={options} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" children={[]} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" children={[...[null, <span>Not an option</span>]]} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" children={[...options]} />; // ok
+<div role="listbox" id="choices" aria-label="Choices"> {/* bad native-semantics */}
+  {[[<span>Not an option</span>], []]}
+</div>;
+<div role="listbox" id="choices" aria-label="Choices"> {/* ok */}
+  {[[<div role="option" id="first" aria-selected={true}>Choice</div>]]}
+</div>;
+<div role="listbox" id="choices" aria-label="Choices" children={options}> {/* bad native-semantics */}
+  <span>Overrides the prop</span>
+</div>;
+<div role="listbox" id="choices" aria-label="Choices" children={<span>Overridden</span>}> {/* ok */}
+  <div role="option" id="first" aria-selected={true}>Choice</div> {/* ok */}
+</div>;
+<div role="listbox" id="choices" aria-label="Choices" children={options}>{/* ok */}
+  {/* No rendered children */}
+</div>;
+<div role="listbox" id="choices" aria-label="Choices" children={options}> {/* bad native-semantics */}
+</div>;
+<div role="listbox" id="choices" aria-label="Choices"> {/* ok */}
+  <div children={<div role="option" id="first" aria-selected={true}>Choice</div>} /> {/* ok */}
+</div>;
+<div role="listbox" id="choices" aria-label="Choices" children={[
+  <div role="option">Missing option state</div>, // bad native-semantics
+]} />;
+
+<div role="listbox" id="choices" aria-label="Choices" children={options} {...{children: []}} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" {...{children: []}} children={options} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" {...{children: [<div role="option" id="first" aria-selected={true}>Choice</div>]}} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" {...listboxChildrenProps} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" {...listboxChildrenProps} children={[]} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" children={[]} {...listboxChildrenProps} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" children={options} {...{title: 'Choices'}} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" {...{title: 'Choices'}} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" Children={options} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" Children={<span>Ignored</span>} children={options} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" children={options} children={[]} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" children={[]} children={options} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" {...{children: options, ...{['children']: []}}} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" {...{['children']: [], ...{children: options}}} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" {...{children: options, [`children`]: []}} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" {...{children: options, [name]: []}} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" {...{...props, children: []}} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" children={options} {...{Children: []}} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" children={options} {...{children: []}}> {/* ok */}
+  <div role="option" id="first" aria-selected={true}>Choice</div> {/* ok */}
+</div>;
+<div role="listbox" id="choices" aria-label="Choices" {...listboxChildrenProps}> {/* bad native-semantics */}
+  <span>Overrides spread content</span>
+</div>;
+<div role="listbox" id="choices" aria-label="Choices" children={options} {...({children: []} as const)} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" {...({children: options} satisfies object)} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" {...{children: options, ['children' as const]: []}} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" children={[] as const} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" {...{children: [], [name]: []}} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" {...{[name]: options}} />; // ok
+
+<div role="listbox" id="choices" aria-label="Choices" {...{children: options, id: ''}} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" {...{children: options, 'aria-label': ''}} />; // bad native-semantics
+<div role="listbox" id="choices" aria-labelledby="caption" {...{children: options, 'aria-labelledby': null}} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" {...{children: [<div role="option" id="first" aria-selected={true}>Choice</div>], role: 'button'}} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices"> {/* ok */}
+  <div role="option" id="first" aria-selected={true} {...{'aria-selected': 'mixed'}}>Choice</div> {/* bad native-semantics */}
+  <div role="option" id="first" aria-selected={true} {...{id: ''}}>Choice</div> {/* bad native-semantics */}
+  <div {...{role: 'option', id: 'first', 'aria-selected': true}}>Choice</div> {/* ok */}
+  <div role="option" id="first" {...props}>Choice</div> {/* bad native-semantics */}
+  <div role="option" id="first" aria-selected={true} {...props}>Choice</div> {/* ok */}
+</div>;
+<div {...{role: 'listbox', ...({id: listId, ['aria-label']: label} as const), children: options}} />; // ok
+<div {...{role: 'button'}} />; // bad native-semantics
+<div role="button" {...props} />; // bad native-semantics
+<div role="button" {...{[name]: 'listbox'}} />; // bad native-semantics
+<div role="listbox" aria-label="Choices" {...props} />; // bad native-semantics
+<div role="listbox" id="choices" {...props} />; // bad native-semantics
+<div role="listbox" id="choices" aria-label="Choices" {...props} />; // ok
+<div role="listbox" ID="choices" aria-label="Choices" children={options} />; // bad native-semantics
+<div role="button" role="listbox" id="choices" aria-label="Choices" children={options} />; // ok
+<div role="listbox" id="choices" aria-label="Choices" children={options} role="button" />; // bad native-semantics
+<div role="listbox" id="" aria-label="Choices" {...{children: options, id: 'choices'}} />; // ok

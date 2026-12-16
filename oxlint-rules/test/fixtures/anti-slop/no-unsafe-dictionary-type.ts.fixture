@@ -1,0 +1,132 @@
+// Direct escape hatches as the value type.
+type KnownRecord = Record<string, string>; // ok
+type UnknownRecord = Record<string, unknown>; // bad unknown
+type AnyLiteral = { [key: string]: any }; // bad any
+type ObjectRecord = Record<string, object>; // bad object
+type EmptyRecord = Record<string, {}>; // bad empty-object
+type NeverFieldRecord = Record<string, { gone?: never }>; // bad empty-object
+type NonEmptyRecord = Record<string, { present: string }>; // ok
+type RequiredNever = Record<string, { gone: never }>; // ok
+type ParenthesizedValue = Record<string, (unknown)>; // bad unknown
+type MissingValue = Record<string>; // ok
+type MappedUnknown = { [Key in string]: unknown }; // bad unknown
+type MappedKnown = { [Key in string]: number }; // ok
+type MappedBare = { [Key in string] }; // ok
+type MixedLiteral = { [key: string]: unknown; fixed: string }; // bad unknown
+type ArrayOfUnknown = Record<string, unknown[]>; // ok
+type ReadonlyArray = Record<string, readonly unknown[]>; // ok
+
+// Unions and intersections.
+type UnionValue = Record<string, string | unknown>; // bad union
+type SafeUnion = Record<string, string | number>; // ok
+type IntersectionAny = Record<string, string & any>; // bad any
+type IntersectionAllUnsafe = Record<string, unknown & {}>; // bad unknown
+type IntersectionMixed = Record<string, unknown & string>; // ok
+
+// Transparent wrappers around the value and around the dictionary.
+type WrappedValue = Record<string, Readonly<unknown>>; // bad unknown
+type PartialValue = Record<string, Partial<object>>; // bad object
+type RequiredValue = Record<string, Required<any>>; // bad any
+type NonNullValue = Record<string, NonNullable<unknown>>; // bad unknown
+type BareWrapper = Record<string, Readonly>; // ok
+type WrappedDictionary = Partial<Record<string, unknown>>; // bad unknown
+type ReadonlyDictionary = Readonly<{ [key: string]: any }>; // bad any
+type ParenthesizedDictionary = (Record<string, unknown>); // bad unknown
+type BareDictionaryWrapper = Readonly; // ok
+
+// Pick and Omit report through their source type.
+type PickedUnknown = Pick<Record<string, unknown>, "a">; // bad unknown
+type OmittedAny = Omit<{ [key: string]: any }, "a">; // bad any
+type PickBare = Pick; // ok
+type PickKnown = Pick<Record<string, string>, "a">; // ok
+
+// A safe outer dictionary leaves the unsafe inner dictionary visible.
+type NestedKnown = Record<string, Record<string, string>>; // ok
+type NestedUnsafe = Record<string, Record<string, unknown>>; // bad unknown
+
+// Interfaces as the value type.
+interface Empty {}
+interface OnlyNever {
+  gone?: never;
+}
+interface Extending extends Empty {}
+interface Populated {
+  present: string;
+}
+interface Merged {}
+interface Merged {
+  extra?: never;
+}
+type EmptyInterfaceValue = Record<string, Empty>; // bad empty-object
+type NeverInterfaceValue = Record<string, OnlyNever>; // bad empty-object
+type ExtendingValue = Record<string, Extending>; // ok
+type PopulatedValue = Record<string, Populated>; // ok
+type MergedValue = Record<string, Merged>; // ok
+
+// Aliases as the value type, and consumers of plain aliases.
+type UnknownAlias = unknown;
+type AnyAlias = UnknownAlias;
+type ThroughAlias = Record<string, AnyAlias>; // bad unknown
+type ThroughWrapper = Record<string, Readonly<UnknownAlias>>; // bad unknown
+type Cycle = Cycle2;
+type Cycle2 = Cycle;
+type CycleValue = Record<string, Cycle>; // ok
+type SelfReference = Record<string, SelfReference>; // ok
+declare const consumer: UnknownRecord; // ok
+declare const annotated: ThroughAlias; // ok
+type UsedInAlias = UnknownRecord; // bad unknown
+
+// Generic aliases substitute their arguments.
+type Dictionary<Value> = Record<string, Value>;
+type DictionaryOfUnknown = Dictionary<unknown>; // bad unknown
+type DictionaryOfString = Dictionary<string>; // ok
+type WithDefault<Value = unknown> = Record<string, Value>;
+type DefaultedUse = WithDefault; // bad unknown
+type DefaultedExplicit = WithDefault<string>; // ok
+declare const defaultedConsumer: WithDefault; // ok
+type NeedsArgument<Value> = Record<string, Value>;
+type MissingArgument = NeedsArgument; // ok
+type Forwarded<Value> = Dictionary<Value>;
+type ForwardedUnknown = Forwarded<unknown>; // bad unknown
+type ForwardedString = Forwarded<string>; // ok
+type ForwardedByAlias = Forwarded<AnyAlias>; // bad unknown
+type SelfNamed<Value> = Dictionary<Value>;
+type SelfNamedUse<Value> = SelfNamed<Value>; // ok
+type NestedDefault<Value = any> = Dictionary<Value>;
+type NestedDefaultUse = NestedDefault; // bad any
+type Unwrapped<Value> = Readonly<Dictionary<Value>>;
+type UnwrappedUnknown = Unwrapped<unknown>; // bad unknown
+type PickedGeneric<Value> = Pick<Dictionary<Value>, "a">;
+type PickedGenericUse = PickedGeneric<object>; // bad object
+
+// Index signatures outside type literals.
+interface Indexed {
+  [key: string]: unknown; // bad unknown
+}
+interface IndexedKnown {
+  [key: string]: string; // ok
+}
+class IndexedClass {
+  [key: string]: any; // bad any
+}
+interface IndexedUnion {
+  [key: string]: string | unknown; // bad union
+}
+interface IndexedThroughAlias {
+  [key: string]: AnyAlias; // bad unknown
+}
+
+type Nullable<Value> = Dictionary<Value | null>; // ok
+type NullableUnsafe<Value> = Dictionary<Value | unknown>; // bad union
+type NullableUnknown = Nullable<unknown>; // bad union
+type OuterValue = unknown;
+type Good<OuterValue> = Record<string, OuterValue>; // ok
+type GoodString = Good<string>; // ok
+function localTypes() {
+  type OuterValue = string;
+  type Local = Record<string, OuterValue>; // ok
+}
+function localRecord() {
+  type Record<K, V> = V;
+  type Local = Record<string, unknown>; // ok
+}

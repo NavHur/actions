@@ -1,0 +1,9 @@
+const shape = 1; // bad shape
+function drawCircle() {} // ok
+const reShaped = 2; // bad reShaped
+type ShapeOf = { side: number }; // bad ShapeOf
+class Box {
+  #shapeCache = 0; // bad shapeCache
+  side = 1; // ok
+}
+const label = "shape"; // ok

@@ -1,0 +1,8 @@
+declare const value: unknown;
+const twice = value as unknown as string; // bad
+const angled = <string>(<unknown>value); // bad
+const parenthesized = (value as unknown) as number; // bad
+const constThenCast = ({ a: 1 } as const) as { a: number }; // bad
+const single = value as string; // ok
+const constOnly = [1] as const; // ok
+const separate = [value as string, value as number]; // ok

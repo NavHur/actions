@@ -1,0 +1,230 @@
+// Targets: which explicit annotations count as widening.
+const unknownTarget: unknown = { a: 1 }; // bad unknown type on binding `unknownTarget`
+const objectTarget: object = { a: 1 }; // bad object type on binding `objectTarget`
+const indexTarget: { [key: string]: number } = { a: 1 }; // bad open dictionary type on binding `indexTarget`
+const anonymousTarget: { a: number } = { a: 1 }; // bad anonymous object type on binding `anonymousTarget`
+const emptyLiteralTarget: {} = { a: 1 }; // ok
+const mappedTarget: { [Key in string]: number } = { a: 1 }; // bad open dictionary type on binding `mappedTarget`
+const recordTarget: Record<string, number> = { a: 1 }; // bad open dictionary type on binding `recordTarget`
+const namedTarget: Named = { a: 1 }; // ok
+const stringTarget: string = "text"; // ok
+const parenthesizedTarget: (unknown) = { a: 1 }; // bad unknown type on binding `parenthesizedTarget`
+const readonlyTarget: Readonly<unknown> = { a: 1 }; // bad unknown type on binding `readonlyTarget`
+const partialRecord: Partial<Record<string, number>> = { a: 1 }; // bad open dictionary type on binding `partialRecord`
+const requiredLiteral: Required<{ a?: number }> = { a: 1 }; // bad anonymous object type on binding `requiredLiteral`
+const nonNullTarget: NonNullable<object> = { a: 1 }; // bad object type on binding `nonNullTarget`
+const bareWrapper: Readonly = { a: 1 }; // ok
+const noAnnotation = { a: 1 }; // ok
+const noInit: unknown = undefined; // ok
+const [destructured]: unknown[] = [1]; // ok
+
+// Aliases without parameters.
+type UnknownAlias = unknown;
+type ObjectAlias = object;
+type IndexAlias = { [key: string]: number };
+type PlainAlias = { a: number };
+type RecordAlias = Record<string, number>;
+type StringMapped = { [Key in string]: number };
+type NumberMapped = { [Key in number]: number };
+type SymbolMapped = { [Key in symbol]: number };
+type KeyUnionMapped = { [Key in string | number]: number };
+type PropertyKeyMapped = { [Key in PropertyKey]: number };
+type LiteralMapped = { [Key in "a" | "b"]: number };
+type MixedKeyMapped = { [Key in string | "a"]: number };
+type ChainAlias = UnknownAlias;
+type WrappedAlias = Readonly<IndexAlias>;
+type CycleOne = CycleTwo;
+type CycleTwo = CycleOne;
+type EmptyAlias = {};
+const unknownAlias: UnknownAlias = { a: 1 }; // bad unknown type on binding `unknownAlias`
+const objectAlias: ObjectAlias = { a: 1 }; // bad object type on binding `objectAlias`
+const indexAlias: IndexAlias = { a: 1 }; // bad open dictionary type on binding `indexAlias`
+const plainAlias: PlainAlias = { a: 1 }; // ok
+const recordAlias: RecordAlias = { a: 1 }; // bad open dictionary type on binding `recordAlias`
+const stringMapped: StringMapped = { a: 1 }; // bad open dictionary type on binding `stringMapped`
+const numberMapped: NumberMapped = { 1: 1 }; // bad open dictionary type on binding `numberMapped`
+const symbolMapped: SymbolMapped = {}; // ok
+const keyUnionMapped: KeyUnionMapped = { a: 1 }; // bad open dictionary type on binding `keyUnionMapped`
+const propertyKeyMapped: PropertyKeyMapped = { a: 1 }; // bad open dictionary type on binding `propertyKeyMapped`
+const literalMapped: LiteralMapped = { a: 1, b: 2 }; // ok
+const mixedKeyMapped: MixedKeyMapped = { a: 1 }; // ok
+const chainAlias: ChainAlias = { a: 1 }; // bad unknown type on binding `chainAlias`
+const wrappedAlias: WrappedAlias = { a: 1 }; // bad open dictionary type on binding `wrappedAlias`
+const cycleAlias: CycleOne = { a: 1 }; // ok
+const emptyAlias: EmptyAlias = { a: 1 }; // ok
+
+// Generic aliases are containers only when they resolve to a dictionary.
+type Container<Value> = Record<string, Value>;
+type Boxed<Value> = { value: Value };
+type Forwarded<Value> = Container<Value>;
+type Defaulted<Value = number> = Record<string, Value>;
+type Required2<Value> = Container<Value>;
+const container: Container<number> = { a: 1 }; // bad generic container type on binding `container`
+const boxed: Boxed<number> = { value: 1 }; // ok
+const forwarded: Forwarded<number> = { a: 1 }; // bad generic container type on binding `forwarded`
+const defaulted: Defaulted = { a: 1 }; // bad generic container type on binding `defaulted`
+const missingArgument: Required2 = { a: 1 }; // ok
+
+// Accumulators may start as an empty object.
+const emptyRecord: Record<string, number> = {}; // ok
+const emptyIndex: { [key: string]: number } = ({}); // ok
+const emptyContainer: Container<number> = {}; // ok
+const emptyUnknown: unknown = {}; // bad unknown type on binding `emptyUnknown`
+const emptyAnonymous: { a?: number } = {}; // bad anonymous object type on binding `emptyAnonymous`
+
+// Evidence: which initializers prove a known value.
+const fromArray: unknown = [1]; // bad unknown type on binding `fromArray`
+const fromArrow: unknown = () => 1; // bad unknown type on binding `fromArrow`
+const fromFunction: unknown = function () {}; // bad unknown type on binding `fromFunction`
+const fromClass: unknown = class {}; // bad unknown type on binding `fromClass`
+const fromNew: unknown = new Date(); // bad unknown type on binding `fromNew`
+const fromLiteral: unknown = 1; // bad unknown type on binding `fromLiteral`
+const fromTemplate: unknown = `text`; // bad unknown type on binding `fromTemplate`
+const fromUnary: unknown = -1; // bad unknown type on binding `fromUnary`
+const fromCall: unknown = produce(); // ok
+const fromMember: unknown = holder.value; // ok
+const fromIdentifier: unknown = undeclared; // ok
+const fromAsserted: unknown = { a: 1 } as const; // bad unknown type on binding `fromAsserted`
+const fromSatisfies: unknown = { a: 1 } satisfies object; // bad unknown type on binding `fromSatisfies`
+const fromNonNull: unknown = [1]!; // bad unknown type on binding `fromNonNull`
+const fromCast: unknown = <number[]>[1]; // bad unknown type on binding `fromCast`
+const fromParens: unknown = ({ a: 1 }); // bad unknown type on binding `fromParens`
+
+// Evidence through stable const bindings only.
+const stableSource = { a: 1 };
+const stableChain = stableSource;
+let letSource = { a: 1 };
+var varSource = { a: 1 };
+var varSource = { a: 2 };
+const reassigned = { a: 1 };
+reassigned = { a: 2 };
+const noInitializer: object = produce();
+const callSource = produce();
+const first = second;
+const second = first;
+const viaStable: unknown = stableSource; // bad unknown type on binding `viaStable`
+const viaChain: unknown = stableChain; // bad unknown type on binding `viaChain`
+const viaLet: unknown = letSource; // ok
+const viaVar: unknown = varSource; // ok
+const viaReassigned: unknown = reassigned; // ok
+const viaCall: unknown = callSource; // ok
+const viaCycle: unknown = first; // ok
+const viaParameter = (parameter: number): unknown => parameter; // ok
+const [pattern] = [1];
+const viaPattern: unknown = pattern; // bad unknown type on binding `viaPattern`
+function viaImport(): unknown {
+  return importedValue; // ok
+}
+for (const looped of [1]) {
+  const viaLoop: unknown = looped; // ok
+}
+
+// Assignments check the declared annotation of the target.
+let assigned: unknown = produce(); // ok
+assigned = { a: 1 }; // bad unknown type on binding `assigned`
+assigned = produce(); // ok
+assigned += 1; // ok
+let untyped = produce();
+untyped = { a: 1 }; // ok
+assigned.member = { a: 1 }; // ok
+undeclaredTarget = { a: 1 }; // ok
+let [spreadTarget]: unknown[] = [];
+spreadTarget = { a: 1 }; // ok
+function shadowing(assigned: number) {
+  assigned = 1; // ok
+}
+
+// Properties and accessors.
+class Properties {
+  declared: unknown = { a: 1 }; // bad unknown type on property `declared`
+  untyped = { a: 1 }; // ok
+  empty: Record<string, number> = {}; // ok
+  none: unknown; // ok
+  "quoted": object = { a: 1 }; // bad object type on property `quoted`
+  42: object = { a: 1 }; // bad object type on property `42`
+  [computed]: object = { a: 1 }; // bad object type on property `computed`
+  #hidden: unknown = [1]; // bad unknown type on property `hidden`
+  accessor tracked: unknown = { a: 1 }; // bad unknown type on property `tracked`
+  accessor untracked = { a: 1 }; // ok
+  accessor blank: unknown; // ok
+}
+
+// Returns, named by the nearest owner.
+function declared(): unknown {
+  return { a: 1 }; // bad unknown type on return value of `declared`
+}
+function bare(): unknown {
+  return; // ok
+}
+function unannotated() {
+  return { a: 1 }; // ok
+}
+function known(): { a: number } {
+  return produce(); // ok
+}
+const declarator = (): unknown => ({ a: 1 }); // bad unknown type on return value of `declarator`
+const expression = function (): unknown {
+  return { a: 1 }; // bad unknown type on return value of `expression`
+};
+const named = function inner(): unknown {
+  return { a: 1 }; // bad unknown type on return value of `inner`
+};
+const blockArrow = (): unknown => {
+  return { a: 1 }; // bad unknown type on return value of `blockArrow`
+};
+const nestedUntyped = (): unknown => {
+  const inner = () => {
+    return { a: 1 }; // ok
+  };
+  return inner; // bad unknown type on return value of `nestedUntyped`
+};
+call((): unknown => ({ a: 1 })); // bad unknown type on return value of `anonymous function`
+const holder = {
+  method(): unknown {
+    return { a: 1 }; // bad unknown type on return value of `anonymous function`
+  },
+};
+class Methods {
+  method(): unknown {
+    return { a: 1 }; // bad unknown type on return value of `method`
+  }
+  "quotedMethod"(): unknown {
+    return { a: 1 }; // bad unknown type on return value of `quotedMethod`
+  }
+  7(): unknown {
+    return { a: 1 }; // bad unknown type on return value of `7`
+  }
+  #hiddenMethod(): unknown {
+    return { a: 1 }; // bad unknown type on return value of `hiddenMethod`
+  }
+  [computedMethod](): unknown {
+    return { a: 1 }; // bad unknown type on return value of `computedMethod`
+  }
+  field = (): unknown => ({ a: 1 }); // bad unknown type on return value of `anonymous function`
+  get accessor(): unknown {
+    return { a: 1 }; // bad unknown type on return value of `accessor`
+  }
+}
+
+// Assertions.
+const asserted = { a: 1 } as Record<string, number>; // bad open dictionary type on assertion
+const assertedEmpty = {} as Record<string, number>; // ok
+const assertedKnown = { a: 1 } as Named; // ok
+const assertedUnknown = { a: 1 } as unknown; // bad unknown type on assertion
+const castObject = <object>{ a: 1 }; // bad object type on assertion
+const castEmpty = <Record<string, number>>{}; // ok
+const doubled = { a: 1 } as unknown as { a: number }; // bad anonymous object type on assertion
+const doubledCast = <{ a: number }>(<unknown>{ a: 1 }); // bad anonymous object type on assertion
+const assertedCall = produce() as object; // ok
+const assertedConst = { a: 1 } as const; // ok
+
+type OuterValue = unknown;
+function genericTarget<OuterValue>() {
+  const generic: OuterValue = ""; // ok
+}
+function localTarget() {
+  type OuterValue = string;
+  type Record<K, V> = V;
+  const local: OuterValue = ""; // ok
+  const custom: Record<string, number> = 1; // ok
+}

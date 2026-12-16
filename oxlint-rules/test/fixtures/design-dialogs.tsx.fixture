@@ -1,0 +1,52 @@
+// Each `// bad <rule>` line must be reported by that rule; `// ok` lines must not.
+import { Dialog } from "@base-ui/react/dialog";
+import { AlertDialog } from "@base-ui/react/alert-dialog";
+
+function ConfirmDialog({ open }: { open: boolean }) {
+  return <dialog open={open}>Sure?</dialog>; // ok
+}
+
+export function Nested() {
+  return (
+    <Dialog.Root>
+      <Dialog.Trigger>Edit</Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Popup>
+          <ConfirmDialog open /> {/* bad no-nested-dialog */}
+          <AlertDialog.Root> {/* bad no-nested-dialog */}
+            <AlertDialog.Popup>Really?</AlertDialog.Popup>
+          </AlertDialog.Root>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+export function Native({ items }: { items: string[] }) {
+  return (
+    <dialog>
+      {items.map((item) => (
+        <dialog key={item}>{item}</dialog> // bad no-nested-dialog
+      ))}
+    </dialog>
+  );
+}
+
+export function Wrapped() {
+  return (
+    <ConfirmDialog open>
+      <Dialog.Root>Inside a wrapper</Dialog.Root> {/* bad no-nested-dialog */}
+    </ConfirmDialog>
+  );
+}
+
+export function Sibling() {
+  return (
+    <>
+      <ConfirmDialog open /> {/* ok */}
+      <Dialog.Root> {/* ok */}
+        <Dialog.Popup>One at a time</Dialog.Popup>
+      </Dialog.Root>
+    </>
+  );
+}

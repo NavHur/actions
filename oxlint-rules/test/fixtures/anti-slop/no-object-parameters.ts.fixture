@@ -1,0 +1,89 @@
+type Plain = object;
+type Chained = Plain;
+type Parenthesized = (object);
+type UnionWithObject = string | object;
+type Generic<Value> = object;
+type CycleOne = CycleTwo;
+type CycleTwo = CycleOne;
+export type Exported = object;
+type Known = { a: number };
+
+function direct(value: object) {} // bad `value`
+function known(value: Known) {} // ok
+function untyped(value) {} // ok
+function parenthesized(value: (object)) {} // bad `value`
+function union(value: string | object) {} // bad `value`
+function arrayOf(value: object[]) {} // ok
+function qualified(value: Namespace.Plain) {} // ok
+function genericReference(value: Generic<string>) {} // ok
+function genericBare(value: Generic) {} // ok
+function cyclic(value: CycleOne) {} // ok
+function undeclared(value: Missing) {} // ok
+
+// Aliases.
+function aliased(value: Plain) {} // bad `value`
+function chained(value: Chained) {} // bad `value`
+function exported(value: Exported) {} // bad `value`
+function wrappedAlias(value: Parenthesized) {} // bad `value`
+function unionAlias(value: UnionWithObject) {} // bad `value`
+
+// Parameter shapes, named by their source text.
+function withDefault(value: object = {}) {} // bad `value: object = {}`
+function withRest(...values: object) {} // bad `...values`
+function withObjectPattern({ a }: object) {} // bad `{ a }`
+function withArrayPattern([a]: object) {} // bad `[a]`
+function withDefaultPattern({ a }: object = {}) {} // bad `{ a }: object = {}`
+function two(
+  first: object, // bad `first`
+  second: Plain, // bad `second`
+) {}
+class Properties {
+  constructor(
+    private readonly held: object, // bad `private readonly held`
+    public heldDefault: object = {}, // bad `public heldDefault: object = {}`
+  ) {}
+}
+
+// Every function-like owner.
+const arrow = (value: object) => value; // bad `value`
+const expression = function (value: object) {}; // bad `value`
+class Members {
+  method(value: object) {} // bad `value`
+  static field = (value: Plain) => value; // bad `value`
+}
+abstract class Abstract {
+  abstract abstractMethod(value: object): void; // bad `value`
+}
+declare function declared(value: object): void; // bad `value`
+interface Signatures {
+  method(value: object): void; // bad `value`
+  (value: object): void; // bad `value`
+  new (value: object): void; // bad `value`
+  property: (value: object) => void; // bad `value`
+  constructable: new (value: object) => void; // bad `value`
+  known(value: Known): void; // ok
+}
+type FunctionType = (value: object) => void; // bad `value`
+type ConstructorType = new (value: Plain) => void; // bad `value`
+
+// Type parameters shadow module aliases.
+function shadowedByFunction<Plain>(value: Plain) {} // ok
+class ShadowedByClass<Plain> {
+  method(value: Plain) {} // ok
+}
+interface ShadowedByInterface<Plain> {
+  method(value: Plain): void; // ok
+}
+type ShadowedByAlias<Plain> = (value: Plain) => void; // ok
+function shadowedOuter<Plain>() {
+  return (value: Plain) => value; // ok
+}
+function otherParameter<Other>(value: Plain) {} // bad `value`
+type ShadowedByMappedKey = { [Plain in string]: (value: Plain) => void }; // ok
+type OtherMappedKey = { [Other in string]: (value: Plain) => void }; // bad `value`
+type InferredShadow<Value> = Value extends (infer Plain)[] ? (value: Plain) => void : never; // ok
+type InferredTuple<Value> = Value extends [string, ...(infer Plain)[]] ? (value: Plain) => void : never; // ok
+type InferredOther<Value> = Value extends (infer Other)[] ? (value: Plain) => void : never; // bad `value`
+type InferredFalse<Value> = Value extends (infer Plain)[] ? never : (value: Plain) => void; // bad `value`
+
+function moduleInput<Plain>(value: Chained) {} // bad object

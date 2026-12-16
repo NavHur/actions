@@ -1,0 +1,8 @@
+declare const input: unknown;
+const isText = typeof input === "string"; // bad
+const kind = typeof input; // bad
+type Kind = typeof input; // ok
+function guard(value: unknown): value is string {
+  return typeof value === "string"; // bad
+}
+const named = input; // ok

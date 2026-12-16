@@ -67,4 +67,4 @@ jobs:
         working-directory: oxlint-rules/max-props
       - run: make rust
       - run: make parity
-      - run: make max-props plugin-typecheck
+      - run: make max-props plugin-typecheck rules

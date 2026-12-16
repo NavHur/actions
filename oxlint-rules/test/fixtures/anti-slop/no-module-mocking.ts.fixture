@@ -1,0 +1,72 @@
+import { vi as aliasedVi, vi as spyVi } from "vitest";
+import { jest as importedJest } from "@jest/globals";
+import { jest as wrongSourceJest } from "vitest";
+import { vi as foreignVi } from "other-library";
+import { vi as vitePlusVi, jest as vitePlusJest } from "vite-plus/test";
+import defaultVi from "vitest";
+import * as vitest from "vitest";
+import { "vi" as stringVi } from "vitest";
+
+// Global test objects.
+vi.mock("./a"); // bad
+vi.doMock("./a"); // bad
+vi.unstable_mockModule("./a"); // bad
+jest.mock("./a"); // bad
+jest.doMock("./a"); // bad
+jest.unstable_mockModule("./a"); // bad
+vi.fn(); // ok
+vi.hoisted(() => 1); // ok
+vi.spyOn(console, "log"); // ok
+jest.requireActual("./a"); // ok
+jest.fn(); // ok
+other.mock("./a"); // ok
+mock("./a"); // ok
+
+// Computed access.
+vi["mock"]("./a"); // bad
+vi["doMock"]("./a"); // bad
+vi["unstable_mockModule"]("./a"); // bad
+vi["fn"](); // ok
+vi[1](); // ok
+vi[method]("./a"); // ok
+vi[`mock`]("./a"); // ok
+vi?.mock("./a"); // bad
+vi.mock?.("./a"); // bad
+vi.mock.call(null, "./a"); // ok
+vi.mock!("./a"); // ok
+(vi.mock)("./a"); // bad
+this.mock("./a"); // ok
+vitest.vi.mock("./a"); // ok
+class Mocker extends Base {
+  #mock = 1;
+  constructor() {
+    super("./a");
+  }
+  run() {
+    this.#mock("./a"); // ok
+    super.mock("./a"); // ok
+  }
+}
+
+// Imported bindings.
+aliasedVi.mock("./a"); // bad
+spyVi.doMock("./a"); // bad
+importedJest.mock("./a"); // bad
+wrongSourceJest.mock("./a"); // ok
+foreignVi.mock("./a"); // ok
+defaultVi.mock("./a"); // ok
+stringVi.mock("./a"); // bad
+vitePlusVi.mock("./a"); // bad
+vitePlusJest.mock("./a"); // ok
+
+// Local bindings named like the test objects.
+function parameter(vi) {
+  vi.mock("./a"); // ok
+}
+function declared() {
+  const jest = { mock() {} };
+  jest.mock("./a"); // ok
+}
+function imported() {
+  vi.mock("./a"); // bad
+}

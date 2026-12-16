@@ -88,8 +88,7 @@ and the other repositories consume:
 
 - `crates/pbp-complexity`: the Rust scorer for Python, PHP, and Rust
   functions, released as binaries for `binaries.json` pins.
-- `oxlint-rules/`: the `@navhur/oxlint-rules` npm package (cognitive
-  complexity, max props, nested ternaries). See its README.
+- `oxlint-rules/`: the `@navhur/oxlint-rules` npm package. See its [README](oxlint-rules/README.md).
 - `parity/`: the probe functions both of them score, and the tests that hold
   the cognitive-complexity rule to the Rust scorer.
 - `file-size/file_size.py`, `complexity/binaries.py`, and `complexity/skill/`,
@@ -109,8 +108,8 @@ checks that the tag names the version on that commit:
   checksums in each `binaries.json`. Rerunning a failed run keeps the assets
   already published.
 - `oxlint-rules-vX.Y.Z`: bump `oxlint-rules/package.json`'s version, merge,
-  and push the tag. `.github/workflows/publish-oxlint-rules.yml` runs the
-  max-props fixtures and the packed-package check, then publishes
+  and push the tag. `.github/workflows/publish-oxlint-rules.yml` runs
+  `make parity rules max-props plugin-typecheck`, then publishes
   `@navhur/oxlint-rules` through npm trusted publishing (OIDC, with
   provenance); no npm token is stored here. The npm trusted publisher entry
   names this repository and workflow file. Check whether the version was
@@ -132,10 +131,12 @@ The Godot fixture tests need Bash 4+ and GNU sha256sum. On macOS, run
 tools on PATH.
 
 `make rust` checks the crate (cargo fmt, clippy, cargo test). `make parity`
-builds the release scorer and runs `parity/` and `oxlint-rules/`'s tests, and
+builds the release scorer and runs `parity/` and `oxlint-rules/`'s Python
+tests, `make rules` runs `oxlint-rules/test/`'s `node:test` suites, and
 `make max-props plugin-typecheck` runs the max-props fixtures, the packed
-package check, and tsc. `make parity` and `make max-props plugin-typecheck`
-need `pnpm install --frozen-lockfile` in `oxlint-rules/max-props` first.
+package check, and tsc. `make parity`, `make rules` and
+`make max-props plugin-typecheck` need `pnpm install --frozen-lockfile` in
+`oxlint-rules/max-props` first.
 CI runs all these checks separately from the Python gate.
 
 For standalone use of `complexity/skill/scripts/measure_complexity.py`,

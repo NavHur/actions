@@ -1,0 +1,578 @@
+// Worked examples from the Cognitive Complexity whitepaper, v1.7.
+// Each `expect` comment names the score the rule must report.
+
+// expect sumOfPrimes 7
+function sumOfPrimes(max) {
+  let total = 0;
+  OUT: for (let i = 1; i <= max; ++i) {
+    for (let j = 2; j < i; ++j) {
+      if (i % j === 0) {
+        continue OUT;
+      }
+    }
+    total += i;
+  }
+  return total;
+}
+
+// expect getWords 1
+function getWords(number) {
+  switch (number) {
+    case 1:
+      return "one";
+    case 2:
+      return "a couple";
+    case 3:
+      return "a few";
+    default:
+      return "lots";
+  }
+}
+
+// expect myMethod 9
+function myMethod(condition1, condition2) {
+  try {
+    if (condition1) {
+      for (let i = 0; i < 10; i++) {
+        while (condition2) {
+          condition2 = false;
+        }
+      }
+    }
+  } catch (error) {
+    if (condition2) {
+      return error;
+    }
+  }
+  return null;
+}
+
+// expect myMethod2 2
+function myMethod2(condition1) {
+  const runnable = () => {
+    if (condition1) {
+      return 1;
+    }
+    return 0;
+  };
+  return runnable;
+}
+
+// expect mixedOperators 4
+function mixedOperators(a, b, c, d, e, f) {
+  if (a && b && c || d || e && f) {
+    return 1;
+  }
+  return 0;
+}
+
+// expect negatedOperators 3
+function negatedOperators(a, b, c) {
+  if (a && !(b && c)) {
+    return 1;
+  }
+  return 0;
+}
+
+// expect elseIfChain 3
+function elseIfChain(value) {
+  if (value === 1) {
+    return "one";
+  } else if (value === 2) {
+    return "two";
+  } else {
+    return "many";
+  }
+}
+
+// expect nestedElseIf 10
+function nestedElseIf(a, b, c, d) {
+  if (a) {
+  } else if (b) {
+    if (c) {}
+  } else if (c) {
+    if (d) {}
+  } else {
+    if (d) {}
+  }
+}
+
+// expect afterElseIf 3
+function afterElseIf(a, b, c) {
+  if (a) {} else if (b) {}
+  if (c) {}
+}
+
+// expect nestedLadder 7
+function nestedLadder(a, b, c, d) {
+  if (a) {
+    if (b) {} else if (c) { if (d) {} }
+  }
+}
+
+class RecursiveWalker {
+  // expect classWalk 2
+  classWalk(n) {
+    if (n > 0) return this.classWalk(n - 1);
+    return 0;
+  }
+
+  // expect otherReceiver 0
+  otherReceiver(other) {
+    return other.otherReceiver();
+  }
+}
+
+const recursiveWalker = {
+  // expect objectWalk 2
+  objectWalk(n) {
+    if (n > 0) return this.objectWalk(n - 1);
+    return 0;
+  },
+  // expect expressionWalk 2
+  expressionWalk: function (n) {
+    if (n > 0) return this.expressionWalk(n - 1);
+    return 0;
+  },
+  // expect otherMethod 0
+  otherMethod() {
+    return this.objectWalk(1);
+  },
+};
+
+// expect standaloneThis 0
+function standaloneThis() {
+  return this.standaloneThis();
+}
+
+// expect nullishIsFree 0
+function nullishIsFree(value) {
+  return value ?? "default";
+}
+
+// expect directRecursion 2
+function directRecursion(n) {
+  if (n <= 1) {
+    return 1;
+  }
+  return n * directRecursion(n - 1);
+}
+
+// expect save 20
+function save(options, callback) {
+  const self = this;
+
+  if (typeof options === "function") {
+    callback = options;
+    options = {};
+  }
+
+  options || (options = {});
+
+  self._validate(self.toJSON(), function (err) {
+    if (err) {
+      callback && callback.call(null, err);
+      return;
+    }
+
+    self.sync(self.isNew() ? "create" : "update", options, function (err, response) {
+      const facade = { options, response };
+      let parsed;
+
+      if (err) {
+        facade.error = err;
+        facade.src = "save";
+        self.fire(EVT_ERROR, facade);
+      } else {
+        if (!self._saveEvent) {
+          self._saveEvent = self.publish(EVT_SAVE, { preventable: false });
+        }
+
+        if (response) {
+          parsed = facade.parsed = self._parse(response);
+          self.setAttrs(parsed, options);
+        }
+
+        self.changed = {};
+        self.fire(EVT_SAVE, facade);
+      }
+
+      callback && callback.apply(null, arguments);
+    });
+  });
+  return self;
+}
+
+// expect parameterShadow 0
+function parameterShadow(parameterShadow) {
+  parameterShadow();
+}
+
+// expect blockShadow 0
+function blockShadow(other) {
+  { const blockShadow = other; blockShadow(); }
+}
+
+// expect destructuredShadow 0
+function destructuredShadow({ destructuredShadow }) {
+  destructuredShadow();
+}
+
+// expect arrowRecursion 2
+const arrowRecursion = (n) => n > 0 ? arrowRecursion(n - 1) : 0;
+
+// expect namedExpression 2
+const namedAlias = function namedExpression(n) {
+  if (n > 0) return namedExpression(n - 1);
+  return 0;
+};
+
+class ComputedWalker {
+  // expect computedWalk 2
+  computedWalk(n) {
+    if (n > 0) return this["computedWalk"](n - 1);
+    return 0;
+  }
+  // expect declaredComputed 2
+  ["declaredComputed"](n) {
+    if (n > 0) return this.declaredComputed(n - 1);
+    return 0;
+  }
+  // expect #privateWalk 2
+  #privateWalk(n) {
+    if (n > 0) return this.#privateWalk(n - 1);
+    return 0;
+  }
+  // expect privateWalk 0
+  privateWalk(n) { return this.#privateWalk(n); }
+  // expect #privateNameCollision 0
+  #privateNameCollision() { return this["#privateNameCollision"](); }
+  // expect dynamicKey 0
+  dynamicKey(key) { return this[key](); }
+  // expect differentComputed 0
+  differentComputed() { return this["computedWalk"](1); }
+}
+
+const computedObject = {
+  // expect objectComputed 2
+  ["objectComputed"](n) {
+    if (n > 0) return this["objectComputed"](n - 1);
+    return 0;
+  },
+};
+
+class FieldWalker {
+  // expect fieldWalk 2
+  fieldWalk = n => n ? this.fieldWalk(n - 1) : 0;
+  // expect computedField 2
+  ["computedField"] = n => n ? this["computedField"](n - 1) : 0;
+  // expect #privateField 2
+  #privateField = n => n ? this.#privateField(n - 1) : 0;
+  // expect staticField 2
+  static staticField = n => n ? this.staticField(n - 1) : 0;
+  // expect functionField 2
+  functionField = function (n) {
+    return n ? this.functionField(n - 1) : 0;
+  };
+  // expect otherField 0
+  otherField = () => this.fieldWalk(1);
+  // expect dynamicField 0
+  dynamicField = key => this[key]();
+}
+
+const lexicalObject = {
+  // expect lexicalArrow 0
+  lexicalArrow: () => this.lexicalArrow(),
+};
+
+// expect repeatedRecursion 2
+function repeatedRecursion(n) {
+  if (n <= 1) return 1;
+  return repeatedRecursion(n - 1) + repeatedRecursion(n - 2);
+}
+
+class BindingWalker {
+  // expect staticOwner 2
+  static staticOwner(n) {
+    if (n <= 1) return 1;
+    return BindingWalker.staticOwner(n - 1) + this.staticOwner(n - 2);
+  }
+  // expect staticComputed 1
+  static ["staticComputed"]() { return BindingWalker["staticComputed"](); }
+  // expect #staticPrivate 1
+  static #staticPrivate() { return BindingWalker.#staticPrivate(); }
+  // expect staticArrow 1
+  static staticArrow = () => BindingWalker.staticArrow();
+  // expect shadowedClass 0
+  static shadowedClass(BindingWalker) { return BindingWalker.shadowedClass(); }
+  // expect instanceViaClass 0
+  instanceViaClass() { return BindingWalker.instanceViaClass(); }
+}
+
+const namedClassAlias = class NamedOwner {
+  // expect namedClassOwner 1
+  static namedClassOwner() { return NamedOwner.namedClassOwner(); }
+  // expect classAliasOwner 1
+  static classAliasOwner() { return namedClassAlias.classAliasOwner(); }
+};
+
+const objectBinding = {
+  // expect objectOwner 2
+  objectOwner(n) {
+    if (n <= 1) return 1;
+    return objectBinding.objectOwner(n - 1) + this.objectOwner(n - 2);
+  },
+  // expect computedOwner 1
+  ["computedOwner"]() { return objectBinding["computedOwner"](); },
+  // expect arrowOwner 1
+  arrowOwner: () => objectBinding.arrowOwner(),
+  // expect shadowedObject 0
+  shadowedObject(objectBinding) { return objectBinding.shadowedObject(); },
+  // expect differentOwnerMethod 0
+  differentOwnerMethod() { return objectBinding.objectOwner(1); },
+  // expect dynamicOwnerMethod 0
+  dynamicOwnerMethod(key) { return objectBinding[key](); },
+};
+
+// expect separateRecursiveFrames 2
+function separateRecursiveFrames() {
+  function innerRecursive() { innerRecursive(); innerRecursive(); }
+  separateRecursiveFrames();
+  separateRecursiveFrames();
+}
+
+
+let assignedArrow;
+// expect assignedArrow 1
+assignedArrow = () => assignedArrow();
+
+let assignedFunction;
+// expect assignedFunction 1
+assignedFunction = function () { assignedFunction(); assignedFunction(); };
+
+let shadowedAssignment;
+// expect shadowedAssignment 0
+shadowedAssignment = function (shadowedAssignment) { shadowedAssignment(); };
+
+// expect RecursiveConstructor 1
+function RecursiveConstructor() { new RecursiveConstructor(); new RecursiveConstructor(); }
+
+// expect shadowedConstructor 0
+function shadowedConstructor(shadowedConstructor) { new shadowedConstructor(); }
+
+let assignedConstructor;
+// expect assignedConstructor 1
+assignedConstructor = function () { new assignedConstructor(); };
+
+class RecursiveClass {
+  // expect constructor 1
+  constructor() { new RecursiveClass(); new RecursiveClass(); }
+}
+
+// expect otherConstructor 0
+function otherConstructor() { new RecursiveConstructor(); }
+
+
+const assignedMethods = {};
+// expect assignedWalk 2
+assignedMethods.assignedWalk = function (n) { return n ? assignedMethods.assignedWalk(n - 1) : 0; };
+// expect assignedComputed 1
+assignedMethods["assignedComputed"] = () => assignedMethods.assignedComputed();
+// expect assignedThis 1
+assignedMethods.assignedThis = function () { this.assignedThis(); assignedMethods.assignedThis(); };
+// expect assignedShadow 0
+assignedMethods.assignedShadow = function (assignedMethods) { assignedMethods.assignedShadow(); };
+// expect assignedOther 0
+assignedMethods.assignedOther = function () { otherMethods.assignedOther(); };
+// expect assignedOtherKey 0
+assignedMethods.assignedOtherKey = function () { assignedMethods.assignedWalk(1); };
+// expect assignedDynamicCall 0
+assignedMethods.assignedDynamicCall = function (key) { assignedMethods[key](); };
+// expect assignedArrowThis 0
+assignedMethods.assignedArrowThis = () => this.assignedArrowThis();
+const otherMethods = {};
+
+const nestedAssigned = { methods: {} };
+// expect nestedAssignedWalk 1
+nestedAssigned.methods.nestedAssignedWalk = () => nestedAssigned["methods"].nestedAssignedWalk();
+// expect nestedAssignedOther 0
+nestedAssigned.methods.nestedAssignedOther = () => nestedAssigned.other.nestedAssignedOther();
+
+
+// expect headerCallback 3
+function headerCallback(items) { for (const x of items.filter(i => i.ok ? 1 : 0)) {} }
+// expect headerConditional 2
+function headerConditional(flag) { if (flag ? true : false) {} }
+// expect whileHeader 2
+function whileHeader(flag) { while (flag ? true : false) {} }
+// expect doHeader 2
+function doHeader(flag) { do {} while (flag ? true : false); }
+// expect forHeaders 4
+function forHeaders(flag) { for (let x = flag ? 1 : 0; flag ? true : false; x = flag ? 1 : 0) {} }
+// expect forInHeader 2
+function forInHeader(flag) { for (const x in flag ? {} : {}) {} }
+// expect switchHeader 2
+function switchHeader(flag) { switch (flag ? 1 : 0) { case 1: break; } }
+// The condition stays at the outer nesting depth.
+// expect ternaryHeader 2
+function ternaryHeader(flag) { return (flag ? true : false) ? 1 : 0; }
+// expect branchArrow 4
+function branchArrow(flag) {
+  return flag ? (() =>
+    flag ? 1 : 0
+  ) : 0;
+}
+// expect elseIfHeaders 4
+function elseIfHeaders(flag) { if (flag ? true : false) {} else if (flag ? true : false) {} }
+// expect unbracedBodies 6
+function unbracedBodies(a, b, c) { if (a) while (b) if (c) return; }
+
+// expect throughAlias 1
+function throughAlias() { const first = throughAlias; const alias = first; alias(); }
+// expect shadowAlias 0
+function shadowAlias(other) { const alias = shadowAlias; { const alias = other; alias(); } }
+// expect aliasCycle 0
+function aliasCycle() { const a = b; const b = a; a(); }
+// expect defaultSelf 1
+function defaultSelf(n = defaultSelf()) { var defaultSelf = 1; }
+
+let wrapper = () => 0;
+const previous = wrapper;
+// expect wrapper 0
+wrapper = () => previous();
+let current;
+// expect current 1
+current = () => captured();
+const captured = current;
+
+const owner = {};
+const sameOwner = owner;
+const anotherOwner = {};
+// expect viaOwner 1
+owner.viaOwner = () => sameOwner.viaOwner();
+// expect viaOriginal 1
+sameOwner.viaOriginal = () => owner.viaOriginal();
+// expect viaOther 0
+owner.viaOther = () => anotherOwner.viaOther();
+let moving = {};
+const original = moving;
+moving = {};
+// expect viaPrevious 0
+moving.viaPrevious = () => original.viaPrevious();
+
+var redeclared = () => 0;
+const prior = redeclared;
+// expect redeclared 0
+var redeclared = () => prior();
+var receiver = {};
+const savedReceiver = receiver;
+var receiver;
+// expect bareRedeclaration 1
+receiver.bareRedeclaration = () => savedReceiver.bareRedeclaration();
+var receiver = {};
+// expect replacedReceiver 0
+receiver.replacedReceiver = () => savedReceiver.replacedReceiver();
+
+let source = {};
+const firstCapture = source, secondCapture = source;
+source = {};
+const laterCapture = source;
+// expect sharedCapture 1
+firstCapture.sharedCapture = () => secondCapture.sharedCapture();
+// expect separateCapture 0
+firstCapture.separateCapture = () => laterCapture.separateCapture();
+
+const leaf = nestedAssigned.methods;
+// expect viaLeaf 1
+nestedAssigned.methods.viaLeaf = () => leaf.viaLeaf();
+// expect viaPath 1
+leaf.viaPath = () => nestedAssigned["methods"].viaPath();
+// expect viaSibling 0
+leaf.viaSibling = () => nestedAssigned.other.viaSibling();
+
+const optionalLeaf = nestedAssigned?.methods;
+// expect optionalAlias 1
+nestedAssigned.methods.optionalAlias = () => optionalLeaf.optionalAlias();
+// expect optionalPath 1
+leaf.optionalPath = () => (nestedAssigned?.methods).optionalPath();
+nestedAssigned.other = {};
+// expect unchangedLeaf 1
+nestedAssigned.methods.unchangedLeaf = () => leaf.unchangedLeaf();
+nestedAssigned["methods"] = {};
+const replacement = nestedAssigned.methods;
+// expect oldLeaf 0
+nestedAssigned.methods.oldLeaf = () => leaf.oldLeaf();
+// expect differentLeaves 0
+replacement.differentLeaves = () => leaf.differentLeaves();
+// expect savedLeaves 1
+optionalLeaf.savedLeaves = () => leaf.savedLeaves();
+
+const tree = { branch: { methods: {} } };
+const savedMethods = tree.branch.methods;
+tree.branch = { methods: {} };
+// expect replacedBranch 0
+tree.branch.methods.replacedBranch = () => savedMethods.replacedBranch();
+
+{
+  const root = { methods: {} }, alias = root, other = {};
+  const old = alias.methods;
+  other.methods = {};
+  // expect otherWriter 1
+  root.methods.otherWriter = () => old.otherWriter();
+  alias.methods = {};
+  // expect aliasReplacement 0
+  alias.methods.aliasReplacement = () => old.aliasReplacement();
+  const saved = root.methods;
+  alias.methods = {};
+  // expect aliasWriter 0
+  root.methods.aliasWriter = () => saved.aliasWriter();
+  const current = alias.methods;
+  root.methods = {};
+  // expect rootWriter 0
+  alias.methods.rootWriter = () => current.rootWriter();
+}
+
+{
+  const root = { methods: {} };
+  const old = root.methods;
+  [root.other] = [root.methods];
+  // expect patternRead 1
+  root.methods.patternRead = () => old.patternRead();
+  [root.methods] = [{}];
+  // expect arrayTarget 0
+  root.methods.arrayTarget = () => old.arrayTarget();
+  const beforeObject = root.methods;
+  ({methods: root.methods} = {methods: {}});
+  // expect objectTarget 0
+  root.methods.objectTarget = () => beforeObject.objectTarget();
+  const beforeValue = root.methods;
+  for (root.methods of [{}]) {}
+  // expect loopValue 0
+  root.methods.loopValue = () => beforeValue.loopValue();
+  const beforeKey = root.methods;
+  for (root.methods in {x: 1}) {}
+  // expect loopKey 0
+  root.methods.loopKey = () => beforeKey.loopKey();
+}
+
+{
+  let root = { methods: {} };
+  const a = root, b = root;
+  const old = a.methods;
+  root = {};
+  root.methods = {};
+  // expect newRoot 1
+  b.methods.newRoot = () => old.newRoot();
+  a.methods = {};
+  // expect originalRoot 0
+  b.methods.originalRoot = () => old.originalRoot();
+}
+
+{
+  const root = { branch: { methods: {} } };
+  const branch = root.branch;
+  const old = branch.methods;
+  root.branch.methods = {};
+  // expect nestedWriter 0
+  branch.methods.nestedWriter = () => old.nestedWriter();
+}

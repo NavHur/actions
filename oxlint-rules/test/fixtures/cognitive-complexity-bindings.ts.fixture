@@ -1,0 +1,17 @@
+function typeShadow() { type typeShadow = number; typeShadow(); }
+function valueShadow(value: () => void) { const valueShadow = value; valueShadow(); }
+function nonNull() { nonNull!(); }
+const typed = (() => typed()) satisfies () => void;
+let handler: () => void;
+handler = (() => handler()) as () => void;
+function typeFirst() { type alias = number; const alias = typeFirst; alias(); }
+function valueFirst() { const alias = valueFirst; type alias = number; alias(); }
+let asserted: () => void;
+asserted! = () => asserted();
+const target: any = {};
+(target as any).walk = () => target.walk();
+(target!.nested as any).visit = () => (target as any).nested!.visit();
+const literal = target["nested" as const];
+target.nested.viaLiteral = () => literal.viaLiteral();
+const dynamic = target[key as string];
+target.nested.viaDynamic = () => dynamic.viaDynamic();

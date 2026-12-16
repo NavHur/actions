@@ -957,8 +957,10 @@ function astroVisitor(checker) {
     Program(program) {
       const { module } = checker.scope
       const [declared] = module.types.get('Props') ?? []
+      // Since oxlint 1.94 the Program spans from offset 0, the frontmatter's blanked fence; its first statement does not.
+      const anchor = declared ?? program.body[0] ?? program
       if (declared !== undefined || module.imports.has('Props'))
-        addFileCandidate(checker, declared ?? program, [countNamed('Props', [], checker.scope)])
+        addFileCandidate(checker, anchor, [countNamed('Props', [], checker.scope)])
     },
     VariableDeclarator(node) {
       if (isAstroProps(node.init)) addFileCandidate(checker, node, [destructuredNames(node.id)])
@@ -988,12 +990,16 @@ function frameworkParser(require, specifier, via) {
   return requireOptional(createRequire(require.resolve(`${via}/package.json`)), specifier)
 }
 
+class MissingProjectParser extends Error {}
+
 // The project's own parser, from its root or through the framework package that ships it.
 function projectParser(context, specifier, via) {
   const require = createRequire(join(context.cwd, 'package.json'))
   const parser = requireOptional(require, specifier) ?? frameworkParser(require, specifier, via)
   if (parser === undefined)
-    throw new Error(`max-props needs ${specifier} to find component scripts; install ${via}.`)
+    throw new MissingProjectParser(
+      `max-props needs ${specifier} to find component scripts; install ${via}.`,
+    )
   return parser
 }
 
@@ -1001,7 +1007,9 @@ function svelteScript(source, context) {
   const { parse } = projectParser(context, 'svelte/compiler', 'svelte')
   const range = parse(source).instance?.content
   if (!range) return undefined
-  const { start, end } = range
+  // The Svelte parser drops one leading byte-order mark and reports offsets without it.
+  const bom = source.startsWith('\uFEFF') ? 1 : 0
+  const [start, end] = [range.start + bom, range.end + bom]
   if (start < 0 || end < start || end > source.length)
     throw new Error('max-props: invalid parsed Svelte instance script range')
   return { start, text: source.slice(start, end) }
@@ -1108,4 +1116,4 @@ const plugin = {
   rules: { 'max-props': maxProps },
 }
 export default plugin
-export { maxProps, parseAstro, projectParser, svelteScript, astroScript }
+export { maxProps, MissingProjectParser, parseAstro, projectParser, svelteScript, astroScript }

@@ -6,16 +6,16 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { frameworkProps } from './template-ternaries.mjs'
-import * as base from './fixtures.mjs'
-import * as frameworks from './fixtures-frameworks.mjs'
-import * as react from './fixtures-react.mjs'
-import * as unknownProps from './fixtures-unknown.mjs'
-import * as nearwork from './fixtures-nearwork.mjs'
-import * as slopsubsReactNamespace from './fixtures-slopsubs-react-namespace.mjs'
-import * as slopsubs from './fixtures-slopsubs.mjs'
 
 const LIMIT = 8
-const TABLES = [base, react, frameworks, unknownProps, slopsubsReactNamespace, slopsubs, nearwork]
+const here = fileURLToPath(new URL('.', import.meta.url))
+// Every fixtures*.mjs file beside this one is a table.
+const TABLES = await Promise.all(
+  readdirSync(here)
+    .filter((file) => file.startsWith('fixtures') && file.endsWith('.mjs'))
+    .toSorted()
+    .map((file) => import(new URL(file, import.meta.url))),
+)
 
 // One table per kind across the fixture files; a file name may appear only once.
 function merged(kind) {
@@ -27,9 +27,15 @@ function merged(kind) {
 
 const boundaryForms = merged('boundaryForms')
 const neverReported = merged('neverReported')
-const exactReports = merged('exactReports')
+// Exact forms are rendered one above the limit and join the exact reports.
+const exactForms = Object.entries(merged('exactForms')).map(([file, [render, ...reports]]) => [
+  file,
+  [render(LIMIT + 1), ...reports],
+])
+const exactReports = Object.fromEntries([...Object.entries(merged('exactReports')), ...exactForms])
+if (Object.keys(exactReports).length !== Object.keys(merged('exactReports')).length + exactForms.length)
+  throw new Error('duplicate exact fixture')
 const boundaryLines = merged('boundaryLines')
-const here = fileURLToPath(new URL('.', import.meta.url))
 const [oxlint, plugin = 'max-props.mjs'] = process.argv.slice(2)
 const pluginRoot = ['max-props.mjs', 'max-props.ts'].includes(plugin) ? here : process.cwd()
 const pluginPath = resolve(pluginRoot, plugin)
@@ -96,19 +102,24 @@ function expectations() {
   ]
 }
 
+function matchesReports(messages, reports, line) {
+  const remaining = [...messages]
+  for (const report of reports) {
+    const index = remaining.findIndex(
+      (diagnostic) =>
+        diagnostic.message.includes(report) && (line === undefined || diagnostic.line === line),
+    )
+    if (index < 0) return false
+    remaining.splice(index, 1)
+  }
+  return remaining.length === 0
+}
+
 function failures(byFile) {
   const expected = expectations()
   const problems = expected.flatMap(([file, reports, line]) => {
     const messages = byFile.get(file) ?? []
-    const matches =
-      messages.length === reports.length &&
-      reports.every((report) =>
-        messages.some(
-          (diagnostic) =>
-            diagnostic.message.includes(report) && (line === undefined || diagnostic.line === line),
-        ),
-      )
-    return matches
+    return matchesReports(messages, reports, line)
       ? []
       : [
           `${file}: expected ${JSON.stringify(reports)} at line ${line ?? 'any'}, got ${JSON.stringify(messages)}`,

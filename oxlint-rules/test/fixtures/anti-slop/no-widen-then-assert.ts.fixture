@@ -1,0 +1,176 @@
+type Target = { a: number };
+
+// Top types: every non-broad assertion recreates the lost type.
+const topDeclared: unknown = { a: 1 };
+const fromTop = topDeclared as Target; // bad Binding "topDeclared"
+const anyDeclared: any = [1];
+const fromAny = <number[]>anyDeclared; // bad Binding "anyDeclared"
+const initializerWidened = { a: 1 } as unknown;
+const fromInitializer = initializerWidened as Target; // bad Binding "initializerWidened"
+const parenthesizedType: (unknown) = { a: 1 };
+const fromParenthesizedType = parenthesizedType as Target; // bad Binding "parenthesizedType"
+const parenthesizedUse: unknown = { a: 1 };
+const fromParenthesizedUse = (parenthesizedUse) as Target; // bad Binding "parenthesizedUse"
+const parenthesizedCast: unknown = { a: 1 };
+const fromParenthesizedCast = (parenthesizedCast as Target); // bad Binding "parenthesizedCast"
+const stillBroad = topDeclared as unknown; // ok
+const stillAny = topDeclared as any; // ok
+const chained = topDeclared as unknown as Target; // ok
+const memberAsserted = holder.member as Target; // ok
+const unresolved = missing as Target; // ok
+const unknownLiteral: unknown = "text";
+const fromLiteral = unknownLiteral as string; // bad Binding "unknownLiteral"
+const unknownTemplate: unknown = `text`;
+const fromTemplate = unknownTemplate as string; // bad Binding "unknownTemplate"
+const unknownClass: unknown = class {};
+const fromClass = unknownClass as Target; // bad Binding "unknownClass"
+const unknownFunction: unknown = function () {};
+const fromFunction = unknownFunction as Target; // bad Binding "unknownFunction"
+const unknownArrow: unknown = () => 1;
+const fromArrow = unknownArrow as Target; // bad Binding "unknownArrow"
+const unknownNew: unknown = new Map();
+const fromNew = unknownNew as Target; // bad Binding "unknownNew"
+const unknownCall: unknown = produce();
+const fromCall = unknownCall as Target; // ok
+const unknownUnary: unknown = -1;
+const fromUnary = unknownUnary as number; // ok
+const unknownMember: unknown = holder.member;
+const fromMember = unknownMember as Target; // ok
+const noAnnotation = { a: 1 };
+const fromNoAnnotation = noAnnotation as Target; // ok
+const narrowDeclared: Target = produce();
+const fromNarrow = narrowDeclared as Target; // ok
+
+// The widened binding must be an immutable single-initializer const.
+let mutable: unknown = { a: 1 };
+const fromMutable = mutable as Target; // ok
+var variable: unknown = { a: 1 };
+const fromVariable = variable as Target; // ok
+const rewritten: unknown = { a: 1 };
+rewritten = { a: 2 };
+const fromRewritten = rewritten as Target; // ok
+const { destructured }: unknown = { a: 1 };
+const fromDestructured = destructured as Target; // ok
+function parameter(input: unknown) {
+  return input as Target; // ok
+}
+const selfReference: unknown = [selfReference as Target]; // ok
+const laterReference: unknown = { a: 1 };
+
+// Function boundaries separate bindings from assertions.
+const crossing: unknown = { a: 1 };
+function crossesDeclaration() {
+  return crossing as Target; // ok
+}
+const crossesArrow = () => crossing as Target; // ok
+function sameFunction() {
+  const local: unknown = { a: 1 };
+  return local as Target; // bad Binding "local"
+}
+const sameArrow = () => {
+  const local: unknown = { a: 1 };
+  const nested = () => local as Target; // ok
+  return local as Target; // bad Binding "local"
+};
+class Holder {
+  method() {
+    const local: unknown = { a: 1 };
+    return local as Target; // bad Binding "local"
+  }
+  field = () => crossing as Target; // ok
+}
+
+// Object kind: the assertion must be definitely an object type.
+const objectSource: object = { a: 1 };
+const objectLiteral = objectSource as { a: number }; // bad Binding "objectSource"
+const objectEmptyLiteral = objectSource as {}; // ok
+const objectArray = objectSource as string[]; // bad Binding "objectSource"
+const objectTuple = objectSource as [number, string]; // bad Binding "objectSource"
+const objectFunction = objectSource as () => void; // bad Binding "objectSource"
+const objectConstructor = objectSource as new () => Target; // bad Binding "objectSource"
+const objectMapped = objectSource as { [Key in "a"]: number }; // bad Binding "objectSource"
+const objectKeyword = objectSource as object; // ok
+const objectIntersection = objectSource as { a: number } & string[]; // bad Binding "objectSource"
+const objectMixedIntersection = objectSource as { a: number } & string; // ok
+const objectReadonly = objectSource as readonly string[]; // bad Binding "objectSource"
+const objectKeyOf = objectSource as keyof Target; // ok
+const objectReference = objectSource as Target; // ok
+const objectUnion = objectSource as string[] | number; // ok
+const objectString = objectSource as string; // ok
+const objectBroad = objectSource as unknown; // ok
+const objectRecord = objectSource as Record<string, unknown>; // ok
+
+// Same syntax as the original evidence is narrower for every kind.
+const evidencePayload = produce();
+const evidenceTyped: object = evidencePayload as Target;
+const fromEvidence = evidenceTyped as Target; // bad Binding "evidenceTyped"
+const fromEvidenceSpaced = evidenceTyped as { a : number }; // bad Binding "evidenceTyped"
+const evidenceDifferent = evidenceTyped as Target2; // ok
+const evidenceGeneric: object = evidencePayload as Array< string >;
+const fromGeneric = evidenceGeneric as Array<string>; // bad Binding "evidenceGeneric"
+const evidenceParens: object = evidencePayload as (Target);
+const fromParens = evidenceParens as Target; // bad Binding "evidenceParens"
+const evidenceRecord: Record<string, unknown> = evidencePayload as Target;
+const fromRecordEvidence = evidenceRecord as Target; // bad Binding "evidenceRecord"
+
+// Evidence reaches through other bindings.
+const stableSource = { a: 1 };
+const stableChain = stableSource;
+const viaStable: unknown = stableSource;
+const fromViaStable = viaStable as Target; // bad Binding "viaStable"
+const viaChain: unknown = stableChain;
+const fromViaChain = viaChain as Target; // bad Binding "viaChain"
+const annotatedSource: Target = produce();
+const viaAnnotated: unknown = annotatedSource;
+const fromViaAnnotated = viaAnnotated as Target; // bad Binding "viaAnnotated"
+const broadAnnotatedSource: unknown = produce();
+const viaBroadAnnotated: unknown = broadAnnotatedSource;
+const fromViaBroadAnnotated = viaBroadAnnotated as Target; // ok
+const viaAsserted: unknown = produce() as Target;
+const fromViaAsserted = viaAsserted as Target; // bad Binding "viaAsserted"
+const viaBroadAsserted: object = produce() as unknown;
+const fromViaBroadAsserted = viaBroadAsserted as { a: number }; // ok
+const viaMutableSource: unknown = mutable;
+const fromViaMutableSource = viaMutableSource as Target; // ok
+const viaVariableSource: unknown = variable;
+const fromViaVariableSource = viaVariableSource as Target; // ok
+const viaRewrittenSource: unknown = rewritten;
+const fromViaRewrittenSource = viaRewrittenSource as Target; // ok
+const viaCallSource = produce();
+const viaCall: unknown = viaCallSource;
+const fromViaCall = viaCall as Target; // ok
+const cycleFirst: unknown = cycleSecond;
+const cycleSecond = cycleFirst;
+const fromCycle = cycleFirst as Target; // ok
+const viaUnresolved: unknown = undeclaredGlobal;
+const fromViaUnresolved = viaUnresolved as Target; // ok
+const viaDestructuredSource: unknown = destructured;
+const fromViaDestructuredSource = viaDestructuredSource as Target; // bad Binding "viaDestructuredSource"
+function withParameter(input: Target) {
+  const viaParameter: unknown = input;
+  return viaParameter as Target; // bad Binding "viaParameter"
+}
+function withBroadParameter(input: unknown) {
+  const viaParameter: unknown = input;
+  return viaParameter as Target; // ok
+}
+function withOuterAnnotation() {
+  const viaOuter: unknown = annotatedSource;
+  return viaOuter as Target; // ok
+}
+function withLocalAnnotation() {
+  const local: Target = produce();
+  const viaLocal: unknown = local;
+  return viaLocal as Target; // bad Binding "viaLocal"
+}
+function withOuterStable() {
+  const viaOuter: unknown = stableSource;
+  return viaOuter as Target; // ok
+}
+function withNestedAnnotation() {
+  const local: Target = produce();
+  return () => {
+    const viaNested: unknown = local;
+    return viaNested as Target; // ok
+  };
+}
