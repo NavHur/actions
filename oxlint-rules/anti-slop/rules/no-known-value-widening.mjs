@@ -1,4 +1,4 @@
-import { resolveVariable } from "../shared/scope.mjs";
+import { resolveVariable } from "../../function-identity.mjs";
 import { isKnownEvidenceExpression } from "../shared/known-evidence.mjs";
 import { createTypeEnvironment } from "../shared/type-environment.mjs";
 import { classifyWideningTarget } from "../shared/widening-target.mjs";

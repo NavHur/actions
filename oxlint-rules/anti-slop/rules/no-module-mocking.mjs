@@ -1,4 +1,4 @@
-import { resolveVariable } from "../shared/scope.mjs";
+import { resolveVariable } from "../../function-identity.mjs";
 
 const moduleMockMethods = new Set(["doMock", "mock", "unstable_mockModule"]);
 

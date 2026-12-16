@@ -241,10 +241,10 @@ function sameReceiverBinding(sourceCode, receiver, target) {
   return false;
 }
 
-function resolveVariable(sourceCode, identifier) {
-  if (identifier.type !== 'Identifier') return;
+export function resolveVariable(sourceCode, identifier) {
+  if (identifier.type !== 'Identifier') return null;
   const scope = sourceCode.getScope(identifier);
-  return scope.references.find((ref) => ref.identifier === identifier)?.resolved;
+  return scope.references.find((ref) => ref.identifier === identifier)?.resolved ?? null;
 }
 
 function isRecursiveMethodCall(sourceCode, callee, node) {

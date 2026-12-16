@@ -1,4 +1,4 @@
-import { resolveVariable } from "./scope.mjs";
+import { resolveVariable } from "../../function-identity.mjs";
 
 const BUILT_INS = new Set([
 	"Record",

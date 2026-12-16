@@ -1,4 +1,4 @@
-import { resolveVariable } from "./scope.mjs";
+import { resolveVariable } from "../../function-identity.mjs";
 
 function isGlobalReflect(sourceCode, expression) {
 	if (expression.type !== "Identifier" || expression.name !== "Reflect") return false;
