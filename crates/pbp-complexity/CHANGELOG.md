@@ -40,3 +40,14 @@ attribute-assigned lambdas or closures, and aliases in Python and PHP, which
 have no `const`. A qualified PHP name (`Sub\walk()`) goes through `use`
 imports, which are not tracked, so it never matches. `new static` in a
 constructor is not counted.
+
+Known Rust import limits:
+
+- Re-importing a name from an unknown target (`use other::f;` inside `fn f`)
+  does not shadow `f`, so a later `f()` still counts.
+- A grouped self rename in a block (`use m::{self as n};`) loses its module
+  target.
+- A type-only block import hides a module function that is re-imported bare.
+- An inner block's value import that depends on an enclosing block's module
+  alias is dropped.
+- A bare re-import skips a block `fn` that shadows the name.
