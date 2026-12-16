@@ -313,3 +313,45 @@ class Tree {
         ])
     );
 }
+
+#[test]
+fn invocation_and_symbol_spelling() {
+    let source = r"<?php
+namespace App;
+class A {function __construct(){new self;} }
+class B {function __construct(){new \App\B();} }
+class C {function __construct(){new static();} }
+class D {function __construct(){new D;} }
+class E {
+function f($THIS){$THIS->f();}
+static function g(){\App\E::g();}
+static function h(){namespace\E::h();}
+}
+function Ä(){ä();}
+function factory(){return factory(...);}
+$f = function () use (&$f) {return $f(...);};
+$g = function () use (&$g) {return $g(...$args);};
+$p = (function () use (&$p) {return $p();});
+$i = function &() use (&$i) {return $i();};
+$a = #[Attr([1])] function () use (&$a) {return $a();};
+";
+    assert_eq!(
+        scores(&analyze("invocation", source)),
+        expected(&[
+            ("A::__construct", 3, Some(1), 1),
+            ("B::__construct", 4, Some(1), 1),
+            ("C::__construct", 5, Some(0), 1),
+            ("D::__construct", 6, Some(1), 1),
+            ("E::f", 8, Some(0), 1),
+            ("E::g", 9, Some(1), 1),
+            ("E::h", 10, Some(1), 1),
+            ("Ä", 12, Some(0), 1),
+            ("factory", 13, Some(0), 1),
+            ("<closure>", 14, Some(0), 1),
+            ("<closure>", 15, Some(1), 1),
+            ("<closure>", 16, Some(1), 1),
+            ("<closure>", 17, Some(1), 1),
+            ("<closure>", 18, Some(1), 1)
+        ])
+    );
+}

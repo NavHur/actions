@@ -15,10 +15,9 @@ const MODIFIERS: &[&str] = &[
 ];
 
 impl Parser<'_> {
-    /// `function name(` rather than a closure's `function (`. PHP names a by-reference `&` for what follows
-    /// it, never plain "&", so like the Python this never skips one.
+    /// `function name(` rather than a closure's `function (`.
     pub(super) fn named_function_follows(&self) -> bool {
-        let offset = if self.kind(1) == "&" { 2 } else { 1 };
+        let offset = if self.text(1) == "&" { 2 } else { 1 };
         !matches!(self.kind(offset), "(" | "EOF")
     }
 
@@ -84,7 +83,10 @@ impl Parser<'_> {
         }
         let closer = self.closer(self.i, self.tokens.len() - 1);
         let (qualified, own) = match class_name {
-            Some(class) => (format!("{class}::{name}"), Own::method(class, &name)),
+            Some(class) => (
+                format!("{class}::{name}"),
+                Own::method(&self.namespace, class, &name),
+            ),
             None => (name.clone(), Own::function(&self.namespace, &name)),
         };
         self.scorer
@@ -98,7 +100,7 @@ impl Parser<'_> {
     pub(super) fn closure(&mut self) {
         let start = self.i;
         self.i += 1;
-        self.expect("&");
+        self.i += usize::from(self.text(0) == "&");
         let mut variable = None;
         if self.kind(0) == "(" {
             let parameters_end = self.skip_group();

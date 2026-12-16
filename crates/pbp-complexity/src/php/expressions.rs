@@ -112,13 +112,17 @@ impl Parser<'_> {
                 self.skip_group();
             }
             "T_STRING" | "T_NAME_QUALIFIED" | "T_NAME_FULLY_QUALIFIED" | "T_NAME_RELATIVE"
-                if self.kind(1) == "(" =>
+                if self.before() == "T_NEW" || self.invoked() =>
             {
                 self.named_call();
             }
-            "T_VARIABLE" if self.kind(1) == "(" => self.variable_call(),
+            "T_VARIABLE" if self.invoked() => self.variable_call(),
             _ => self.i += 1,
         }
+    }
+
+    fn invoked(&self) -> bool {
+        self.kind(1) == "(" && !(self.kind(2) == "T_ELLIPSIS" && self.kind(3) == ")")
     }
 
     fn named_call(&mut self) {

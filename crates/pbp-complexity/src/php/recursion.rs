@@ -1,5 +1,4 @@
-//! Which function a call names. PHP resolves function, method, and class names case-insensitively, so every
-//! name here is compared lowercased.
+//! PHP folds ASCII case for functions, methods and classes. Receiver and capture variables are case-sensitive.
 
 use super::parser::Parser;
 
@@ -39,10 +38,10 @@ impl Own {
         }
     }
 
-    pub(super) fn method(class: &str, name: &str) -> Own {
+    pub(super) fn method(namespace: &str, class: &str, name: &str) -> Own {
         Own::Method(Method {
-            name: name.to_lowercase(),
-            class: class.to_lowercase(),
+            name: name.to_ascii_lowercase(),
+            class: qualify(namespace, class),
             constructor: name.eq_ignore_ascii_case("__construct"),
         })
     }
@@ -54,55 +53,62 @@ fn qualify(namespace: &str, name: &str) -> String {
     } else {
         format!("{namespace}\\{name}")
     };
-    qualified.to_lowercase()
+    qualified.to_ascii_lowercase()
 }
 
 impl Parser<'_> {
     /// Whether the named call at the cursor (`name(`, `$this->name(`, `Owner::name(`, `new Name(`) calls
     /// the innermost function.
     pub(super) fn calls_itself(&self) -> bool {
-        let called = self.text(0).to_lowercase();
+        let called = self.text(0).to_ascii_lowercase();
         match self.frames.last() {
-            Some(Own::Function { qualified }) => self.function_calls_itself(qualified, &called),
+            Some(Own::Function { qualified }) => self.function_calls_itself(qualified),
             Some(Own::Method(method)) => self.method_calls_itself(method, &called),
             _ => false,
         }
     }
 
-    fn function_calls_itself(&self, qualified: &str, called: &str) -> bool {
+    fn function_calls_itself(&self, qualified: &str) -> bool {
         let before = self.before();
         let plain_call =
             !MEMBER_ACCESS.contains(&before) && !matches!(before, "T_FUNCTION" | "T_FN" | "T_NEW");
-        plain_call && self.function_name(called).as_deref() == Some(qualified)
+        plain_call && self.symbol_name(self.i).as_deref() == Some(qualified)
     }
 
     fn method_calls_itself(&self, method: &Method, called: &str) -> bool {
-        let owner = match self.i {
-            0 | 1 => String::new(),
-            i => self.tokens[i - 2].text.to_lowercase(),
-        };
-        let Method {
-            name,
-            class,
-            constructor,
-        } = method;
         match self.before() {
-            "T_NEW" => *constructor && (called == "self" || called == class),
-            "T_OBJECT_OPERATOR" | "T_NULLSAFE_OBJECT_OPERATOR" => {
-                owner == "$this" && called == name
-            }
-            "T_DOUBLE_COLON" => {
-                called == name && ["self", "static", class].contains(&owner.as_str())
+            "T_NEW" => method.constructor && (called == "self" || self.names_class(self.i, method)),
+            "T_OBJECT_OPERATOR" | "T_NULLSAFE_OBJECT_OPERATOR" | "T_DOUBLE_COLON" => {
+                called == method.name && self.method_owner(method)
             }
             _ => false,
         }
     }
 
-    /// The function a call's name resolves to. ceiling: a qualified name (`Sub\name`) goes through the
+    fn names_class(&self, index: usize, method: &Method) -> bool {
+        self.symbol_name(index).as_ref() == Some(&method.class)
+    }
+
+    fn method_owner(&self, method: &Method) -> bool {
+        let Some(index) = self.i.checked_sub(2) else {
+            return false;
+        };
+        let owner = self.tokens[index].text;
+        if self.before() != "T_DOUBLE_COLON" {
+            return owner == "$this";
+        }
+        owner.eq_ignore_ascii_case("self")
+            || owner.eq_ignore_ascii_case("static")
+            || self.names_class(index, method)
+    }
+
+    /// The symbol a name resolves to. ceiling: a qualified name (`Sub\name`) goes through the
     /// file's `use` imports, which are not tracked, so it never matches.
-    fn function_name(&self, called: &str) -> Option<String> {
-        match self.kind(0) {
-            "T_STRING" => Some(qualify(&self.namespace, called)),
+    fn symbol_name(&self, index: usize) -> Option<String> {
+        let token = &self.tokens[index];
+        let called = token.text.to_ascii_lowercase();
+        match token.kind {
+            "T_STRING" => Some(qualify(&self.namespace, &called)),
             "T_NAME_FULLY_QUALIFIED" => Some(called.trim_start_matches('\\').to_owned()),
             "T_NAME_RELATIVE" => called
                 .strip_prefix("namespace\\")
@@ -151,17 +157,26 @@ impl Parser<'_> {
 
     /// `$variable` in `$variable = [static] function` with `function` at `start`.
     fn assigned_variable(&self, start: usize) -> Option<&str> {
-        let before: Vec<_> = self.tokens[..start].iter().rev().take(3).collect();
-        let tail = match before.as_slice() {
-            [first, rest @ ..] if first.kind == "T_STATIC" => rest,
-            all => all,
-        };
-        match tail {
-            [assign, variable, ..] if assign.kind == "=" && variable.kind == "T_VARIABLE" => {
+        let mut prefix = &self.tokens[..start];
+        while let [rest @ .., last] = prefix {
+            match last.kind {
+                "T_STATIC" | "(" => prefix = rest,
+                "]" => prefix = &rest[..self.attribute_start(rest.len())?],
+                _ => break,
+            }
+        }
+        match prefix {
+            [.., variable, assign] if assign.kind == "=" && variable.kind == "T_VARIABLE" => {
                 Some(variable.text)
             }
             _ => None,
         }
+    }
+
+    fn attribute_start(&self, end: usize) -> Option<usize> {
+        (0..end)
+            .rev()
+            .find(|&i| self.tokens[i].kind == "T_ATTRIBUTE" && self.closer(i, usize::MAX) == end)
     }
 
     /// Whether `use (...)` right after `parameters_end` lists `&$variable`.
