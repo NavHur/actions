@@ -1,6 +1,6 @@
 // The companion's nested template conditional check, run as a command on Svelte and Astro files.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -80,17 +80,36 @@ function checkTemplateTernaries(extension) {
 
 const NESTED_MESSAGE = 'Nested conditional expression; use if/else or a named helper.'
 
+function checkScriptOverride(oxlint, config, glob, extension, files, inside) {
+  const script = extension === 'svelte' ? '<script>debugger</script>' : '---\ndebugger\n---'
+  for (const path of files) writeFileSync(path, script)
+  writeFileSync(config, JSON.stringify({
+    rules: { 'no-debugger': 'off' },
+    overrides: [{ files: [`${glob}.${extension}`], rules: { 'no-debugger': 'error' } }],
+  }))
+  const lint = spawnSync(oxlint, ['-c', config, '-f', 'json', ...files], { encoding: 'utf8', cwd: scratch })
+  assert.equal(lint.status, 1, lint.stderr)
+  const { diagnostics } = JSON.parse(lint.stdout)
+  const matches = diagnostics.filter((d) => d.code.includes('no-debugger'))
+  assert.deepEqual(matches.map((d) => join(scratch, d.filename)), [inside])
+}
+
 // The companion takes acrossFunctions from the nested-ternary rule in the project's oxlint config.
 function checkOverrideGlobs(extension, config, command, options, jsPlugins, rules) {
-  for (const dir of ['group', '(group)']) mkdirSync(join(scratch, dir), { recursive: true })
+  for (const dir of ['group', '(group)', 'App', '(foo|bar)', 'bar)']) mkdirSync(join(scratch, dir), { recursive: true })
   for (const [glob, excluded, included] of [
     ['App[.-9]', 'App!', 'App1'],
     ['**/App[!a]', 'Appa', 'Appb'],
+    ['**/App[!a]B', 'AppaB', 'App/B'],
+    ['**/App[!a]B', 'AppaB', 'AppbB'],
+    ['(foo|bar)/*', 'bar)/App', '(foo|bar)/App'],
     ['(group)/*', 'group/App', '(group)/App'],
   ]) {
     const outside = join(scratch, `${excluded}.${extension}`)
     const inside = join(scratch, `${included}.${extension}`)
-    for (const path of [outside, inside]) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
+    const files = [outside, inside]
+    checkScriptOverride(command[2], config, glob, extension, files, inside)
+    for (const path of files) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
     writeFileSync(config, JSON.stringify({
       jsPlugins,
       overrides: [{ files: [`${glob}.${extension}`], rules }],

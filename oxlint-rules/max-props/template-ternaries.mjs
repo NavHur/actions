@@ -14,11 +14,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { createRequire } from 'node:module'
 import { parseAstro, projectParser, svelteScript, astroScript } from './max-props.mjs'
-
-// Resolve from the pnpm store even with --preserve-symlinks-main.
-const picomatch = createRequire(realpathSync(fileURLToPath(import.meta.url)))('picomatch')
 
 const CHILD_OUTPUT_LIMIT_BYTES = 16 * 1024 * 1024
 
@@ -77,19 +73,43 @@ export function acrossFunctionsOption({ rules = {} }) {
   )
 }
 
-function matchesOverride(path, glob) {
-  const pattern = glob.replace(/(?<!\\)[()]/g, '\\$&')
-  return picomatch.isMatch(path, pattern, { dot: true, literalBrackets: false, posix: true })
+function literalOrClass(token) {
+  if (token.length > 1 && token.startsWith('[')) return token.replace(/^\[!/, '[^')
+  return token.replace(/^\\/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// Oxlint wildcards stop at separators, but character classes can consume them.
+function overridePattern(glob) {
+  let depth = 0
+  function translate(token) {
+    switch (token) {
+      case '**/': return '(?:.*/)?'
+      case '**': return '.*'
+      case '*': return '[^/]*'
+      case '?': return '[^/]'
+      case '{':
+        depth++
+        return '(?:'
+      case '}':
+        depth--
+        return ')'
+      case ',': return depth ? '|' : ','
+      default: return literalOrClass(token)
+    }
+  }
+  const source = glob.replace(/\\.|\[!?\]?[^\]]+\]|(?<![^/])\*\*(?:\/|$)|./gs, translate)
+  return new RegExp(`^${source}$`, 'su')
 }
 
 function templateOptions(oxlint, config) {
   const root = config ? dirname(resolve(config)) : process.cwd()
   const { rules, overrides = [] } = effectiveConfig(oxlint, config)
+  const patterns = overrides.map(({ files, rules }) => ({ files: files.map(overridePattern), rules }))
   return (file) => {
     const path = relative(root, file)
     const effective = { ...rules }
-    for (const override of overrides) {
-      if (override.files.some((glob) => matchesOverride(path, glob)))
+    for (const override of patterns) {
+      if (override.files.some((glob) => glob.test(path)))
         Object.assign(effective, override.rules)
     }
     return { acrossFunctions: acrossFunctionsOption({ rules: effective }) }

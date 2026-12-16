@@ -12,9 +12,6 @@
   "bugs": {
     "url": "https://github.com/NavHur/actions/issues"
   },
-  "dependencies": {
-    "picomatch": "4.0.7"
-  },
   "exports": {
     "./anti-slop": "./anti-slop/index.mjs",
     "./cognitive-complexity": "./pbp.mjs",

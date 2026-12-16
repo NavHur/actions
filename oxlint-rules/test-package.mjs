@@ -27,7 +27,6 @@ function installPackedRules() {
   mkdirSync(join(cwd, 'node_modules/@navhur'), { recursive: true })
   mkdirSync(join(cwd, 'node_modules/@astrojs'))
   symlinkSync(store, join(cwd, installed))
-  symlinkSync(join(dependencies, 'picomatch'), join(store, '../../picomatch'))
   for (const parser of ['svelte', '@astrojs/compiler-rs'])
     symlinkSync(join(dependencies, parser), join(cwd, 'node_modules', parser))
 }
