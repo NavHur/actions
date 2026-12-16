@@ -285,3 +285,356 @@ fn accepts_what_cpython_accepts() {
         );
     }
 }
+
+#[test]
+fn recursion_follows_the_binding_a_name_resolves_to() {
+    let source = "\
+def direct(n):
+    return direct(n)
+def parameter(parameter):
+    parameter()
+def local(other):
+    local()
+    local = other
+def comprehension(items):
+    return [comprehension() for comprehension in items]
+def walrus(items):
+    [(walrus := item) for item in items]
+    walrus()
+def declared():
+    global declared
+    declared = None
+    declared()
+def imported():
+    import imported
+    imported()
+def outer():
+    def inner():
+        inner()
+    outer()
+def hidden():
+    def hidden():
+        pass
+    hidden()
+def enclosing():
+    def helper():
+        nonlocal helper
+        helper()
+    helper = None
+fact = lambda n: fact(n - 1) if n else 1
+shadow = lambda shadow: shadow()
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[
+            ("direct", 1, Some(1), 1),
+            ("parameter", 3, Some(0), 1),
+            ("local", 5, Some(0), 1),
+            ("comprehension", 8, Some(0), 2),
+            ("walrus", 10, Some(0), 2),
+            ("declared", 13, Some(1), 1),
+            ("imported", 17, Some(0), 1),
+            ("outer", 20, Some(2), 1),
+            ("inner", 21, None, 1),
+            ("hidden", 24, Some(0), 1),
+            ("hidden", 25, None, 1),
+            ("enclosing", 28, Some(1), 1),
+            ("helper", 29, None, 1),
+            ("<lambda>", 33, Some(2), 2),
+            ("<lambda>", 34, Some(0), 1),
+        ])
+    );
+}
+
+#[test]
+fn methods_recurse_through_their_receiver_and_class_binding() {
+    let source = "\
+class Walker:
+    def walk(self):
+        self.walk()
+    def via_class(self):
+        Walker.via_class(self)
+    @staticmethod
+    def static(other):
+        other.static()
+    @staticmethod
+    def static_owner():
+        Walker.static_owner()
+    @classmethod
+    def build(cls):
+        cls.build()
+    def rebound(self, other):
+        self = other
+        self.rebound()
+    def shadowed(self, Walker):
+        Walker.shadowed(self)
+    def bare(self):
+        bare()
+    def comprehension(self, items):
+        return [self.comprehension() for self in items]
+    def __init__(self):
+        Walker()
+def factory():
+    class Local:
+        def method(self):
+            self.method()
+    return Local
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[
+            ("Walker.walk", 2, Some(1), 1),
+            ("Walker.via_class", 4, Some(1), 1),
+            ("Walker.static", 7, Some(0), 1),
+            ("Walker.static_owner", 10, Some(1), 1),
+            ("Walker.build", 13, Some(1), 1),
+            ("Walker.rebound", 15, Some(0), 1),
+            ("Walker.shadowed", 18, Some(0), 1),
+            ("Walker.bare", 20, Some(0), 1),
+            ("Walker.comprehension", 22, Some(0), 2),
+            ("Walker.__init__", 24, Some(1), 1),
+            ("factory", 26, Some(1), 1),
+            ("method", 28, None, 1),
+        ])
+    );
+}
+
+#[test]
+fn comprehension_variables_stay_in_the_comprehension() {
+    // A comprehension's variable shadows nothing outside it, and its first iterable runs outside it.
+    let source = "\
+def leaks(items):
+    [leaks for leaks in items]
+    leaks()
+def first(items):
+    return [first for first in first(items)]
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[("leaks", 1, Some(1), 2), ("first", 4, Some(1), 2)])
+    );
+}
+
+#[test]
+fn lambda_bindings_and_type_parameters() {
+    let source = "f: object = lambda: f()
+a = b = lambda: b()
+(w := lambda: w())
+def h[h](): h()
+class C[C]:
+    def m(self): C.m(self)
+";
+    assert_eq!(
+        score(source.as_ref()).unwrap(),
+        [
+            row("<lambda>", (1, 1), Some(1), 1),
+            row("<lambda>", (2, 2), Some(1), 1),
+            row("<lambda>", (3, 3), Some(1), 1),
+            row("h", (4, 4), Some(0), 1),
+            row("C.m", (6, 6), Some(0), 1)
+        ]
+    );
+}
+
+#[test]
+fn class_reads_see_only_previous_bindings() {
+    let source = "\
+def g():
+    class Local:
+        x = g()
+        g = None
+def h():
+    class Local:
+        h = h()
+def f():
+    class Local:
+        f = None
+        f()
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[
+            ("g", 1, Some(1), 1),
+            ("h", 5, Some(1), 1),
+            ("f", 8, Some(0), 1),
+        ])
+    );
+}
+
+#[test]
+fn class_values_follow_evaluation_order() {
+    let source = "\
+def f():
+    class C:
+        for f in [print]: f()
+def g():
+    class C:
+        g = None
+        del g
+        g()
+def a():
+    class C:
+        a: object
+        a()
+def w():
+    class C:
+        pair = ((w := print), w())
+def k():
+    class C[k](k()): pass
+def b():
+    class C:
+        with manager() as b: b()
+def e():
+    class C:
+        try: pass
+        except Exception as e: e()
+def p():
+    class C:
+        match x:
+            case p: p()
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[
+            ("f", 1, Some(1), 2),
+            ("g", 4, Some(1), 1),
+            ("a", 9, Some(1), 1),
+            ("w", 13, Some(0), 1),
+            ("k", 16, Some(0), 1),
+            ("b", 18, Some(0), 1),
+            ("e", 21, Some(1), 2),
+            ("p", 25, Some(1), 1)
+        ])
+    );
+}
+
+#[test]
+fn class_branches_share_only_incoming_bindings() {
+    let source = "def p(flag):
+    class C:
+        if flag: p = None
+        else: p()
+def q(flag):
+    class C:
+        if flag: q = None
+        q()
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[("p", 1, Some(3), 2), ("q", 5, Some(1), 2)])
+    );
+}
+
+#[test]
+fn class_sibling_paths_and_ordered_targets() {
+    let source = "def p(x):
+    class C:
+        match x:
+            case 1: p = print
+            case _: p(x)
+def e():
+    class C:
+        try: pass
+        except Exception: e = print
+        else: e()
+def w(flag):
+    class C:
+        x = (w := print) if flag else w(flag)
+def q():
+    class C:
+        q = lambda: object
+        class D[T](q()): pass
+def a(obj):
+    class C:
+        a = obj[a()] = print
+def d(obj):
+    class C:
+        d = print
+        del d, obj[d()]
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[
+            ("p", 1, Some(2), 2),
+            ("e", 6, Some(2), 2),
+            ("w", 11, Some(2), 2),
+            ("q", 14, Some(0), 1),
+            ("<lambda>", 16, None, 1),
+            ("a", 18, Some(0), 1),
+            ("d", 21, Some(1), 1)
+        ])
+    );
+}
+
+#[test]
+fn wildcard_deletion() {
+    let rows = score(
+        br#"def p(x):
+ class C:
+  p=print
+  match x:
+   case _: del p
+  p(x)"#,
+    )
+    .unwrap();
+    assert_eq!(rows[0].3, Some(2));
+}
+
+#[test]
+fn guard_store() {
+    let rows = score(
+        br#"def g(x):
+ class C:
+  match x:
+   case _ if (g:=print) is None: pass
+   case _: g(x)"#,
+    )
+    .unwrap();
+    assert_eq!(rows[0].3, Some(2));
+}
+
+#[test]
+fn exception_group_sequence() {
+    let rows = score(
+        br#"def h():
+ class C:
+  try: raise ExceptionGroup("x",[ValueError(),TypeError()])
+  except* ValueError: h=print
+  except* TypeError: h("handled")"#,
+    )
+    .unwrap();
+    assert_eq!(rows[0].3, Some(2));
+}
+
+#[test]
+fn delete_index_store() {
+    let rows = score(
+        br#"def d(obj):
+ class C:
+  del obj[(d:=print)], obj[d("visible")]"#,
+    )
+    .unwrap();
+    assert_eq!(rows[0].3, Some(0));
+}
+
+#[test]
+fn assignment_report_order() {
+    let rows = score(
+        br#"def f(obj):
+ obj[lambda: 1] = (
+  lambda: 2 if obj else 3)"#,
+    )
+    .unwrap();
+    assert_eq!((rows[1].1, rows[1].4, rows[2].1, rows[2].4), (2, 1, 3, 2));
+}
+
+#[test]
+fn irrefutable_patterns_keep_class_deletions() {
+    for pattern in ["_ as y", "0 | _", "(0 | _) as y"] {
+        let source = format!(
+            "def p(x):\n class C:\n  p=print\n  match x:\n   case {pattern}: del p\n  p(x)"
+        );
+        let rows = score(source.as_bytes()).unwrap();
+        assert_eq!((rows[0].3, rows[0].4), (Some(2), 2));
+    }
+}

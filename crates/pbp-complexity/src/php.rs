@@ -13,8 +13,11 @@
 //! - `&&`/`and`, `||`/`or`, and `xor` form operator runs. `??`, `??=`, and the short ternary `?:` are
 //!   shorthand: cyclomatic decisions, cognitively free.
 //! - `break N`/`continue N` with N > 1 and `goto` are +1 flat, like labeled jumps.
-//! - Closures and arrow functions nest like any nested function. Recursion: a call to the function's own
-//!   name, or `$this->`, `self::`, `static::`, or the class name plus the method's name.
+//! - Closures and arrow functions nest like any nested function. Recursion (recursion.rs): a call that
+//!   resolves to the function itself, compared case-insensitively as PHP does. A function's name reaches it
+//!   unqualified, fully qualified, or through `namespace\`; a method through `$this->`, `self::`,
+//!   `static::`, or its class's name, and a constructor also through `new self` or `new Class`; a closure
+//!   assigned to `$f` through `$f()` when it captures `&$f`.
 
 mod control;
 mod declarations;
@@ -24,6 +27,7 @@ mod heredoc;
 mod modifiers;
 mod names;
 mod parser;
+mod recursion;
 mod syntax;
 pub mod tokens;
 

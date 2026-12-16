@@ -111,16 +111,23 @@ impl Parser<'_> {
             "T_ATTRIBUTE" => {
                 self.skip_group();
             }
-            "T_STRING" | "T_NAME_QUALIFIED" | "T_NAME_FULLY_QUALIFIED" if self.kind(1) == "(" => {
+            "T_STRING" | "T_NAME_QUALIFIED" | "T_NAME_FULLY_QUALIFIED" | "T_NAME_RELATIVE"
+                if self.before() == "T_NEW" || self.invoked() =>
+            {
                 self.named_call();
             }
+            "T_VARIABLE" if self.invoked() => self.variable_call(),
             _ => self.i += 1,
         }
     }
 
+    fn invoked(&self) -> bool {
+        self.kind(1) == "(" && !(self.kind(2) == "T_ELLIPSIS" && self.kind(3) == ")")
+    }
+
     fn named_call(&mut self) {
-        if let Some(form) = self.call_form() {
-            self.scorer.call(&form);
+        if self.calls_itself() {
+            self.scorer.recursive_call();
         }
         self.i += 1;
     }
@@ -171,23 +178,6 @@ impl Parser<'_> {
                 break;
             }
             self.i += 1;
-        }
-    }
-
-    /// The recursion form of a call whose name is at the cursor, if any.
-    fn call_form(&self) -> Option<String> {
-        let name = self.text(0);
-        let owner = || match self.i {
-            0 | 1 => "",
-            i => self.tokens[i - 2].text,
-        };
-        match self.before() {
-            "T_FUNCTION" | "T_NEW" | "T_FN" => None,
-            "T_OBJECT_OPERATOR" | "T_NULLSAFE_OBJECT_OPERATOR" => {
-                (owner() == "$this").then(|| format!("$this->{name}"))
-            }
-            "T_DOUBLE_COLON" => Some(format!("{}::{name}", owner())),
-            _ => Some(name.to_owned()),
         }
     }
 }

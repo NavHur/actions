@@ -1,6 +1,7 @@
 //! Declarations: classes and their members, named functions, closures, arrow functions, and `match`.
 
 use super::parser::Parser;
+use super::recursion::Own;
 
 const MODIFIERS: &[&str] = &[
     "T_PUBLIC",
@@ -14,10 +15,9 @@ const MODIFIERS: &[&str] = &[
 ];
 
 impl Parser<'_> {
-    /// `function name(` rather than a closure's `function (`. PHP names a by-reference `&` for what follows
-    /// it, never plain "&", so like the Python this never skips one.
+    /// `function name(` rather than a closure's `function (`.
     pub(super) fn named_function_follows(&self) -> bool {
-        let offset = if self.kind(1) == "&" { 2 } else { 1 };
+        let offset = if self.text(1) == "&" { 2 } else { 1 };
         !matches!(self.kind(offset), "(" | "EOF")
     }
 
@@ -83,36 +83,33 @@ impl Parser<'_> {
         }
         let closer = self.closer(self.i, self.tokens.len() - 1);
         let (qualified, own) = match class_name {
-            Some(class) => {
-                let forms = [
-                    format!("$this->{name}"),
-                    format!("self::{name}"),
-                    format!("static::{name}"),
-                    format!("{class}::{name}"),
-                ];
-                (format!("{class}::{name}"), forms.to_vec())
-            }
-            None => (name.clone(), vec![name]),
+            Some(class) => (
+                format!("{class}::{name}"),
+                Own::method(&self.namespace, class, &name),
+            ),
+            None => (name.clone(), Own::function(&self.namespace, &name)),
         };
         self.scorer
-            .function(qualified, self.line(start), self.line(closer), own);
+            .function(qualified, self.line(start), self.line(closer));
+        self.frames.push(own);
         self.block();
+        self.frames.pop();
         self.scorer.end_function();
     }
 
     pub(super) fn closure(&mut self) {
         let start = self.i;
         self.i += 1;
-        self.expect("&");
-        if self.kind(0) == "(" {
-            self.skip_group();
-        }
+        self.i += usize::from(self.text(0) == "&");
+        let parameters_end = (self.kind(0) == "(").then(|| self.skip_group());
         self.skip_until(&["{"]);
         let closer = self.closer(self.i, self.tokens.len() - 1);
+        let variable = parameters_end.and_then(|end| self.self_capture(start, end, closer));
         let (line, end_line) = (self.line(start), self.line(closer));
-        self.scorer
-            .function("<closure>".to_owned(), line, end_line, Vec::new());
+        self.scorer.function("<closure>".to_owned(), line, end_line);
+        self.frames.push(Own::Closure { variable });
         self.block();
+        self.frames.pop();
         self.scorer.end_function();
     }
 
@@ -127,12 +124,12 @@ impl Parser<'_> {
         self.skip_until(&["T_DOUBLE_ARROW"]);
         self.i += 1;
         let line = self.line(start);
-        let function = self
-            .scorer
-            .function("<arrow>".to_owned(), line, line, Vec::new());
+        let function = self.scorer.function("<arrow>".to_owned(), line, line);
+        self.frames.push(Own::Arrow);
         let mut ends = stop.to_vec();
         ends.extend([",", ")", "]", "}"]);
         self.expression(&ends, limit);
+        self.frames.pop();
         let last = self.i.saturating_sub(1).max(start);
         self.scorer.functions[function].end_line = self.line(last);
         self.scorer.end_function();
