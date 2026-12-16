@@ -15,7 +15,8 @@ Changed rules:
   Astro files, and fails loudly (`Cannot read effective oxlint config`) when
   that config can't load, for example when its `jsPlugins` don't resolve.
 - Matching `overrides` in the config apply in order for each file, and without
-  `--native-config` each file uses the nearest `.oxlintrc.json` between it and
+  `--native-config` each file uses the nearest oxlint config (`.oxlintrc.json`,
+  `.oxlintrc.jsonc`, `oxlint.config.ts` or `oxlint.config.mts`) between it and
   the project root.
 - `cognitive-complexity` closes three gaps in recursion through method
   receivers ([#41](https://github.com/NavHur/actions/issues/41)):

@@ -105,12 +105,14 @@ function overridePattern(glob) {
   return new RegExp(`^${source}$`, 'su')
 }
 
-// Without --native-config oxlint uses the nearest .oxlintrc.json between the file and the cwd.
+const OXLINT_CONFIG_NAMES = ['.oxlintrc.json', '.oxlintrc.jsonc', 'oxlint.config.ts', 'oxlint.config.mts']
+
+// Without --native-config oxlint uses the nearest config file between the file and the cwd.
 function configDirectory(file, cwd) {
   const from = relative(cwd, file)
   if (from.startsWith('..') || isAbsolute(from)) return cwd
   for (let dir = dirname(file); dir !== cwd; dir = dirname(dir)) {
-    if (existsSync(join(dir, '.oxlintrc.json'))) return dir
+    if (OXLINT_CONFIG_NAMES.some((name) => existsSync(join(dir, name)))) return dir
   }
   return cwd
 }

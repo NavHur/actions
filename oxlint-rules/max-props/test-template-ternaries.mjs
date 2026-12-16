@@ -134,13 +134,13 @@ function checkOverrideGlobs(extension, run, jsPlugins, rules) {
 }
 
 // Without --native-config, a nested .oxlintrc.json governs the files under it, as in oxlint.
-function checkNestedConfig(extension, oxlint, jsPlugins, rules) {
-  const project = join(scratch, `project-${extension}`)
+function checkNestedConfig(extension, oxlint, jsPlugins, rules, configName = '.oxlintrc.json') {
+  const project = join(scratch, `project-${extension}-${configName}`)
   mkdirSync(join(project, 'src'), { recursive: true })
   mkdirSync(join(project, 'lib'), { recursive: true })
   symlinkSync(join(here, 'node_modules'), join(project, 'node_modules'))
   writeFileSync(join(project, '.oxlintrc.json'), '{}')
-  writeFileSync(join(project, 'src', '.oxlintrc.json'), JSON.stringify({ jsPlugins, rules }))
+  writeFileSync(join(project, 'src', configName), JSON.stringify({ jsPlugins, rules }))
   const nested = join(project, 'src', `App.${extension}`)
   const plain = join(project, 'lib', `App.${extension}`)
   for (const path of [nested, plain]) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
@@ -205,6 +205,7 @@ function checkTemplateTernariesAcrossFunctions(extension) {
   const { jsPlugins, rules } = rule({ acrossFunctions: true })
   checkOverrideGlobs(extension, { oxlint, config, command, options }, jsPlugins, rules)
   checkNestedConfig(extension, oxlint, jsPlugins, rules)
+  checkNestedConfig(extension, oxlint, jsPlugins, rules, '.oxlintrc.jsonc')
   const scoped = {
     jsPlugins,
     overrides: [
