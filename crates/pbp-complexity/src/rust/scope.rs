@@ -1,10 +1,13 @@
 //! Which function a call names: the local bindings in scope inside each function body, and the forms that
 //! reach the function itself.
 
+mod imports;
+
+use imports::imports;
 use std::collections::{HashMap, HashSet};
 use syn::ext::IdentExt;
 use syn::visit::{self, Visit};
-use syn::{Expr, Fields, Item, Pat, PatIdent, UseTree};
+use syn::{Expr, Fields, Item, Pat, PatIdent};
 
 /// The function a frame scores, as calls can reach it.
 pub enum Own {
@@ -571,35 +574,6 @@ fn item_names(item: &Item, names: &mut Vec<String>) {
         }
         _ => {}
     }
-}
-
-fn imports(tree: &UseTree, path: &mut Vec<String>, bind: &mut impl FnMut(&[String], String)) {
-    match tree {
-        UseTree::Path(p) => {
-            path.push(p.ident.unraw().to_string());
-            imports(&p.tree, path, bind);
-            path.pop();
-        }
-        UseTree::Group(g) => {
-            for child in &g.items {
-                imports(child, path, bind)
-            }
-        }
-        UseTree::Name(n) if n.ident != "self" => bind_leaf(path, &n.ident, &n.ident, bind),
-        UseTree::Rename(r) => bind_leaf(path, &r.ident, &r.rename, bind),
-        _ => {}
-    }
-}
-
-fn bind_leaf(
-    path: &mut Vec<String>,
-    id: &syn::Ident,
-    name: &syn::Ident,
-    bind: &mut impl FnMut(&[String], String),
-) {
-    path.push(id.unraw().to_string());
-    bind(path, name.unraw().to_string());
-    path.pop();
 }
 
 /// The names a pattern binds.
