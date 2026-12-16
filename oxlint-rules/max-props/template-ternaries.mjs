@@ -101,7 +101,7 @@ function overridePattern(glob) {
       default: return literalOrClass(token)
     }
   }
-  const source = byteString(glob).replace(/\\.|\[!?.[^\]]*\]|(?<![^/])\*\*(?:\/|$)|./gs, translate)
+  const source = byteString(glob).replace(/\\.|\[[!^]?.[^\]]*\]|(?<![^/])\*\*(?:\/|$)|./gs, translate)
   return new RegExp(`^${source}$`, 'su')
 }
 

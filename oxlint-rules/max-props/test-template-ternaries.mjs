@@ -101,6 +101,7 @@ function checkOverrideGlobs(extension, config, command, options, jsPlugins, rule
     ['**/[[]id[]]', 'id', '[id]'],
     ['**/App[]a]', 'Appb', 'App]'],
     ['**/App[]a]', 'Appb', 'Appa'],
+    ['**/App[^]]', 'App]', 'Appa'],
     ['App?', 'Appé', 'Appb'],
     ['App??', 'Appb', 'Appé'],
     ['App[!a]', 'Appé', 'Appb'],
