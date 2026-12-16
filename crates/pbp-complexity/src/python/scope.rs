@@ -13,6 +13,7 @@ use ruff_python_ast::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Module,
+    TypeParameters,
     Function,
     Class,
     Comprehension,
@@ -28,7 +29,21 @@ pub struct Scope {
 /// The scope that binds a name: an index into `Scopes`, valid while that scope is open.
 pub type Binding = usize;
 
+#[derive(Clone)]
+pub struct BoundName {
+    pub name: String,
+    pub binding: Binding,
+}
+
 impl Scope {
+    pub fn type_parameters(params: &ruff_python_ast::TypeParams) -> Self {
+        let mut names = Names::default();
+        for param in params.iter() {
+            names.bind(param.name());
+        }
+        Scope::new(Kind::TypeParameters, names)
+    }
+
     fn new(kind: Kind, names: Names) -> Self {
         Scope {
             kind,
@@ -110,6 +125,13 @@ fn is_static(function: &StmtFunctionDef) -> bool {
 pub struct Scopes(Vec<Scope>);
 
 impl Scopes {
+    pub fn bound_name(&self, name: &str) -> BoundName {
+        BoundName {
+            name: name.to_owned(),
+            binding: self.resolve(name),
+        }
+    }
+
     pub fn new() -> Self {
         Scopes(vec![Scope::new(Kind::Module, Names::default())])
     }
@@ -151,6 +173,11 @@ struct Names {
     comprehensions: usize,
 }
 
+enum ImportKind {
+    Import,
+    From,
+}
+
 impl Names {
     fn bind(&mut self, name: &str) {
         self.locals.insert(name.to_owned());
@@ -172,18 +199,16 @@ impl Names {
         for element in elements {
             self.visit_expr(element);
         }
-        self.clause(first, false);
+        self.clause(first);
         for generator in rest {
-            self.clause(generator, true);
+            self.visit_expr(&generator.iter);
+            self.clause(generator);
         }
         self.comprehensions -= 1;
     }
 
-    fn clause(&mut self, generator: &Comprehension, with_iterable: bool) {
+    fn clause(&mut self, generator: &Comprehension) {
         self.visit_expr(&generator.target);
-        if with_iterable {
-            self.visit_expr(&generator.iter);
-        }
         for condition in &generator.ifs {
             self.visit_expr(condition);
         }
@@ -218,11 +243,13 @@ impl Names {
     }
 
     /// `import a.b` binds `a`; `as` binds its name; `from m import *` binds nothing we can see.
-    fn imports(&mut self, names: &[Alias], dotted: bool) {
+    fn imports(&mut self, names: &[Alias], kind: ImportKind) {
         for alias in names {
             let bound = match &alias.asname {
                 Some(asname) => asname.as_str(),
-                None if dotted => alias.name.split('.').next().unwrap_or_default(),
+                None if matches!(kind, ImportKind::Import) => {
+                    alias.name.split('.').next().unwrap_or_default()
+                }
                 None => alias.name.as_str(),
             };
             if bound != "*" {
@@ -265,8 +292,8 @@ impl<'a> Visitor<'a> for Names {
                 self.nonlocals
                     .extend(nonlocal.names.iter().map(ToString::to_string));
             }
-            Stmt::Import(import) => self.imports(&import.names, true),
-            Stmt::ImportFrom(import) => self.imports(&import.names, false),
+            Stmt::Import(import) => self.imports(&import.names, ImportKind::Import),
+            Stmt::ImportFrom(import) => self.imports(&import.names, ImportKind::From),
             _ => visitor::walk_stmt(self, stmt),
         }
     }

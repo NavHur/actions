@@ -414,3 +414,24 @@ def first(items):
         named(&[("leaks", 1, Some(1), 2), ("first", 4, Some(1), 2)])
     );
 }
+
+#[test]
+fn lambda_bindings_and_type_parameters() {
+    let source = "f: object = lambda: f()
+a = b = lambda: b()
+(w := lambda: w())
+def h[h](): h()
+class C[C]:
+    def m(self): C.m(self)
+";
+    assert_eq!(
+        score(source.as_ref()).unwrap(),
+        [
+            row("<lambda>", (1, 1), Some(1), 1),
+            row("<lambda>", (2, 2), Some(1), 1),
+            row("<lambda>", (3, 3), Some(1), 1),
+            row("h", (4, 4), Some(0), 1),
+            row("C.m", (6, 6), Some(0), 1)
+        ]
+    );
+}

@@ -10,8 +10,8 @@ use ruff_python_ast::{
 };
 use ruff_text_size::{Ranged, TextSize};
 
-use super::recursion::{Method, Own};
-use super::scope::{Binding, Scope, Scopes};
+use super::recursion::{Identity, Method, Own};
+use super::scope::{BoundName, Scope, Scopes};
 use super::source::Lines;
 use crate::scorer::{Function, Scorer, operator_runs};
 
@@ -35,7 +35,7 @@ pub struct Analyzer<'a> {
     tokens: &'a Tokens,
     scorer: Scorer,
     /// Each open class: its name and the scope binding it, innermost last.
-    classes: Vec<(String, Binding)>,
+    classes: Vec<BoundName>,
     scopes: Scopes,
     frames: Vec<Own>,
 }
@@ -122,13 +122,7 @@ impl<'a> Analyzer<'a> {
             }
             Stmt::Assign(node) => {
                 self.exprs(&node.targets);
-                match (&node.targets[..], &*node.value) {
-                    ([Expr::Name(target)], Expr::Lambda(lambda)) => {
-                        let binding = self.scopes.resolve(&target.id);
-                        self.lambda(lambda, Some((target.id.to_string(), binding)));
-                    }
-                    _ => self.expr(&node.value),
-                }
+                self.assignment(&node.targets, &node.value);
             }
             Stmt::AugAssign(node) => {
                 self.expr(&node.target);
@@ -137,7 +131,9 @@ impl<'a> Analyzer<'a> {
             Stmt::AnnAssign(node) => {
                 self.expr(&node.target);
                 self.expr(&node.annotation);
-                self.optional(node.value.as_deref());
+                if let Some(value) = &node.value {
+                    self.assignment(std::slice::from_ref(&*node.target), value);
+                }
             }
             Stmt::Raise(node) => {
                 self.optional(node.exc.as_deref());
@@ -177,11 +173,16 @@ impl<'a> Analyzer<'a> {
                 self.expr(&keyword.value);
             }
         }
-        let binding = self.scopes.resolve(&class.name);
-        self.classes.push((class.name.to_string(), binding));
+        self.classes.push(self.scopes.bound_name(&class.name));
+        if let Some(params) = &class.type_params {
+            self.scopes.push(Scope::type_parameters(params));
+        }
         self.scopes.push(Scope::class(&class.body));
         self.body(&class.body);
         self.scopes.pop();
+        if class.type_params.is_some() {
+            self.scopes.pop();
+        }
         self.classes.pop();
     }
 
@@ -201,7 +202,11 @@ impl<'a> Analyzer<'a> {
         let in_class = !self.classes.is_empty() && !self.scorer.active();
         let short = function.name.as_str();
         let name = if in_class {
-            let classes: Vec<&str> = self.classes.iter().map(|(name, _)| name.as_str()).collect();
+            let classes: Vec<&str> = self
+                .classes
+                .iter()
+                .map(|class| class.name.as_str())
+                .collect();
             format!("{}.{short}", classes.join("."))
         } else {
             short.to_owned()
@@ -209,31 +214,39 @@ impl<'a> Analyzer<'a> {
         let line = self.lines.line(self.def_start(function));
         let end_line = self.lines.line(function.end());
         self.scorer.function(name, line, end_line);
-        let binding = self.scopes.resolve(short);
+        self.function_body(function);
+        self.scorer.end_function();
+    }
+
+    fn function_body(&mut self, function: &'a StmtFunctionDef) {
+        let short = function.name.as_str();
         let is_method = self.scopes.innermost().is_class();
         let (scope, receiver) = Scope::function(function);
-        let method = is_method.then(|| Method {
-            name: short.to_owned(),
-            receiver,
-            class: self
-                .classes
-                .last()
-                .expect("a method's class is open")
-                .clone(),
-            constructor: matches!(short, "__init__" | "__new__"),
-        });
+        let identity = if is_method {
+            Identity::Method(Method {
+                name: short.to_owned(),
+                receiver,
+                class: self
+                    .classes
+                    .last()
+                    .expect("a method's class is open")
+                    .clone(),
+                constructor: matches!(short, "__init__" | "__new__"),
+            })
+        } else {
+            Identity::Named(vec![self.scopes.bound_name(short)])
+        };
+        if let Some(params) = &function.type_params {
+            self.scopes.push(Scope::type_parameters(params));
+        }
         let scope = self.scopes.push(scope);
-        // A method's name is bound in its class, which no call inside a function can see.
-        let name = (!is_method).then(|| (short.to_owned(), binding));
-        self.frames.push(Own {
-            scope,
-            name,
-            method,
-        });
+        self.frames.push(Own { scope, identity });
         self.body(&function.body);
         self.frames.pop();
         self.scopes.pop();
-        self.scorer.end_function();
+        if function.type_params.is_some() {
+            self.scopes.pop();
+        }
     }
 
     /// CPython numbers a function by its `def` (or `async`), not its first decorator.
@@ -248,18 +261,32 @@ impl<'a> Analyzer<'a> {
             .map_or(function.start(), Ranged::start)
     }
 
-    /// A lambda; `name` is the variable and scope a `name = lambda` assignment binds it to.
-    fn lambda(&mut self, lambda: &'a ExprLambda, name: Option<(String, Binding)>) {
+    fn assignment(&mut self, targets: &[Expr], value: &'a Expr) {
+        let Expr::Lambda(lambda) = value else {
+            return self.expr(value);
+        };
+        let names: Vec<_> = targets
+            .iter()
+            .filter_map(|target| match target {
+                Expr::Name(name) => Some(self.scopes.bound_name(&name.id)),
+                _ => None,
+            })
+            .collect();
+        let identity = if names.is_empty() {
+            Identity::Anonymous
+        } else {
+            Identity::Named(names)
+        };
+        self.lambda(lambda, identity);
+    }
+
+    fn lambda(&mut self, lambda: &'a ExprLambda, identity: Identity) {
         let line = self.lines.line(lambda.start());
         let end_line = self.lines.line(lambda.end());
         self.scorer.function("<lambda>".to_owned(), line, end_line);
         let scope = Scope::lambda(lambda.parameters.as_deref(), &lambda.body);
         let scope = self.scopes.push(scope);
-        self.frames.push(Own {
-            scope,
-            name,
-            method: None,
-        });
+        self.frames.push(Own { scope, identity });
         self.expr(&lambda.body);
         self.frames.pop();
         self.scopes.pop();
@@ -415,7 +442,7 @@ impl<'a> Analyzer<'a> {
     fn expr(&mut self, expression: &'a Expr) {
         match expression {
             Expr::BoolOp(node) => self.bool_op(node, false),
-            Expr::Lambda(node) => self.lambda(node, None),
+            Expr::Lambda(node) => self.lambda(node, Identity::Anonymous),
             Expr::If(node) => self.if_exp(node),
             Expr::Call(node) => self.call(node),
             Expr::ListComp(node) => self.comprehension(&[&node.elt], &node.generators),
@@ -437,7 +464,7 @@ impl<'a> Analyzer<'a> {
         match expression {
             Expr::Named(node) => {
                 self.expr(&node.target);
-                self.expr(&node.value);
+                self.assignment(std::slice::from_ref(&*node.target), &node.value);
             }
             Expr::BinOp(node) => {
                 self.expr(&node.left);
