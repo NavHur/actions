@@ -220,17 +220,26 @@ function nativeDiagnostics(files, oxlint, config, usedDirectives, rule) {
   )
   const changed =
     diagnostics.length !== original.length || diagnostics.some((d, i) => d !== original[i])
-  const failed = changed ? warningGate(run, diagnostics) : result.status !== 0
+  const failed = changed ? warningGate(diagnostics, oxlint, config) : result.status !== 0
   return { diagnostics, failed }
 }
 
-function warningGate(run, diagnostics) {
+// The configuration oxlint applies in this directory, or from `config` when one is named.
+function effectiveConfig(oxlint, config) {
+  const args = config ? ['-c', config] : []
+  const result = spawnSync(oxlint, [...args, '--print-config'], {
+    encoding: 'utf8',
+    maxBuffer: CHILD_OUTPUT_LIMIT_BYTES,
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0)
+    throw new Error(`Cannot read effective oxlint config: ${result.stdout}\n${result.stderr}`)
+  return JSON.parse(result.stdout)
+}
+
+function warningGate(diagnostics, oxlint, config) {
   if (diagnostics.some(({ severity }) => severity === 'error')) return true
-  const config = run(['--print-config'])
-  if (config.error) throw config.error
-  if (config.status !== 0)
-    throw new Error(`Cannot read effective oxlint config: ${config.stdout}\n${config.stderr}`)
-  const { denyWarnings, maxWarnings } = JSON.parse(config.stdout).options ?? {}
+  const { denyWarnings, maxWarnings } = effectiveConfig(oxlint, config).options ?? {}
   const warnings = diagnostics.filter(({ severity }) => severity === 'warning').length
   return (denyWarnings && warnings > 0) || warnings > (maxWarnings ?? Infinity)
 }
