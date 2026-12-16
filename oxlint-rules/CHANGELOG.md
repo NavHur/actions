@@ -43,6 +43,6 @@ Changed rules:
 - The max-props tables now include every case the consuming repositories
   pinned in their local copies, with this package's result for each one.
 
-The package has no runtime dependencies: the rules no longer import
-`@oxlint/plugins`, whose wrappers returned their argument unchanged. It is
-tested on Oxlint 1.94.0.
+The package has no runtime dependencies: the vendored anti-slop rules
+drop upstream's `@oxlint/plugins` wrappers, which returned their argument
+unchanged. It is tested on Oxlint 1.94.0.
