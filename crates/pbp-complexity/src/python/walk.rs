@@ -375,14 +375,23 @@ impl<'a> Analyzer<'a> {
             self.scorer.decision(1 + ifs);
             self.scorer.fundamental(usize::from(index > 0) + ifs);
         }
+        self.scopes.push(Scope::comprehension(generators));
         for head in heads {
             self.expr(head);
         }
-        for generator in generators {
+        for (index, generator) in generators.iter().enumerate() {
             self.expr(&generator.target);
-            self.expr(&generator.iter);
+            if index == 0 {
+                // The first iterable is evaluated in the enclosing scope.
+                let scope = self.scopes.pop();
+                self.expr(&generator.iter);
+                self.scopes.push(scope);
+            } else {
+                self.expr(&generator.iter);
+            }
             self.exprs(&generator.ifs);
         }
+        self.scopes.pop();
     }
 
     fn interpolations(&mut self, elements: &'a InterpolatedStringElements) {

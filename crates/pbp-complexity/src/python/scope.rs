@@ -1,13 +1,13 @@
 //! Python's name resolution, enough to tell which binding a call's name reaches: a name bound anywhere in a
-//! function is local to all of it unless declared `global` or `nonlocal`, and code in a function never sees
-//! the scope of a class around it. ceiling: a comprehension's variables count as the enclosing function's.
+//! function is local to all of it unless declared `global` or `nonlocal`, comprehensions have their own
+//! scope, and code in a function never sees the scope of a class around it.
 
 use std::collections::HashSet;
 
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{
-    Alias, ExceptHandler, Expr, ExprContext, ExprName, ExprNamed, Parameters, Pattern, Stmt,
-    StmtClassDef, StmtFunctionDef,
+    Alias, Comprehension, ExceptHandler, Expr, ExprContext, ExprDictComp, ExprName, ExprNamed,
+    Parameters, Pattern, Stmt, StmtClassDef, StmtFunctionDef,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,6 +15,7 @@ enum Kind {
     Module,
     Function,
     Class,
+    Comprehension,
 }
 
 pub struct Scope {
@@ -57,6 +58,15 @@ impl Scope {
         let mut names = Names::default();
         names.visit_body(body);
         Scope::new(Kind::Class, names)
+    }
+
+    /// The scope of a comprehension: the names its `for` clauses bind.
+    pub fn comprehension(generators: &[Comprehension]) -> Self {
+        let mut names = Names::default();
+        for generator in generators {
+            names.visit_expr(&generator.target);
+        }
+        Scope::new(Kind::Comprehension, names)
     }
 
     pub fn is_class(&self) -> bool {
@@ -114,6 +124,8 @@ struct Names {
     locals: HashSet<String>,
     globals: HashSet<String>,
     nonlocals: HashSet<String>,
+    /// Inside a comprehension, whose targets are its own but whose `:=` targets are ours.
+    comprehensions: usize,
 }
 
 impl Names {
@@ -124,6 +136,33 @@ impl Names {
     fn parameters(&mut self, parameters: &Parameters) {
         for parameter in parameters.iter() {
             self.bind(parameter.name());
+        }
+    }
+
+    fn comprehension(&mut self, elements: &[&Expr], generators: &[Comprehension]) {
+        let Some((first, rest)) = generators.split_first() else {
+            return;
+        };
+        // The first iterable is evaluated in the enclosing scope.
+        self.visit_expr(&first.iter);
+        self.comprehensions += 1;
+        for element in elements {
+            self.visit_expr(element);
+        }
+        self.clause(first, false);
+        for generator in rest {
+            self.clause(generator, true);
+        }
+        self.comprehensions -= 1;
+    }
+
+    fn clause(&mut self, generator: &Comprehension, with_iterable: bool) {
+        self.visit_expr(&generator.target);
+        if with_iterable {
+            self.visit_expr(&generator.iter);
+        }
+        for condition in &generator.ifs {
+            self.visit_expr(condition);
         }
     }
 
@@ -171,17 +210,23 @@ impl Names {
 
     fn name(&mut self, name: &ExprName) {
         let binds = matches!(name.ctx, ExprContext::Store | ExprContext::Del);
-        if binds {
+        if binds && self.comprehensions == 0 {
             self.bind(&name.id);
         }
     }
 
-    /// `target := value`.
+    /// `target := value` binds in the enclosing function even inside a comprehension.
     fn walrus(&mut self, named: &ExprNamed) {
         if let Expr::Name(target) = &*named.target {
             self.bind(&target.id);
         }
         self.visit_expr(&named.value);
+    }
+
+    fn dict_comprehension(&mut self, node: &ExprDictComp) {
+        let key = node.key.as_deref();
+        let elements: Vec<&Expr> = key.into_iter().chain([&*node.value]).collect();
+        self.comprehension(&elements, &node.generators);
     }
 }
 
@@ -212,6 +257,10 @@ impl<'a> Visitor<'a> for Names {
                     self.defaults(parameters);
                 }
             }
+            Expr::ListComp(node) => self.comprehension(&[&node.elt], &node.generators),
+            Expr::SetComp(node) => self.comprehension(&[&node.elt], &node.generators),
+            Expr::Generator(node) => self.comprehension(&[&node.elt], &node.generators),
+            Expr::DictComp(node) => self.dict_comprehension(node),
             _ => visitor::walk_expr(self, expr),
         }
     }

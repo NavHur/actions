@@ -345,3 +345,19 @@ shadow = lambda shadow: shadow()
         ])
     );
 }
+
+#[test]
+fn comprehension_variables_stay_in_the_comprehension() {
+    // A comprehension's variable shadows nothing outside it, and its first iterable runs outside it.
+    let source = "\
+def leaks(items):
+    [leaks for leaks in items]
+    leaks()
+def first(items):
+    return [first for first in first(items)]
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[("leaks", 1, Some(1), 2), ("first", 4, Some(1), 2)])
+    );
+}
