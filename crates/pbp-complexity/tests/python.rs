@@ -507,3 +507,20 @@ def p():
         ])
     );
 }
+
+#[test]
+fn class_branches_share_only_incoming_bindings() {
+    let source = "def p(flag):
+    class C:
+        if flag: p = None
+        else: p()
+def q(flag):
+    class C:
+        if flag: q = None
+        q()
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[("p", 1, Some(3), 2), ("q", 5, Some(1), 2)])
+    );
+}

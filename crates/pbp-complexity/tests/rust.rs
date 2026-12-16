@@ -377,3 +377,27 @@ fn method_type_parameter_shadows_owner() {
         expected(&[("A::m", 1, Some(0), 1)])
     );
 }
+
+#[test]
+fn local_imports_and_type_aliases_preserve_identity() {
+    let source = "struct A {}
+fn helper(){}
+impl A {
+fn n(){use crate::helper as A; A(); A::n()}
+fn r(){use crate::A; A::r()}
+fn q(){type A = crate::A; A::q()}
+fn s(){use elsewhere::A; A::s()}
+}
+fn f(){type Callback=fn();let a=f as Callback;a()}";
+    assert_eq!(
+        scores(&analyze("aliases", source)),
+        expected(&[
+            ("helper", 2, Some(0), 1),
+            ("A::n", 4, Some(1), 1),
+            ("A::r", 5, Some(1), 1),
+            ("A::q", 6, Some(1), 1),
+            ("A::s", 7, Some(0), 1),
+            ("f", 9, Some(1), 1)
+        ])
+    );
+}

@@ -49,13 +49,17 @@ pub fn analyze(source: &str) -> Result<Vec<Function>, String> {
             start.column + 1
         )
     })?;
-    let mut walker = Walker::default();
+    let mut walker = Walker {
+        file: scope::FileItems::new(&file.items),
+        ..Walker::default()
+    };
     walker.visit_file(&file);
     Ok(walker.scorer.functions)
 }
 
 #[derive(Default)]
 struct Walker {
+    file: scope::FileItems,
     in_block: bool,
     scorer: Scorer,
     /// The `impl` or `trait` whose methods are being walked, innermost last.
@@ -269,7 +273,9 @@ impl Walker {
 impl<'ast> Visit<'ast> for Walker {
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         let outer = std::mem::take(&mut self.in_block);
+        self.file.module.push(node.ident.unraw().to_string());
         visit::visit_item_mod(self, node);
+        self.file.module.pop();
         self.in_block = outer;
     }
 
@@ -364,10 +370,13 @@ impl<'ast> Visit<'ast> for Walker {
     fn visit_block(&mut self, node: &'ast Block) {
         self.scoped(|walker| {
             if let Some(frame) = walker.frames.last_mut() {
-                frame.bind_items(node.stmts.iter().filter_map(|stmt| match stmt {
-                    Stmt::Item(item) => Some(item),
-                    _ => None,
-                }));
+                frame.bind_items(
+                    &walker.file,
+                    node.stmts.iter().filter_map(|stmt| match stmt {
+                        Stmt::Item(item) => Some(item),
+                        _ => None,
+                    }),
+                );
             }
             let outer = std::mem::replace(&mut walker.in_block, true);
             visit::visit_block(walker, node);

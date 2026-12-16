@@ -131,6 +131,10 @@ impl Scopes {
         }
     }
 
+    pub fn class_bindings(&mut self) -> Option<&mut HashSet<String>> {
+        Some(&mut self.class_values()?.locals)
+    }
+
     pub fn finish_statement(&mut self, statement: &Stmt) {
         let Some(values) = self.class_values() else {
             return;

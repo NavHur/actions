@@ -319,7 +319,11 @@ impl<'a> Analyzer<'a> {
         }
         self.scorer.decision(1);
         self.expr(node.test);
+        let incoming = self.scopes.class_bindings().cloned();
         self.nested_body(node.body);
+        let taken = incoming
+            .zip(self.scopes.class_bindings())
+            .map(|(names, visible)| std::mem::replace(visible, names));
         match or_else(node.clauses) {
             OrElse::Empty => {}
             OrElse::If(elif) if self.lines.is_elif(elif.start) => self.if_stmt(&elif, true),
@@ -333,6 +337,9 @@ impl<'a> Analyzer<'a> {
                 self.scorer.fundamental(1);
                 self.nested_body(body);
             }
+        }
+        if let Some((names, visible)) = taken.zip(self.scopes.class_bindings()) {
+            visible.extend(names);
         }
     }
 
