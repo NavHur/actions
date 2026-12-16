@@ -73,8 +73,12 @@ export function acrossFunctionsOption({ rules = {} }) {
   )
 }
 
+// Oxlint matches one UTF-8 byte per wildcard or class member.
+const byteString = (value) => Buffer.from(value).toString('latin1')
+
 function literalOrClass(token) {
-  if (token.length > 1 && token.startsWith('[')) return token.replace(/^\[!/, '[^')
+  if (token.length > 1 && token.startsWith('['))
+    return token.replace(/^\[!/, '[^').replace(/^(\[\^?)\]/, '$1\\]')
   return token.replace(/^\\/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
@@ -97,7 +101,7 @@ function overridePattern(glob) {
       default: return literalOrClass(token)
     }
   }
-  const source = glob.replace(/\\.|\[!?\]?[^\]]+\]|(?<![^/])\*\*(?:\/|$)|./gs, translate)
+  const source = byteString(glob).replace(/\\.|\[!?.[^\]]*\]|(?<![^/])\*\*(?:\/|$)|./gs, translate)
   return new RegExp(`^${source}$`, 'su')
 }
 
@@ -106,7 +110,7 @@ function templateOptions(oxlint, config) {
   const { rules, overrides = [] } = effectiveConfig(oxlint, config)
   const patterns = overrides.map(({ files, rules }) => ({ files: files.map(overridePattern), rules }))
   return (file) => {
-    const path = relative(root, file)
+    const path = byteString(relative(root, file))
     const effective = { ...rules }
     for (const override of patterns) {
       if (override.files.some((glob) => glob.test(path)))

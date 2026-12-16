@@ -98,6 +98,12 @@ function checkScriptOverride(oxlint, config, glob, extension, files, inside) {
 function checkOverrideGlobs(extension, config, command, options, jsPlugins, rules) {
   for (const dir of ['group', '(group)', 'App', '(foo|bar)', 'bar)']) mkdirSync(join(scratch, dir), { recursive: true })
   for (const [glob, excluded, included] of [
+    ['**/[[]id[]]', 'id', '[id]'],
+    ['**/App[]a]', 'Appb', 'App]'],
+    ['**/App[]a]', 'Appb', 'Appa'],
+    ['App?', 'Appé', 'Appb'],
+    ['App??', 'Appb', 'Appé'],
+    ['App[!a]', 'Appé', 'Appb'],
     ['App[.-9]', 'App!', 'App1'],
     ['**/App[!a]', 'Appa', 'Appb'],
     ['**/App[!a]B', 'AppaB', 'App/B'],
