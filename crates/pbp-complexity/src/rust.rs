@@ -13,7 +13,10 @@
 //! - `break` and `continue` to a label are +1 flat.
 //! - Closures and `fn` items inside a body are nested functions: cognitive folds into the enclosing one,
 //!   cyclomatic is their own.
-//! - Recursion: a call to the function's own name, or a method calling itself through `self.` or `Self::`.
+//! - Recursion: a call that resolves to the function itself, counted once per function. A free function's
+//!   name reaches it unless a parameter, `let`, pattern, or block item shadows it, and so does an immutable
+//!   `let` alias of it or `self::name` from its module; a method reaches itself through `self.`, `Self::`,
+//!   or its `impl`'s type. ceiling: a `use` that shadows the type inside the body is not tracked.
 //! - Names: `name` for a free function, `Type::name` for an `impl` or `trait` method, `<closure>`.
 //!
 //! ceiling: a macro's arguments are scored only when they parse as comma-separated expressions (`vec!`,
@@ -25,9 +28,9 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Arm, BinOp, Block, Expr, ExprBinary, ExprCall, ExprClosure, ExprForLoop, ExprIf, ExprLoop,
-    ExprMatch, ExprMethodCall, ExprWhile, ImplItemFn, ItemFn, ItemImpl, ItemTrait, Local, Macro,
-    Pat, Signature, Token, TraitItemFn, Type,
+    Arm, BinOp, Block, Expr, ExprBinary, ExprCall, ExprClosure, ExprForLoop, ExprIf, ExprLet,
+    ExprLoop, ExprMatch, ExprMethodCall, ExprWhile, FnArg, ImplItemFn, ItemFn, ItemImpl, ItemTrait,
+    Local, Macro, Pat, Signature, Stmt, Token, TraitItemFn, Type,
 };
 
 use crate::scorer::{Function, Scorer, operator_runs};
@@ -55,7 +58,7 @@ struct Walker {
     scorer: Scorer,
     /// The `impl` or `trait` whose methods are being walked, innermost last.
     owners: Vec<String>,
-    /// The functions being walked, innermost last.
+    /// The functions being walked, innermost last, with the bindings their bodies have opened so far.
     frames: Vec<Frame>,
 }
 
@@ -124,7 +127,13 @@ impl Walker {
         let first = line(signature.fn_token.span);
         let last = end_line(block.brace_token.span.close());
         self.scorer.function(name, first, last, Vec::new());
-        self.frames.push(Frame::new(own));
+        let mut frame = Frame::new(own);
+        for input in &signature.inputs {
+            if let FnArg::Typed(typed) = input {
+                frame.bind_pattern(&typed.pat);
+            }
+        }
+        self.frames.push(frame);
         self.visit_block(block);
         self.frames.pop();
         self.scorer.end_function();
@@ -136,6 +145,23 @@ impl Walker {
         let name = format!("{owner}::{short}");
         let own = Own::Method { name: short, owner };
         self.function(signature, block, name, own);
+    }
+
+    /// Run `body` inside a block scope of the innermost function, if any.
+    fn scoped(&mut self, body: impl FnOnce(&mut Self)) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.open();
+        }
+        body(self);
+        if let Some(frame) = self.frames.last_mut() {
+            frame.close();
+        }
+    }
+
+    fn bind_pattern(&mut self, pat: &Pat) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.bind_pattern(pat);
+        }
     }
 
     fn nested(&mut self, body: impl FnOnce(&mut Self)) {
@@ -157,8 +183,10 @@ impl Walker {
 
     fn if_rest(&mut self, node: &ExprIf) {
         self.scorer.decision(1);
-        self.visit_expr(&node.cond);
-        self.nested(|walker| walker.visit_block(&node.then_branch));
+        self.scoped(|walker| {
+            walker.visit_expr(&node.cond);
+            walker.nested(|walker| walker.visit_block(&node.then_branch));
+        });
         match node.else_branch.as_ref().map(|(_, branch)| &**branch) {
             Some(Expr::If(next)) => self.else_if(next),
             Some(branch) => {
@@ -182,22 +210,31 @@ impl Walker {
         if !is_catch_all(&arm.pat) || arm.guard.is_some() {
             self.scorer.decision(1);
         }
-        if let Some((_, guard)) = &arm.guard {
-            self.scorer.fundamental(1);
-            self.scorer.decision(1);
-            self.visit_expr(guard);
-        }
-        self.nested(|walker| walker.visit_expr(&arm.body));
+        self.scoped(|walker| {
+            walker.bind_pattern(&arm.pat);
+            if let Some((_, guard)) = &arm.guard {
+                walker.scorer.fundamental(1);
+                walker.scorer.decision(1);
+                walker.visit_expr(guard);
+            }
+            walker.nested(|walker| walker.visit_expr(&arm.body));
+        });
     }
 
-    /// `for`, `while`, `loop`, and `let ... else`: structural, one decision, a nested body.
-    fn branch(&mut self, head: Option<&Expr>, body: &Block) {
+    /// `for`, `while`, `loop`, and `let ... else`: structural, one decision, a nested body. A `for` loop's
+    /// `pat` is bound in the body only.
+    fn branch(&mut self, head: Option<&Expr>, pat: Option<&Pat>, body: &Block) {
         self.scorer.structural();
         self.scorer.decision(1);
-        if let Some(head) = head {
-            self.visit_expr(head);
-        }
-        self.nested(|walker| walker.visit_block(body));
+        self.scoped(|walker| {
+            if let Some(head) = head {
+                walker.visit_expr(head);
+            }
+            if let Some(pat) = pat {
+                walker.bind_pattern(pat);
+            }
+            walker.nested(|walker| walker.visit_block(body));
+        });
     }
 
     fn boolean_chain(&mut self, node: &ExprBinary) {
@@ -230,7 +267,11 @@ impl Walker {
 impl<'ast> Visit<'ast> for Walker {
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
         let name = node.sig.ident.to_string();
-        let own = Own::Function { name: name.clone() };
+        let in_module = self.frames.is_empty();
+        let own = Own::Function {
+            name: name.clone(),
+            in_module,
+        };
         self.function(&node.sig, &node.block, name, own);
     }
 
@@ -260,9 +301,13 @@ impl<'ast> Visit<'ast> for Walker {
         match node {
             Expr::If(node) => self.if_head(node),
             Expr::Match(node) => self.match_expr(node),
-            Expr::ForLoop(ExprForLoop { expr, body, .. }) => self.branch(Some(expr), body),
-            Expr::While(ExprWhile { cond, body, .. }) => self.branch(Some(cond), body),
-            Expr::Loop(ExprLoop { body, .. }) => self.branch(None, body),
+            Expr::ForLoop(ExprForLoop {
+                pat, expr, body, ..
+            }) => {
+                self.branch(Some(expr), Some(pat), body);
+            }
+            Expr::While(ExprWhile { cond, body, .. }) => self.branch(Some(cond), None, body),
+            Expr::Loop(ExprLoop { body, .. }) => self.branch(None, None, body),
             Expr::Binary(binary) if is_boolean(&binary.op) => self.boolean_chain(binary),
             Expr::Closure(node) => self.closure(node),
             _ => visit::visit_expr(self, node),
@@ -301,8 +346,28 @@ impl<'ast> Visit<'ast> for Walker {
         visit::visit_expr_method_call(self, node);
     }
 
+    /// `let` in an `if` or `while` condition: its bindings reach the branch the caller scoped.
+    fn visit_expr_let(&mut self, node: &'ast ExprLet) {
+        self.visit_expr(&node.expr);
+        self.bind_pattern(&node.pat);
+    }
+
+    /// A block's items are in scope across the whole block; each `let` from its statement on.
+    fn visit_block(&mut self, node: &'ast Block) {
+        self.scoped(|walker| {
+            if let Some(frame) = walker.frames.last_mut() {
+                frame.bind_items(node.stmts.iter().filter_map(|stmt| match stmt {
+                    Stmt::Item(item) => Some(item),
+                    _ => None,
+                }));
+            }
+            visit::visit_block(walker, node);
+        });
+    }
+
     fn visit_local(&mut self, node: &'ast Local) {
         let Some(init) = &node.init else {
+            self.bind_pattern(&node.pat);
             return;
         };
         self.visit_expr(&init.expr);
@@ -310,7 +375,11 @@ impl<'ast> Visit<'ast> for Walker {
             let Expr::Block(block) = &**diverge else {
                 unreachable!("syn parses a let-else's else as a block");
             };
-            self.branch(None, &block.block);
+            self.branch(None, None, &block.block);
+        }
+        if let Some(frame) = self.frames.last_mut() {
+            let value = init.diverge.is_none().then_some(&*init.expr);
+            frame.bind_let(&node.pat, value);
         }
     }
 

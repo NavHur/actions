@@ -234,3 +234,101 @@ fn a_file_that_does_not_parse_reports_its_error() {
     let message = report["error"].as_str().expect("an error");
     assert!(message.starts_with("SyntaxError: "), "{message}");
 }
+
+#[test]
+fn recursion_follows_the_binding_a_call_resolves_to() {
+    let source = "\
+fn direct(n: u32) -> u32 { direct(n) }
+fn parameter(parameter: fn()) { parameter() }
+fn local(other: fn()) { let local = other; local() }
+fn block(other: fn()) { { let block = other; block(); } block(); }
+fn later(other: fn()) { later(); let later = other; later(); }
+fn init() -> u8 { let init = init(); init }
+fn item() {
+    fn item() {}
+    item();
+}
+fn hoisted() {
+    hoisted();
+    fn hoisted() {}
+}
+fn pattern(o: Option<fn()>) { if let Some(pattern) = o { pattern() } }
+fn arm(o: Option<fn()>) { match o { Some(arm) => arm(), None => () } }
+fn guard(o: Option<fn()>) { if let Some(guard) = o {} guard(); }
+fn let_else(o: Option<fn()>) { let Some(let_else) = o else { let_else(); return; }; let_else(); }
+fn closure_param() { let _c = |closure_param: u8| closure_param; closure_param(); }
+fn imported() { use other::imported; imported() }
+fn module() { self::module() }
+fn outer() {
+    fn helper() { self::helper() }
+}
+";
+    assert_eq!(
+        scores(&analyze("bindings", source)),
+        expected(&[
+            ("direct", 1, Some(1), 1),
+            ("parameter", 2, Some(0), 1),
+            ("local", 3, Some(0), 1),
+            ("block", 4, Some(1), 1),
+            ("later", 5, Some(1), 1),
+            ("init", 6, Some(1), 1),
+            ("item", 7, Some(0), 1),
+            ("item", 8, None, 1),
+            ("hoisted", 11, Some(0), 1),
+            ("hoisted", 13, None, 1),
+            ("pattern", 15, Some(1), 2),
+            ("arm", 16, Some(1), 3),
+            ("guard", 17, Some(2), 2),
+            ("let_else", 18, Some(2), 2),
+            ("closure_param", 19, Some(1), 1),
+            ("<closure>", 19, None, 1),
+            ("imported", 20, Some(0), 1),
+            ("module", 21, Some(1), 1),
+            ("outer", 22, Some(0), 1),
+            ("helper", 23, None, 1),
+        ])
+    );
+}
+
+#[test]
+fn recursion_follows_immutable_aliases_only() {
+    let source = "\
+fn alias() { let first = alias; let second = first; second() }
+fn mutable(other: fn()) { let mut m = mutable; m = other; m() }
+fn shadowed(other: fn()) { let a = shadowed; { let a = other; a(); } }
+";
+    assert_eq!(
+        scores(&analyze("aliases", source)),
+        expected(&[
+            ("alias", 1, Some(1), 1),
+            ("mutable", 2, Some(0), 1),
+            ("shadowed", 3, Some(0), 1),
+        ])
+    );
+}
+
+#[test]
+fn methods_recurse_through_self_and_their_owner_only() {
+    let source = "\
+struct W;
+impl W {
+    fn walk(&self) { self.walk() }
+    fn assoc() { Self::assoc() }
+    fn owner() { W::owner() }
+    fn bare() { bare() }
+    fn module() { self::module() }
+    fn other(&self, w: &W) { w.other(&W) }
+}
+";
+    assert_eq!(
+        scores(&analyze("methods", source)),
+        expected(&[
+            ("W::walk", 3, Some(1), 1),
+            ("W::assoc", 4, Some(1), 1),
+            ("W::owner", 5, Some(1), 1),
+            ("W::bare", 6, Some(0), 1),
+            ("W::module", 7, Some(0), 1),
+            ("W::other", 8, Some(0), 1),
+        ])
+    );
+}
