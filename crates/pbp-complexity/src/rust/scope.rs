@@ -11,7 +11,7 @@ pub enum Own {
     /// A free `fn`. `in_module` when it sits directly in a module, where `self::name` reaches it.
     Function { name: String, in_module: bool },
     /// An `impl` or `trait` method: `self.name`, `Self::name`, or `Owner::name`.
-    Method { name: String, owner: String },
+    Method { name: String, path: Vec<String> },
     /// A closure: nothing names it.
     Closure,
 }
@@ -73,7 +73,7 @@ impl Frame {
             let block = self.blocks.last_mut().expect("open block");
             let mut names = Vec::new();
             if let Item::Use(i) = item {
-                file.bind_imports(i, &self.own, &mut block.types, &mut names);
+                file.bind_imports(i, &self.own, block);
             } else {
                 file.bind_type(item, &self.own, &mut block.types);
                 item_names(item, &mut names);
@@ -124,8 +124,8 @@ impl Frame {
             (Own::Function { name, in_module }, [module, called]) => {
                 *in_module && module == "self" && called == name
             }
-            (Own::Method { name, owner }, [ty, called]) => {
-                called == name && (ty == "Self" || self.is_owner(ty, owner))
+            (Own::Method { name, path }, [ty, called]) => {
+                called == name && (ty == "Self" || self.is_owner(ty, path))
             }
             _ => false,
         }
@@ -178,21 +178,26 @@ impl Frame {
             .find_map(|block| block.types.get(name))
     }
 
-    fn is_owner(&self, ty: &str, owner: &str) -> bool {
+    fn is_owner(&self, ty: &str, path: &[String]) -> bool {
         self.local_type(ty)
-            .map_or(ty == owner, |kind| matches!(kind, LocalType::Owner))
+            .map_or(path.last().is_some_and(|id| id == ty), |kind| {
+                matches!(kind, LocalType::Owner)
+            })
     }
 
     fn function_pointer(&self, ty: &syn::Type) -> bool {
         match ty {
             syn::Type::BareFn(_) => true,
-            syn::Type::Path(path) if path.qself.is_none() => {
-                path.path.get_ident().is_some_and(|id| {
-                    matches!(
-                        self.local_type(&id.unraw().to_string()),
-                        Some(LocalType::Pointer)
-                    )
-                })
+            syn::Type::Path(path)
+                if path.qself.is_none()
+                    && path.path.leading_colon.is_none()
+                    && path.path.segments.len() == 1 =>
+            {
+                let id = &path.path.segments[0].ident;
+                matches!(
+                    self.local_type(&id.unraw().to_string()),
+                    Some(LocalType::Pointer)
+                )
             }
             _ => false,
         }
@@ -214,9 +219,22 @@ enum LocalType {
 }
 
 #[derive(Default)]
+struct Namespaces {
+    types: bool,
+    values: bool,
+}
+
+pub(super) fn segments(path: &syn::Path) -> Vec<String> {
+    path.segments
+        .iter()
+        .map(|s| s.ident.unraw().to_string())
+        .collect()
+}
+
+#[derive(Default)]
 pub struct FileItems {
     pub module: Vec<String>,
-    declarations: HashMap<Vec<String>, bool>,
+    declarations: HashMap<Vec<String>, Namespaces>,
 }
 
 fn type_ident(item: &Item) -> Option<&syn::Ident> {
@@ -252,66 +270,66 @@ impl FileItems {
     }
 
     fn declare(&mut self, item: &Item) {
-        let (id, is_type) = match item {
-            Item::Fn(i) => (&i.sig.ident, false),
-            Item::Const(i) => (&i.ident, false),
-            Item::Static(i) => (&i.ident, false),
-            _ => {
-                let Some(id) = type_ident(item) else { return };
-                (id, true)
-            }
-        };
-        let mut path = self.module.clone();
-        path.push(id.unraw().to_string());
-        *self.declarations.entry(path).or_default() |= is_type;
-    }
-
-    fn target(&self, path: &[String], own: &Own) -> Option<LocalType> {
-        let (root, rest) = path.split_first()?;
-        let full = match root.as_str() {
-            "crate" => rest.to_vec(),
-            "self" => [self.module.as_slice(), rest].concat(),
-            _ => return Some(LocalType::Other),
-        };
-        match self.declarations.get(&full) {
-            Some(false) => None,
-            Some(true) if self.owner_path(&full, own) => Some(LocalType::Owner),
-            _ => Some(LocalType::Other),
+        if let Some(id) = type_ident(item) {
+            self.entry(id.unraw().to_string()).types = true;
+        }
+        let mut names = Vec::new();
+        item_names(item, &mut names);
+        for name in names {
+            self.entry(name).values = true;
         }
     }
 
-    fn owner_path(&self, path: &[String], own: &Own) -> bool {
-        matches!((path.split_last(),own),(Some((name,module)),Own::Method{owner,..}) if name==owner && module==self.module)
+    fn entry(&mut self, name: String) -> &mut Namespaces {
+        let mut path = self.module.clone();
+        path.push(name);
+        self.declarations.entry(path).or_default()
+    }
+
+    pub(super) fn resolve(&self, path: &[String]) -> Vec<String> {
+        let mut full = self.module.clone();
+        for part in path {
+            match part.as_str() {
+                "crate" => full.clear(),
+                "self" => (),
+                "super" => {
+                    full.pop();
+                }
+                _ => full.push(part.clone()),
+            }
+        }
+        full
+    }
+
+    fn target(&self, full: &[String], own: &Own) -> LocalType {
+        match own {
+            Own::Method { path, .. } if path == full => LocalType::Owner,
+            _ => LocalType::Other,
+        }
     }
 
     fn alias(&self, ty: &syn::Type, own: &Own) -> LocalType {
         match ty {
             syn::Type::BareFn(_) => LocalType::Pointer,
             syn::Type::Path(p) if p.qself.is_none() && p.path.leading_colon.is_none() => {
-                let path: Vec<_> = p
-                    .path
-                    .segments
-                    .iter()
-                    .map(|s| s.ident.unraw().to_string())
-                    .collect();
-                self.target(&path, own).unwrap_or(LocalType::Other)
+                self.target(&self.resolve(&segments(&p.path)), own)
             }
             _ => LocalType::Other,
         }
     }
 
-    fn bind_imports(
-        &self,
-        i: &syn::ItemUse,
-        own: &Own,
-        types: &mut HashMap<String, LocalType>,
-        names: &mut Vec<String>,
-    ) {
+    fn bind_imports(&self, i: &syn::ItemUse, own: &Own, block: &mut Block) {
         imports(&i.tree, &mut vec![], &mut |path, name| {
-            if let Some(kind) = self.target(path, own) {
-                types.insert(name.clone(), kind);
+            let full = self.resolve(path);
+            let declared = self.declarations.get(&full);
+            if declared.is_none_or(|d| d.types) {
+                block.types.insert(name.clone(), self.target(&full, own));
             }
-            names.push(name);
+            if declared.is_none_or(|d| d.values) {
+                let alias = matches!(own, Own::Function {name, in_module:true}
+                    if full.split_last() == Some((name, self.module.as_slice())));
+                block.values.push(Binding { name, alias });
+            }
         });
     }
 

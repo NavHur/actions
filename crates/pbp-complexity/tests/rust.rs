@@ -401,3 +401,29 @@ fn f(){type Callback=fn();let a=f as Callback;a()}";
         ])
     );
 }
+
+#[test]
+fn imports_resolve_in_each_namespace() {
+    let source = "struct A {}
+mod other {pub struct A {}}
+impl A { fn z(){} fn q(){type B=A; B::q()} }
+impl other::A {fn z(){use crate::A; A::z()}}
+fn helper(){}
+mod child {struct X {} impl X {fn m(){use super::helper as X; X::m()}}}
+fn h(){use crate::A as h; h()}
+fn f(){use crate::f as again; again()}
+fn g(x:i32){type Callback<T>=fn(T);let a=g as Callback<i32>;a(x)}";
+    assert_eq!(
+        scores(&analyze("namespaces", source)),
+        expected(&[
+            ("A::z", 3, Some(0), 1),
+            ("A::q", 3, Some(1), 1),
+            ("A::z", 4, Some(0), 1),
+            ("helper", 5, Some(0), 1),
+            ("X::m", 6, Some(1), 1),
+            ("h", 7, Some(1), 1),
+            ("f", 8, Some(1), 1),
+            ("g", 9, Some(1), 1)
+        ])
+    );
+}

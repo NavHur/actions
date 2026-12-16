@@ -63,7 +63,7 @@ struct Walker {
     in_block: bool,
     scorer: Scorer,
     /// The `impl` or `trait` whose methods are being walked, innermost last.
-    owners: Vec<String>,
+    owners: Vec<(String, Vec<String>)>,
     /// The functions being walked, innermost last, with the bindings their bodies have opened so far.
     frames: Vec<Frame>,
 }
@@ -148,11 +148,11 @@ impl Walker {
 
     fn method(&mut self, signature: &Signature, block: &Block) {
         let short = signature.ident.to_string();
-        let owner = self.owners.last().cloned().unwrap_or_default();
+        let (owner, path) = self.owners.last().cloned().unwrap_or_default();
         let name = format!("{owner}::{short}");
         let own = Own::Method {
             name: signature.ident.unraw().to_string(),
-            owner: owner.trim_start_matches("r#").to_owned(),
+            path,
         };
         self.function(signature, block, name, own);
     }
@@ -290,13 +290,20 @@ impl<'ast> Visit<'ast> for Walker {
     }
 
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
-        self.owners.push(type_name(&node.self_ty));
+        let path = match &*node.self_ty {
+            Type::Path(p) => self.file.resolve(&scope::segments(&p.path)),
+            _ => Vec::new(),
+        };
+        self.owners.push((type_name(&node.self_ty), path));
         visit::visit_item_impl(self, node);
         self.owners.pop();
     }
 
     fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
-        self.owners.push(node.ident.to_string());
+        self.owners.push((
+            node.ident.to_string(),
+            self.file.resolve(&[node.ident.unraw().to_string()]),
+        ));
         visit::visit_item_trait(self, node);
         self.owners.pop();
     }
