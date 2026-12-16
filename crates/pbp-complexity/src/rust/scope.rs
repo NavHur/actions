@@ -76,13 +76,42 @@ impl Frame {
     /// Bind the value-namespace items a block declares, which are in scope across the whole block.
     pub fn bind_items<'a>(&mut self, file: &FileItems, items: impl Iterator<Item = &'a Item>) {
         let mut aliases = Vec::new();
+        let mut pending = Vec::new();
         for item in items {
-            self.declare_item(file, item);
+            if let Item::Use(i) = item {
+                imports(&i.tree, &mut vec![], &mut |path, name| {
+                    pending.push((name, path.to_vec()))
+                });
+                continue;
+            }
+            self.declare_item(item);
             if let Item::Type(alias) = item {
                 aliases.push(alias);
             }
         }
+        self.bind_imports(file, pending);
         self.resolve_aliases(file, aliases);
+    }
+
+    fn bind_imports(&mut self, file: &FileItems, mut pending: Vec<(String, Vec<String>)>) {
+        let mut before = usize::MAX;
+        while pending.len() < before && !pending.is_empty() {
+            let waiting: HashSet<_> = pending.iter().map(|(name, _)| name.clone()).collect();
+            before = pending.len();
+            pending.retain(|(name, path)| {
+                if path.len() > 1 && waiting.contains(&path[0]) {
+                    return true;
+                }
+                let key = file.block_key(path, self);
+                file.bind_import(
+                    key,
+                    name.clone(),
+                    &self.own,
+                    self.blocks.last_mut().unwrap(),
+                );
+                false
+            });
+        }
     }
 
     fn resolve_aliases(&mut self, file: &FileItems, mut aliases: Vec<&syn::ItemType>) {
@@ -106,11 +135,8 @@ impl Frame {
         }
     }
 
-    fn declare_item(&mut self, file: &FileItems, item: &Item) {
+    fn declare_item(&mut self, item: &Item) {
         let block = self.blocks.last_mut().expect("open block");
-        if let Item::Use(i) = item {
-            return file.bind_imports(i, &self.own, block);
-        }
         if let Some(id) = type_ident(item) {
             block.types.insert(id.unraw().to_string(), LocalType::Other);
         }
@@ -312,7 +338,7 @@ impl FileItems {
         let mut key = Vec::new();
         for part in prefix {
             key.push(part.clone());
-            if waiting.contains(&key) {
+            if waiting.contains(&key) && !self.declarations.get(&key).is_some_and(|d| d.types) {
                 return None;
             }
             if let Some(target) = self.type_imports.get(&key) {
@@ -323,13 +349,24 @@ impl FileItems {
         (!waiting.contains(&key)).then_some(key)
     }
 
+    fn import_namespaces(&self, key: &[String]) -> Namespaces {
+        let declared = self.declarations.get(key);
+        let ty = self.type_imports.contains_key(key);
+        let value = self.value_imports.contains_key(key);
+        Namespaces {
+            types: ty || declared.map_or(!value, |d| d.types),
+            values: value || declared.map_or(!ty, |d| d.values),
+        }
+    }
+
     fn register_import(&mut self, key: &[String], target: Vec<String>) {
+        let namespaces = self.import_namespaces(&target);
         let ty = self.type_imports.get(&target).unwrap_or(&target);
-        if self.declarations.get(ty).is_none_or(|d| d.types) {
+        if namespaces.types {
             self.type_imports.insert(key.to_vec(), ty.clone());
         }
         let value = self.value_imports.get(&target).unwrap_or(&target);
-        if self.declarations.get(value).is_none_or(|d| d.values) {
+        if namespaces.values {
             self.value_imports.insert(key.to_vec(), value.clone());
         }
     }
@@ -454,32 +491,33 @@ impl FileItems {
         }
     }
 
-    fn bind_imports(&self, i: &syn::ItemUse, own: &Own, block: &mut Block) {
-        imports(&i.tree, &mut vec![], &mut |path, name| {
-            let Some(key) = self.import_key(&self.absolute(path), &HashSet::new()) else {
-                return;
-            };
-            let full = self.type_imports.get(&key).unwrap_or(&key);
-            if self
-                .declarations
-                .get(full)
-                .map_or_else(|| !self.value_imports.contains_key(&key), |d| d.types)
-            {
-                block
-                    .types
-                    .insert(name.clone(), self.imported_type(full, own));
-            }
-            let full = self.value_imports.get(&key).unwrap_or(&key);
-            if self
-                .declarations
-                .get(full)
-                .map_or_else(|| !self.type_imports.contains_key(&key), |d| d.values)
-            {
-                let alias = matches!(own, Own::Function {name, in_module:true}
+    fn block_key(&self, path: &[String], frame: &Frame) -> Vec<String> {
+        let (leaf, prefix) = path.split_last().unwrap();
+        let mut key = if let Some((first, rest)) = prefix.split_first()
+            && let Some(LocalType::Imported(base)) = frame.local_type(first)
+        {
+            self.resolve_from(base.clone(), rest)
+        } else {
+            self.resolve(prefix)
+        };
+        key.push(leaf.clone());
+        key
+    }
+
+    fn bind_import(&self, key: Vec<String>, name: String, own: &Own, block: &mut Block) {
+        let namespaces = self.import_namespaces(&key);
+        let full = self.type_imports.get(&key).unwrap_or(&key);
+        if namespaces.types {
+            block
+                .types
+                .insert(name.clone(), self.imported_type(full, own));
+        }
+        let full = self.value_imports.get(&key).unwrap_or(&key);
+        if namespaces.values {
+            let alias = matches!(own, Own::Function {name, in_module:true}
                     if full.split_last() == Some((name, self.module.as_slice())));
-                block.values.push(Binding { name, alias });
-            }
-        });
+            block.values.push(Binding { name, alias });
+        }
     }
 }
 
