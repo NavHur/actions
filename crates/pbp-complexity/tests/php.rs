@@ -243,3 +243,73 @@ fn null_coalescing_and_short_ternary_add_no_cognitive_cost() {
         assert_eq!(scores(&report), expected(&[("f", 2, Some(0), 2)]), "{test}");
     }
 }
+
+#[test]
+fn recursion_follows_the_binding_a_call_resolves_to() {
+    let source = "<?php
+function Walk($n) { return WALK($n); }
+function caller() { return walk(1); }
+$fact = function ($n) use (&$fact) { return $fact($n); };
+$copy = function () use ($copy) { return $copy(); };
+$arrow = fn () => $arrow();
+$other = static function () use (&$fact) { return $fact(); };
+function qualified() { return \\qualified(); }
+";
+    assert_eq!(
+        scores(&analyze("bindings", source)),
+        expected(&[
+            ("Walk", 2, Some(1), 1),
+            ("caller", 3, Some(0), 1),
+            ("<closure>", 4, Some(1), 1),
+            ("<closure>", 5, Some(0), 1),
+            ("<arrow>", 6, Some(0), 1),
+            ("<closure>", 7, Some(0), 1),
+            ("qualified", 8, Some(1), 1),
+        ])
+    );
+}
+
+#[test]
+fn namespaced_calls_resolve_against_the_namespace() {
+    let source = "<?php
+namespace App\\Util;
+function walk() { return \\App\\Util\\walk(); }
+function relative() { return namespace\\relative(); }
+function other() { return \\other(); }
+";
+    assert_eq!(
+        scores(&analyze("namespaced", source)),
+        expected(&[
+            ("walk", 3, Some(1), 1),
+            ("relative", 4, Some(1), 1),
+            ("other", 5, Some(0), 1),
+        ])
+    );
+}
+
+#[test]
+fn methods_recurse_through_this_and_their_class() {
+    let source = "<?php
+class Tree {
+    public function depth() { return $this->DEPTH(); }
+    public static function make() { return tree::make(); }
+    public function viaSelf() { return self::viaSelf(); }
+    public function other($o) { return $o->other(); }
+    public function bare() { return bare(); }
+    public function __construct() { new Tree(); }
+    public function fresh() { return new static(); }
+}
+";
+    assert_eq!(
+        scores(&analyze("methods", source)),
+        expected(&[
+            ("Tree::depth", 3, Some(1), 1),
+            ("Tree::make", 4, Some(1), 1),
+            ("Tree::viaSelf", 5, Some(1), 1),
+            ("Tree::other", 6, Some(0), 1),
+            ("Tree::bare", 7, Some(0), 1),
+            ("Tree::__construct", 8, Some(1), 1),
+            ("Tree::fresh", 9, Some(0), 1),
+        ])
+    );
+}

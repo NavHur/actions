@@ -1,6 +1,7 @@
 //! Declarations: classes and their members, named functions, closures, arrow functions, and `match`.
 
 use super::parser::Parser;
+use super::recursion::Own;
 
 const MODIFIERS: &[&str] = &[
     "T_PUBLIC",
@@ -83,20 +84,14 @@ impl Parser<'_> {
         }
         let closer = self.closer(self.i, self.tokens.len() - 1);
         let (qualified, own) = match class_name {
-            Some(class) => {
-                let forms = [
-                    format!("$this->{name}"),
-                    format!("self::{name}"),
-                    format!("static::{name}"),
-                    format!("{class}::{name}"),
-                ];
-                (format!("{class}::{name}"), forms.to_vec())
-            }
-            None => (name.clone(), vec![name]),
+            Some(class) => (format!("{class}::{name}"), Own::method(class, &name)),
+            None => (name.clone(), Own::function(&self.namespace, &name)),
         };
         self.scorer
-            .function(qualified, self.line(start), self.line(closer), own);
+            .function(qualified, self.line(start), self.line(closer), Vec::new());
+        self.frames.push(own);
         self.block();
+        self.frames.pop();
         self.scorer.end_function();
     }
 
@@ -104,15 +99,19 @@ impl Parser<'_> {
         let start = self.i;
         self.i += 1;
         self.expect("&");
+        let mut variable = None;
         if self.kind(0) == "(" {
-            self.skip_group();
+            let parameters_end = self.skip_group();
+            variable = self.self_capture(start, parameters_end);
         }
         self.skip_until(&["{"]);
         let closer = self.closer(self.i, self.tokens.len() - 1);
         let (line, end_line) = (self.line(start), self.line(closer));
         self.scorer
             .function("<closure>".to_owned(), line, end_line, Vec::new());
+        self.frames.push(Own::Closure { variable });
         self.block();
+        self.frames.pop();
         self.scorer.end_function();
     }
 
@@ -130,9 +129,11 @@ impl Parser<'_> {
         let function = self
             .scorer
             .function("<arrow>".to_owned(), line, line, Vec::new());
+        self.frames.push(Own::Arrow);
         let mut ends = stop.to_vec();
         ends.extend([",", ")", "]", "}"]);
         self.expression(&ends, limit);
+        self.frames.pop();
         let last = self.i.saturating_sub(1).max(start);
         self.scorer.functions[function].end_line = self.line(last);
         self.scorer.end_function();

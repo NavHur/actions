@@ -3,6 +3,7 @@
 //! Each method mirrors the matching one in the retired complexity_php.py's `Parser`, so scores stayed
 //! identical through the port. Declarations and expressions live in their own modules.
 
+use super::recursion::Own;
 use super::tokens::Token;
 use crate::scorer::{Function, Scorer};
 
@@ -32,6 +33,10 @@ pub(super) struct Parser<'s> {
     pub(super) tokens: Vec<Token<'s>>,
     pub(super) i: usize,
     pub(super) scorer: Scorer,
+    /// The functions being scored, innermost last, as calls can name them.
+    pub(super) frames: Vec<Own>,
+    /// The namespace declared last, `App\Util`, or empty for the global one.
+    pub(super) namespace: String,
     pairs: Vec<Option<usize>>,
     /// The error the Python analyzer would have crashed with, if any.
     error: Option<String>,
@@ -44,6 +49,8 @@ impl<'s> Parser<'s> {
             tokens,
             i: 0,
             scorer: Scorer::default(),
+            frames: Vec::new(),
+            namespace: String::new(),
             pairs,
             error: None,
         }
@@ -170,6 +177,7 @@ impl<'s> Parser<'s> {
             }
             "T_BREAK" | "T_CONTINUE" => self.jump(),
             "T_NAMESPACE" | "T_USE" | "T_DECLARE" => {
+                self.track_namespace();
                 self.i += 1;
                 self.skip_until(&[";", "{", "T_CLOSE_TAG"]);
                 if self.kind(0) == "{" {
