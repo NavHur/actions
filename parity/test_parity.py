@@ -185,5 +185,26 @@ class Scorer(unittest.TestCase):
         )
 
 
+class Recursion(unittest.TestCase):
+    """The rule and the scorer resolve recursion alike: a parameter that shadows the function's name is not
+    recursion, while a call through the class or the method's receiver is. PHP cannot shadow a function's name."""
+
+    COGNITIVE = {"direct": 2, "shadowed": 0, "owner": 2, "walk": 2, "other": 0}
+
+    def test_typescript_rule(self):
+        rows = rule("recursion.ts")
+        lines = {"direct": 1, "shadowed": 5, "owner": 9, "walk": 12, "other": 15}
+        self.assertEqual({name: rows[line].get("cognitive", 0) for name, line in lines.items()}, self.COGNITIVE)
+
+    def test_python_scorer(self):
+        scores = scorer("python", "recursion.py")
+        self.assertEqual({name.split(".")[-1]: score[0] for (name, _), score in scores.items()}, self.COGNITIVE)
+
+    def test_php_scorer(self):
+        scores = scorer("php", "recursion.php")
+        expected = {name: score for name, score in self.COGNITIVE.items() if name != "shadowed"}
+        self.assertEqual({name.split("::")[-1]: score[0] for (name, _), score in scores.items()}, expected)
+
+
 if __name__ == "__main__":
     unittest.main()
