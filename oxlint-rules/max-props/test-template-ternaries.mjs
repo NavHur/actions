@@ -1,0 +1,86 @@
+// The companion's nested template conditional check, run as a command on Svelte and Astro files.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = fileURLToPath(new URL('.', import.meta.url))
+const scratch = mkdtempSync(join(tmpdir(), 'template-ternaries-'))
+
+function checkClientScriptTernaries() {
+  const file = join(scratch, 'client.astro')
+  const command = [
+    join(here, 'template-ternaries.mjs'),
+    '--oxlint',
+    join(here, 'node_modules/.bin/oxlint'),
+    file,
+  ]
+  const options = { cwd: here, encoding: 'utf8', stdio: 'pipe' }
+  writeFileSync(file, '<script>const x = a ? fn(b ? 1 : 2) : 3</script>\n')
+  assert.equal(execFileSync(process.execPath, command, options), '')
+  writeFileSync(file, '<script define:vars={{ x: a ? b ? 1 : 2 : 3 }}>const y = 1</script>\n')
+  assert.throws(
+    () => execFileSync(process.execPath, command, options),
+    (error) => error.status === 1 && error.stderr.includes(`${file}:1:`),
+  )
+}
+
+function checkTemplateTernaries(extension) {
+  const bad = join(scratch, `nested.${extension}`)
+  const ok = join(scratch, `independent.${extension}`)
+  writeFileSync(
+    bad,
+    [
+      '<p>{a ? b ? 1 : 2 : 3}</p>',
+      '<p>{(a ? 1 : 2) ? 3 : 4}</p>',
+      '<p>{a ? fn(b ? 1 : 2) : 3}</p>',
+      '<p>{a ? () => b ? c ? 1 : 2 : 3 : 4}</p>',
+    ].join('\n'),
+  )
+  const script =
+    extension === 'svelte'
+      ? '<script>let x = a ? b ? 1 : 2 : 3</script>\n'
+      : '---\nlet x = a ? b ? 1 : 2 : 3\n---\n'
+  writeFileSync(
+    ok,
+    script +
+      [
+        '<p>{a ? () => b ? 1 : 2 : 3}</p>',
+        '<p>{fn(a ? 1 : 2, b ? 3 : 4)}</p>',
+        '<p>literal a ? b ? c : d : e</p>',
+      ].join('\n'),
+  )
+  const command = [
+    join(here, 'template-ternaries.mjs'),
+    '--oxlint',
+    join(here, 'node_modules/.bin/oxlint'),
+  ]
+  const options = { cwd: here, encoding: 'utf8', stdio: 'pipe' }
+  assert.equal(execFileSync(process.execPath, [...command, ok], options), '')
+  assert.throws(
+    () => execFileSync(process.execPath, [...command, bad], options),
+    (error) => {
+      assert.equal(error.status, 1)
+      const locations = error.stderr
+        .trim()
+        .split('\n')
+        .map((line) => line.split(':').slice(0, 2).join(':'))
+      assert.deepEqual(
+        locations,
+        [1, 2, 3, 4].map((line) => `${bad}:${line}`),
+      )
+      return true
+    },
+  )
+}
+
+try {
+  checkClientScriptTernaries()
+  checkTemplateTernaries('svelte')
+  checkTemplateTernaries('astro')
+  console.log('template ternary checks passed')
+} finally {
+  rmSync(scratch, { recursive: true, force: true })
+}

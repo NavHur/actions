@@ -216,6 +216,6 @@ This repository has no oxfmt, so `build.mjs` runs with a consumer repo's:
 4. Port the fixtures as the repo's own test: copy the fixture files and `test.mjs`
    (run with the repo's `node_modules/.bin/oxlint`), or turn the tables into a Vitest
    case beside the repo's existing plugin tests. For framework templates, port
-   the CLI regression cases in `test-boundaries.mjs` too.
+   the CLI regression cases in `test-boundaries.mjs` and `test-template-ternaries.mjs` too.
 5. Prove it: one fixture at 9 props must fail the relevant lint command, and the tree must pass. Expect
    new unknown reports where components use app-imported or generic props types.

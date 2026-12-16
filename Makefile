@@ -43,6 +43,7 @@ parity:
 # The max-props fixtures against both plugin files, plus the packed-package consumer check.
 max-props:
 	node $(MAX_PROPS)/test-boundaries.mjs
+	node $(MAX_PROPS)/test-template-ternaries.mjs
 	node oxlint-rules/test-package.mjs
 	cd $(MAX_PROPS) && node test.mjs "$(CURDIR)/$(MAX_PROPS)/node_modules/.bin/oxlint" max-props.mjs
 	cd $(MAX_PROPS) && node test.mjs "$(CURDIR)/$(MAX_PROPS)/node_modules/.bin/oxlint" max-props.ts
