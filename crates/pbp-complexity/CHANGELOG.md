@@ -22,8 +22,14 @@ when it resolves to the function it is in. Other scores are unchanged.
   or `new ClassName`. A closure assigned to `$f` that captures `&$f` reaches
   itself through `$f()`.
 - Rust skips calls whose name a parameter, `let`, pattern, or block item
-  (`fn`, `const`, `static`, `use`) shadows at the call. An immutable
-  `let alias = f;` counts as `f`, and `self::f()` reaches a module-level `f`.
+  (`fn`, `const`, `static`) shadows at the call. A `use` of an unknown target
+  shadows in both namespaces; a same-file import or `type` alias resolves to
+  its target, so an import or alias of the function or its owner still
+  reaches it. An immutable `let alias = f;` or `let a = f as Callback;`
+  counts as `f`. A free function reaches itself as `f()`, `self::f()`,
+  `crate::m::f()`, or `super::m::f()`. A method reaches itself through
+  `self.m()`, `Self::m()`, or `Owner::m()`, where `Owner` is its `impl` type
+  or an alias or import of it.
 
 Over every tracked Python, PHP, and Rust file in NavHur's repositories, no
 function's score changed from 0.2.1.
