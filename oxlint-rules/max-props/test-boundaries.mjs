@@ -316,12 +316,10 @@ function checkConfigReadFailure() {
   writeFileSync(
     launcher,
     `#!/bin/sh
-"${oxlint}" "$@"
-status=$?
 for arg in "$@"; do
-  if [ "$arg" = "${file}" ]; then rm "$0"; fi
+  if [ "$arg" = "--print-config" ]; then echo "config unreadable" >&2; exit 2; fi
 done
-exit "$status"
+exec "${oxlint}" "$@"
 `,
     { mode: 0o755 },
   )
@@ -337,7 +335,7 @@ exit "$status"
   assert.throws(
     () => execFileSync(process.execPath, command, { cwd: here, encoding: 'utf8', stdio: 'pipe' }),
     (error) =>
-      error.status === 1 && error.stderr.includes('ENOENT') && error.stderr.includes(launcher),
+      error.status === 1 && error.stderr.includes('Cannot read effective oxlint config'),
   )
 }
 

@@ -11,7 +11,7 @@ import {
 } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { basename, dirname, extname, join, relative, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { parseAstro, projectParser, svelteScript, astroScript } from './max-props.mjs'
@@ -105,18 +105,29 @@ function overridePattern(glob) {
   return new RegExp(`^${source}$`, 'su')
 }
 
-function templateOptions(oxlint, config) {
-  const root = config ? dirname(resolve(config)) : process.cwd()
-  const { rules, overrides = [] } = effectiveConfig(oxlint, config)
-  const patterns = overrides.map(({ files, rules }) => ({ files: files.map(overridePattern), rules }))
+// Without --native-config oxlint uses the nearest .oxlintrc.json between the file and the cwd.
+function configDirectory(file, cwd) {
+  const from = relative(cwd, file)
+  if (from.startsWith('..') || isAbsolute(from)) return cwd
+  for (let dir = dirname(file); dir !== cwd; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.oxlintrc.json'))) return dir
+  }
+  return cwd
+}
+
+function effectiveRules({ rules, overrides = [] }, path) {
+  const effective = { ...rules }
+  for (const { files, rules: overridden } of overrides) {
+    if (files.some((glob) => overridePattern(glob).test(path))) Object.assign(effective, overridden)
+  }
+  return effective
+}
+
+function templateOptions(loadConfig, config) {
   return (file) => {
-    const path = byteString(relative(root, file))
-    const effective = { ...rules }
-    for (const override of patterns) {
-      if (override.files.some((glob) => glob.test(path)))
-        Object.assign(effective, override.rules)
-    }
-    return { acrossFunctions: acrossFunctionsOption({ rules: effective }) }
+    const root = config ? dirname(resolve(config)) : configDirectory(resolve(file), process.cwd())
+    const path = byteString(relative(root, resolve(file)))
+    return { acrossFunctions: acrossFunctionsOption({ rules: effectiveRules(loadConfig(root), path) }) }
   }
 }
 
@@ -279,7 +290,7 @@ export function frameworkProps(
   }
 }
 
-function nativeDiagnostics(files, oxlint, config, usedDirectives, rule) {
+function nativeDiagnostics(files, oxlint, config, loadConfig, usedDirectives, rule) {
   if (!files.length) return { diagnostics: [], failed: false }
   const args = config ? ['-c', config] : []
   const run = (extra) =>
@@ -294,15 +305,15 @@ function nativeDiagnostics(files, oxlint, config, usedDirectives, rule) {
   )
   const changed =
     diagnostics.length !== original.length || diagnostics.some((d, i) => d !== original[i])
-  const failed = changed ? warningGate(diagnostics, oxlint, config) : result.status !== 0
+  const failed = changed ? warningGate(diagnostics, loadConfig) : result.status !== 0
   return { diagnostics, failed }
 }
 
-// The configuration oxlint applies in this directory, or from `config` when one is named.
-function effectiveConfig(oxlint, config) {
+function printConfig(oxlint, config, cwd) {
   const args = config ? ['-c', config] : []
   const result = spawnSync(oxlint, [...args, '--print-config'], {
     encoding: 'utf8',
+    cwd,
     maxBuffer: CHILD_OUTPUT_LIMIT_BYTES,
   })
   if (result.error) throw result.error
@@ -311,9 +322,20 @@ function effectiveConfig(oxlint, config) {
   return JSON.parse(result.stdout)
 }
 
-function warningGate(diagnostics, oxlint, config) {
+// The configuration oxlint applies in a directory, or from `config` when one is named; read once each.
+function configLoader(oxlint, config) {
+  const cache = new Map()
+  return (dir) => {
+    const key = config ? '' : dir
+    const cached = cache.get(key) ?? printConfig(oxlint, config, config ? undefined : dir)
+    cache.set(key, cached)
+    return cached
+  }
+}
+
+function warningGate(diagnostics, loadConfig) {
   if (diagnostics.some(({ severity }) => severity === 'error')) return true
-  const { denyWarnings, maxWarnings } = effectiveConfig(oxlint, config).options ?? {}
+  const { denyWarnings, maxWarnings } = loadConfig(process.cwd()).options ?? {}
   const warnings = diagnostics.filter(({ severity }) => severity === 'warning').length
   return (denyWarnings && warnings > 0) || warnings > (maxWarnings ?? Infinity)
 }
@@ -371,9 +393,9 @@ if (
     pluginNamespace: values['plugin-namespace'],
     usedDirectives,
   })
+  const loadConfig = configLoader(resolve(values.oxlint), values['native-config'])
   const options =
-    files.some(isFrameworkFile) &&
-    templateOptions(resolve(values.oxlint), values['native-config'])
+    files.some(isFrameworkFile) && templateOptions(loadConfig, values['native-config'])
   const reports = [
     ...files.flatMap((file) => checkFile(file, options)),
     ...props.map(({ file, line, message }) => `${file}:${line}: ${message}`),
@@ -384,6 +406,7 @@ if (
         files,
         resolve(values.oxlint),
         values['native-config'],
+        loadConfig,
         usedDirectives,
         `${values['plugin-namespace']}/max-props`,
       )

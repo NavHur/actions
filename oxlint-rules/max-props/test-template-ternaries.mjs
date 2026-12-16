@@ -1,7 +1,7 @@
 // The companion's nested template conditional check, run as a command on Svelte and Astro files.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -95,7 +95,8 @@ function checkScriptOverride(oxlint, config, glob, extension, files, inside) {
 }
 
 // The companion takes acrossFunctions from the nested-ternary rule in the project's oxlint config.
-function checkOverrideGlobs(extension, config, command, options, jsPlugins, rules) {
+function checkOverrideGlobs(extension, run, jsPlugins, rules) {
+  const { oxlint, config, command, options } = run
   for (const dir of ['group', '(group)', 'App', '(foo|bar)', 'bar)']) mkdirSync(join(scratch, dir), { recursive: true })
   for (const [glob, excluded, included] of [
     ['**/[[]id[]]', 'id', '[id]'],
@@ -115,7 +116,7 @@ function checkOverrideGlobs(extension, config, command, options, jsPlugins, rule
     const outside = join(scratch, `${excluded}.${extension}`)
     const inside = join(scratch, `${included}.${extension}`)
     const files = [outside, inside]
-    checkScriptOverride(command[2], config, glob, extension, files, inside)
+    checkScriptOverride(oxlint, config, glob, extension, files, inside)
     for (const path of files) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
     writeFileSync(config, JSON.stringify({
       jsPlugins,
@@ -132,6 +133,28 @@ function checkOverrideGlobs(extension, config, command, options, jsPlugins, rule
   }
 }
 
+// Without --native-config, a nested .oxlintrc.json governs the files under it, as in oxlint.
+function checkNestedConfig(extension, oxlint, jsPlugins, rules) {
+  const project = join(scratch, `project-${extension}`)
+  mkdirSync(join(project, 'src'), { recursive: true })
+  mkdirSync(join(project, 'lib'), { recursive: true })
+  symlinkSync(join(here, 'node_modules'), join(project, 'node_modules'))
+  writeFileSync(join(project, '.oxlintrc.json'), '{}')
+  writeFileSync(join(project, 'src', '.oxlintrc.json'), JSON.stringify({ jsPlugins, rules }))
+  const nested = join(project, 'src', `App.${extension}`)
+  const plain = join(project, 'lib', `App.${extension}`)
+  for (const path of [nested, plain]) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
+  const command = [join(here, 'template-ternaries.mjs'), '--oxlint', oxlint, plain, nested]
+  assert.throws(
+    () => execFileSync(process.execPath, command, { cwd: project, encoding: 'utf8', stdio: 'pipe' }),
+    (error) => {
+      assert.equal(error.status, 1)
+      assert.equal(error.stderr.trim(), `${nested}:1: ${NESTED_MESSAGE}`)
+      return true
+    },
+  )
+}
+
 function checkTemplateTernariesAcrossFunctions(extension) {
   mkdirSync(join(scratch, '.hidden'), { recursive: true })
   const file = join(scratch, '.hidden', `across.${extension}`)
@@ -144,10 +167,11 @@ function checkTemplateTernariesAcrossFunctions(extension) {
     ].join('\n'),
   )
   const config = join(scratch, `across-${extension}.json`)
+  const oxlint = join(here, 'node_modules/.bin/oxlint')
   const command = [
     join(here, 'template-ternaries.mjs'),
     '--oxlint',
-    join(here, 'node_modules/.bin/oxlint'),
+    oxlint,
     '--native-config',
     config,
     file,
@@ -179,7 +203,8 @@ function checkTemplateTernariesAcrossFunctions(extension) {
   const other = join(scratch, 'excluded.' + extension)
   writeFileSync(other, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
   const { jsPlugins, rules } = rule({ acrossFunctions: true })
-  checkOverrideGlobs(extension, config, command, options, jsPlugins, rules)
+  checkOverrideGlobs(extension, { oxlint, config, command, options }, jsPlugins, rules)
+  checkNestedConfig(extension, oxlint, jsPlugins, rules)
   const scoped = {
     jsPlugins,
     overrides: [
