@@ -32,6 +32,10 @@ use syn::{
 
 use crate::scorer::{Function, Scorer, operator_runs};
 
+mod scope;
+
+use scope::{Frame, Own};
+
 pub fn analyze(source: &str) -> Result<Vec<Function>, String> {
     let file = syn::parse_file(source).map_err(|error| {
         let start = error.span().start();
@@ -51,6 +55,8 @@ struct Walker {
     scorer: Scorer,
     /// The `impl` or `trait` whose methods are being walked, innermost last.
     owners: Vec<String>,
+    /// The functions being walked, innermost last.
+    frames: Vec<Frame>,
 }
 
 fn line(span: Span) -> usize {
@@ -113,44 +119,23 @@ fn peel_parens(mut expr: &Expr) -> &Expr {
     expr
 }
 
-/// The path a call names, `a::b::c`, for recursion checks.
-fn path_form(func: &Expr) -> Option<String> {
-    let Expr::Path(path) = func else {
-        return None;
-    };
-    let segments: Vec<String> = path
-        .path
-        .segments
-        .iter()
-        .map(|s| s.ident.to_string())
-        .collect();
-    Some(segments.join("::"))
-}
-
 impl Walker {
-    fn function(
-        &mut self,
-        signature: &Signature,
-        block: &Block,
-        name: String,
-        own_names: Vec<String>,
-    ) {
+    fn function(&mut self, signature: &Signature, block: &Block, name: String, own: Own) {
         let first = line(signature.fn_token.span);
         let last = end_line(block.brace_token.span.close());
-        self.scorer.function(name, first, last, own_names);
+        self.scorer.function(name, first, last, Vec::new());
+        self.frames.push(Frame::new(own));
         self.visit_block(block);
+        self.frames.pop();
         self.scorer.end_function();
     }
 
     fn method(&mut self, signature: &Signature, block: &Block) {
         let short = signature.ident.to_string();
         let owner = self.owners.last().cloned().unwrap_or_default();
-        let own_names = vec![
-            format!("self.{short}"),
-            format!("Self::{short}"),
-            format!("{owner}::{short}"),
-        ];
-        self.function(signature, block, format!("{owner}::{short}"), own_names);
+        let name = format!("{owner}::{short}");
+        let own = Own::Method { name: short, owner };
+        self.function(signature, block, name, own);
     }
 
     fn nested(&mut self, body: impl FnOnce(&mut Self)) {
@@ -235,7 +220,9 @@ impl Walker {
             end_line(span),
             Vec::new(),
         );
+        self.frames.push(Frame::new(Own::Closure));
         self.visit_expr(&node.body);
+        self.frames.pop();
         self.scorer.end_function();
     }
 }
@@ -243,7 +230,8 @@ impl Walker {
 impl<'ast> Visit<'ast> for Walker {
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
         let name = node.sig.ident.to_string();
-        self.function(&node.sig, &node.block, name.clone(), vec![name]);
+        let own = Own::Function { name: name.clone() };
+        self.function(&node.sig, &node.block, name, own);
     }
 
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
@@ -291,15 +279,24 @@ impl<'ast> Visit<'ast> for Walker {
     }
 
     fn visit_expr_call(&mut self, node: &'ast ExprCall) {
-        if let Some(form) = path_form(&node.func) {
-            self.scorer.call(&form);
+        if self
+            .frames
+            .last()
+            .is_some_and(|frame| frame.calls_itself(&node.func))
+        {
+            self.scorer.recursive_call();
         }
         visit::visit_expr_call(self, node);
     }
 
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
-        if matches!(&*node.receiver, Expr::Path(path) if path.path.is_ident("self")) {
-            self.scorer.call(&format!("self.{}", node.method));
+        let method = node.method.to_string();
+        if self
+            .frames
+            .last()
+            .is_some_and(|frame| frame.method_calls_itself(&node.receiver, &method))
+        {
+            self.scorer.recursive_call();
         }
         visit::visit_expr_method_call(self, node);
     }
