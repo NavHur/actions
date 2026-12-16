@@ -512,3 +512,67 @@ const savedMethods = tree.branch.methods;
 tree.branch = { methods: {} };
 // expect replacedBranch 0
 tree.branch.methods.replacedBranch = () => savedMethods.replacedBranch();
+
+{
+  const root = { methods: {} }, alias = root, other = {};
+  const old = alias.methods;
+  other.methods = {};
+  // expect otherWriter 1
+  root.methods.otherWriter = () => old.otherWriter();
+  alias.methods = {};
+  // expect aliasReplacement 0
+  alias.methods.aliasReplacement = () => old.aliasReplacement();
+  const saved = root.methods;
+  alias.methods = {};
+  // expect aliasWriter 0
+  root.methods.aliasWriter = () => saved.aliasWriter();
+  const current = alias.methods;
+  root.methods = {};
+  // expect rootWriter 0
+  alias.methods.rootWriter = () => current.rootWriter();
+}
+
+{
+  const root = { methods: {} };
+  const old = root.methods;
+  [root.other] = [root.methods];
+  // expect patternRead 1
+  root.methods.patternRead = () => old.patternRead();
+  [root.methods] = [{}];
+  // expect arrayTarget 0
+  root.methods.arrayTarget = () => old.arrayTarget();
+  const beforeObject = root.methods;
+  ({methods: root.methods} = {methods: {}});
+  // expect objectTarget 0
+  root.methods.objectTarget = () => beforeObject.objectTarget();
+  const beforeValue = root.methods;
+  for (root.methods of [{}]) {}
+  // expect loopValue 0
+  root.methods.loopValue = () => beforeValue.loopValue();
+  const beforeKey = root.methods;
+  for (root.methods in {x: 1}) {}
+  // expect loopKey 0
+  root.methods.loopKey = () => beforeKey.loopKey();
+}
+
+{
+  let root = { methods: {} };
+  const a = root, b = root;
+  const old = a.methods;
+  root = {};
+  root.methods = {};
+  // expect newRoot 1
+  b.methods.newRoot = () => old.newRoot();
+  a.methods = {};
+  // expect originalRoot 0
+  b.methods.originalRoot = () => old.originalRoot();
+}
+
+{
+  const root = { branch: { methods: {} } };
+  const branch = root.branch;
+  const old = branch.methods;
+  root.branch.methods = {};
+  // expect nestedWriter 0
+  branch.methods.nestedWriter = () => old.nestedWriter();
+}

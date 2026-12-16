@@ -147,11 +147,31 @@ function writesBetween(member, left, right) {
   const position = member.range[0];
   const a = left.range[0], b = right.range[0];
   if (position <= Math.min(a, b) || position >= Math.max(a, b)) return false;
-  const target = wrappedValue(member);
+  return isWriteTarget(wrappedValue(member));
+}
+
+function isWriteTarget(target) {
   const parent = target.parent;
-  if (parent.type === 'AssignmentExpression') return parent.left === target;
-  return parent.type === 'UpdateExpression' ||
-    (parent.type === 'UnaryExpression' && parent.operator === 'delete');
+  switch (parent.type) {
+    case 'AssignmentExpression':
+    case 'ForInStatement':
+    case 'ForOfStatement':
+      return parent.left === target;
+    case 'AssignmentPattern':
+      return parent.left === target && isWriteTarget(parent);
+    case 'Property':
+      return parent.value === target && isWriteTarget(parent);
+    case 'RestElement':
+    case 'ArrayPattern':
+    case 'ObjectPattern':
+      return isWriteTarget(parent);
+    case 'UpdateExpression':
+      return true;
+    case 'UnaryExpression':
+      return parent.operator === 'delete';
+    default:
+      return false;
+  }
 }
 
 function accessesProperty(object, property) {
@@ -160,13 +180,46 @@ function accessesProperty(object, property) {
     sameProperty(member, property);
 }
 
-function writesReceiver(identifier, left, right) {
-  let object = wrappedValue(identifier);
-  for (let i = left.length - 1; i >= 0; i--) {
-    if (!accessesProperty(object, left[i])) return false;
-    const member = object.parent;
-    if (writesBetween(member, left[i], right[i])) return true;
-    object = wrappedValue(member);
+function constAlias(sourceCode, object) {
+  const declaration = object.parent;
+  if (declaration.type !== 'VariableDeclarator' || declaration.init !== object ||
+      declaration.id.type !== 'Identifier' || declaration.parent.kind !== 'const') return;
+  return sourceCode.getDeclaredVariables(declaration)[0];
+}
+
+function* receiverReferences(sourceCode, variable, capture, seen) {
+  if (seen.has(variable)) return;
+  seen.add(variable);
+  for (const { identifier } of variable.references) {
+    if (reassignedBetween(variable, capture, identifier)) continue;
+    yield* aliasedObjects(sourceCode, wrappedValue(identifier), seen);
+  }
+}
+
+function* aliasedObjects(sourceCode, object, seen) {
+  yield object;
+  const alias = constAlias(sourceCode, object);
+  if (alias) yield* receiverReferences(sourceCode, alias, object, seen);
+}
+
+function* matchingMembers(objects, property) {
+  for (const object of objects) {
+    if (accessesProperty(object, property)) yield object.parent;
+  }
+}
+
+function* nestedObjects(sourceCode, members) {
+  for (const member of members) {
+    yield* aliasedObjects(sourceCode, wrappedValue(member), new Set());
+  }
+}
+
+function writesReceiver(sourceCode, left, right) {
+  let objects = receiverReferences(sourceCode, left.variable, left.capture, new Set());
+  for (let i = left.path.length - 1; i >= 0; i--) {
+    const members = [...matchingMembers(objects, left.path[i])];
+    if (members.some((member) => writesBetween(member, left.path[i], right.path[i]))) return true;
+    objects = nestedObjects(sourceCode, members);
   }
   return false;
 }
@@ -175,14 +228,15 @@ function sameReceiverPath(left, right) {
   return left.variable === right.variable &&
     !reassignedBetween(left.variable, left.capture, right.capture) &&
     left.path.length === right.path.length &&
-    left.path.every((member, index) => sameProperty(member, right.path[index])) &&
-    !left.variable.references.some((ref) => writesReceiver(ref.identifier, left.path, right.path));
+    left.path.every((member, index) => sameProperty(member, right.path[index]));
 }
 
 function sameReceiverBinding(sourceCode, receiver, target) {
   const owners = [...receiverPaths(sourceCode, target)];
-  for (const path of receiverPaths(sourceCode, receiver)) {
-    if (owners.some((owner) => sameReceiverPath(path, owner))) return true;
+  for (const path of [...receiverPaths(sourceCode, receiver)].reverse()) {
+    const owner = owners.find((candidate) => sameReceiverPath(path, candidate));
+    if (!owner) continue;
+    return !writesReceiver(sourceCode, path, owner);
   }
   return false;
 }
