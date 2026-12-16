@@ -627,3 +627,14 @@ fn assignment_report_order() {
     .unwrap();
     assert_eq!((rows[1].1, rows[1].4, rows[2].1, rows[2].4), (2, 1, 3, 2));
 }
+
+#[test]
+fn irrefutable_patterns_keep_class_deletions() {
+    for pattern in ["_ as y", "0 | _", "(0 | _) as y"] {
+        let source = format!(
+            "def p(x):\n class C:\n  p=print\n  match x:\n   case {pattern}: del p\n  p(x)"
+        );
+        let rows = score(source.as_bytes()).unwrap();
+        assert_eq!((rows[0].3, rows[0].4), (Some(2), 2));
+    }
+}

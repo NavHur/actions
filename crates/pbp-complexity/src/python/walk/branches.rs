@@ -103,18 +103,26 @@ impl<'a> Analyzer<'a> {
         self.expr(&node.subject);
         let mut merged = HashSet::new();
         for case in &node.cases {
-            if self.case_is_exhaustive(case) {
-                self.scopes.publish_pattern(&case.pattern);
-                self.nested_body(&case.body);
-            } else {
-                self.branch(&mut merged, |walker| {
-                    walker.scopes.publish_pattern(&case.pattern);
-                    walker.nested_body(&case.body);
-                });
-            }
+            self.visit_case(case, &mut merged);
         }
         self.merge(merged);
     }
+
+    fn visit_case(&mut self, case: &'a ruff_python_ast::MatchCase, merged: &mut HashSet<String>) {
+        self.visit_case_header(case);
+        if case.guard.is_none() && irrefutable(&case.pattern) {
+            self.scopes.publish_pattern(&case.pattern);
+            self.nested_body(&case.body);
+        } else {
+            self.branch(merged, |walker| {
+                if case.guard.is_none() {
+                    walker.scopes.publish_pattern(&case.pattern);
+                }
+                walker.nested_body(&case.body);
+            });
+        }
+    }
+
     fn handler(&mut self, handler: &'a ExceptHandler) {
         let ExceptHandler::ExceptHandler(handler) = handler;
         self.scorer.structural();
@@ -129,11 +137,10 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    fn case_is_exhaustive(&mut self, case: &'a ruff_python_ast::MatchCase) -> bool {
+    fn visit_case_header(&mut self, case: &'a ruff_python_ast::MatchCase) {
         let capture =
             matches!(&case.pattern, Pattern::MatchAs(capture) if capture.pattern.is_none());
-        let exhaustive = capture && case.guard.is_none();
-        if !exhaustive {
+        if !capture || case.guard.is_some() {
             self.scorer.decision(1);
         }
         if let Some(guard) = &case.guard {
@@ -142,9 +149,17 @@ impl<'a> Analyzer<'a> {
             self.scorer.decision(1);
             self.expr(guard);
         }
-        exhaustive
     }
 }
+
+fn irrefutable(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::MatchAs(node) => node.pattern.as_deref().is_none_or(irrefutable),
+        Pattern::MatchOr(node) => node.patterns.iter().any(irrefutable),
+        _ => false,
+    }
+}
+
 fn or_else(clauses: &[ElifElseClause]) -> OrElse<'_> {
     let Some((first, rest)) = clauses.split_first() else {
         return OrElse::Empty;
