@@ -35,32 +35,38 @@ function templateChildren(node) {
 }
 
 // As in the nested-ternary rule, nesting resets at a function unless acrossFunctions is set.
-const resetsNesting = (node, acrossFunctions) => !acrossFunctions && FUNCTIONS.has(node.type)
+const isFunction = (node) => FUNCTIONS.has(node.type)
+const neverStop = () => false
 
-function nestedConditionals(node, acrossFunctions, inside = false) {
+function nestedConditionals(node, stopsAt, inside = false) {
   if (node === null || typeof node !== 'object') return []
   const conditional = node.type === 'ConditionalExpression'
   const found = conditional && inside ? [node.start] : []
-  const nested = !resetsNesting(node, acrossFunctions) && (inside || conditional)
+  const nested = !stopsAt(node) && (inside || conditional)
   const children = templateChildren(node).flatMap((child) =>
-    nestedConditionals(child, acrossFunctions, nested),
+    nestedConditionals(child, stopsAt, nested),
   )
   return [...found, ...children]
 }
 
 export function templateTernaries(source, extension, cwd, { acrossFunctions = false } = {}) {
-  return nestedConditionals(templateTree(source, extension, cwd), acrossFunctions)
+  return nestedConditionals(templateTree(source, extension, cwd), acrossFunctions ? neverStop : isFunction)
 }
 
 const isFrameworkFile = (file) => /\.(svelte|astro)$/.test(file)
 
 // The nested-ternary rule's acrossFunctions, from a JS plugin rule named no-nested-ternary.
-const NESTED_TERNARY_RULE = /^(?!(?:eslint|unicorn)\/)[^/]+\/no-nested-ternary$/
+function isPluginTernary(name) {
+  const separator = name.lastIndexOf('/')
+  if (separator < 1 || name.slice(separator + 1) !== 'no-nested-ternary') return false
+  const namespace = name.slice(0, separator)
+  return namespace !== 'eslint' && namespace !== 'unicorn'
+}
 
-function acrossFunctionsOption({ rules = {} }) {
+export function acrossFunctionsOption({ rules = {} }) {
   return Object.entries(rules).some(
     ([name, entry]) =>
-      NESTED_TERNARY_RULE.test(name) && Array.isArray(entry) && entry[1]?.acrossFunctions === true,
+      isPluginTernary(name) && Array.isArray(entry) && entry[1]?.acrossFunctions === true,
   )
 }
 

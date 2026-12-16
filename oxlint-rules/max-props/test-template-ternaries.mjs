@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { acrossFunctionsOption } from './template-ternaries.mjs'
+
 const here = fileURLToPath(new URL('.', import.meta.url))
 const scratch = mkdtempSync(join(tmpdir(), 'template-ternaries-'))
 
@@ -99,26 +101,36 @@ function checkTemplateTernariesAcrossFunctions(extension) {
     file,
   ]
   const options = { cwd: here, encoding: 'utf8', stdio: 'pipe' }
-  const rule = (ruleOptions) => ({
-    jsPlugins: [{ name: 'conditional', specifier: join(here, '../nested-ternary.mjs') }],
-    rules: { 'conditional/no-nested-ternary': ['error', ruleOptions] },
+  const rule = (ruleOptions, name = 'conditional', severity = 'error') => ({
+    jsPlugins: [{ name, specifier: join(here, '../nested-ternary.mjs') }],
+    rules: { [`${name}/no-nested-ternary`]: [severity, ruleOptions] },
   })
-  for (const body of [{}, rule({}), rule({ acrossFunctions: false })]) {
+  for (const body of [
+    {},
+    rule({}),
+    rule({ acrossFunctions: false }),
+    rule({ acrossFunctions: true }, 'conditional', 'off'),
+  ]) {
     writeFileSync(config, JSON.stringify(body))
     assert.equal(execFileSync(process.execPath, command, options), '', JSON.stringify(body))
   }
-  writeFileSync(config, JSON.stringify(rule({ acrossFunctions: true })))
-  assert.throws(
-    () => execFileSync(process.execPath, command, options),
-    (error) => {
-      assert.equal(error.status, 1)
-      assert.deepEqual(
-        error.stderr.trim().split('\n'),
-        [1, 2].map((line) => `${file}:${line}: ${NESTED_MESSAGE}`),
-      )
-      return true
-    },
-  )
+  for (const name of ['eslint', 'unicorn']) {
+    assert.equal(acrossFunctionsOption(rule({ acrossFunctions: true }, name)), false)
+  }
+  for (const name of ['conditional', '@scope/conditional']) {
+    writeFileSync(config, JSON.stringify(rule({ acrossFunctions: true }, name)))
+    assert.throws(
+      () => execFileSync(process.execPath, command, options),
+      (error) => {
+        assert.equal(error.status, 1)
+        assert.deepEqual(
+          error.stderr.trim().split('\n'),
+          [1, 2].map((line) => `${file}:${line}: ${NESTED_MESSAGE}`),
+        )
+        return true
+      },
+    )
+  }
 }
 
 try {

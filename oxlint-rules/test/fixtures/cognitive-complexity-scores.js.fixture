@@ -607,3 +607,12 @@ tree.branch.methods.replacedBranch = () => savedMethods.replacedBranch();
   // expect shorthandDestructure 0
   root.branch.methods.shorthandDestructure = () => saved.shorthandDestructure();
 }
+
+{
+  const root = { a: { branch: { methods: {} } } };
+  const old = root.a.branch.methods;
+  const { a: { branch: writer } } = root;
+  writer.methods = {};
+  // expect nestedDestructure 0
+  root.a.branch.methods.nestedDestructure = () => old.nestedDestructure();
+}

@@ -191,16 +191,16 @@ function constAlias(sourceCode, object) {
   return sourceCode.getDeclaredVariables(declaration)[0];
 }
 
-// The const bindings that destructure `property` from `object` without a default, such as
-// `const { key: name } = object`.
-function destructuredBindings(sourceCode, object, property) {
-  const declaration = constDeclaration(object);
-  if (declaration?.id.type !== 'ObjectPattern') return [];
-  const variables = sourceCode.getDeclaredVariables(declaration);
-  return declaration.id.properties
-    .filter((entry) => entry.type === 'Property' && entry.value.type === 'Identifier' &&
+function destructuredReads({ pattern, variables, position }, property) {
+  return pattern.properties
+    .filter((entry) => entry.type === 'Property' &&
       sameMemberKey(entry.key, entry.computed, property.property, property.computed))
-    .map(({ value }) => variables.find((variable) => variable.identifiers.includes(value)));
+    .flatMap(({ value }) => {
+      if (value.type === 'ObjectPattern') return [{ position, pattern: value, variables }];
+      if (value.type !== 'Identifier') return [];
+      const variable = variables.find((binding) => binding.identifiers.includes(value));
+      return [{ position, variable }];
+    });
 }
 
 // Every expression holding a work item's value (an object node, or a binding and its capture),
@@ -210,7 +210,9 @@ function aliasedObjects(sourceCode, work) {
   const seen = new Set();
   for (let next = 0; next < work.length; next++) {
     const { object, variable, capture } = work[next];
-    if (object) {
+    if (work[next].pattern) {
+      objects.push(work[next]);
+    } else if (object) {
       objects.push(object);
       pushAlias(sourceCode, work, object);
     } else if (!seen.has(variable)) {
@@ -237,15 +239,21 @@ function pushCapturedReferences(work, variable, capture) {
 // The reads of `property` on `objects`: member expressions and destructured const bindings.
 function propertyReads(sourceCode, objects, property) {
   return objects.flatMap((object) => {
-    if (accessesProperty(object, property)) return [{ at: object.parent, member: object.parent }];
-    return destructuredBindings(sourceCode, object, property)
-      .map((variable) => ({ at: object, variable }));
+    if (object.pattern) return destructuredReads(object, property);
+    if (accessesProperty(object, property)) {
+      return [{ position: object.parent, member: object.parent }];
+    }
+    const declaration = constDeclaration(object);
+    if (declaration?.id.type !== 'ObjectPattern') return [];
+    const variables = sourceCode.getDeclaredVariables(declaration);
+    return destructuredReads({ pattern: declaration.id, variables, position: object }, property);
   });
 }
 
 function readValue(read) {
+  if (read.pattern) return read;
   if (read.member) return { object: wrappedValue(read.member) };
-  return { variable: read.variable, capture: read.at };
+  return { variable: read.variable, capture: read.position };
 }
 
 function writesReceiver(sourceCode, left, right) {
@@ -257,7 +265,7 @@ function writesReceiver(sourceCode, left, right) {
     if (writes.some(({ member }) => between(member, captured, right.path[i]))) return true;
     // A read separated from the captured prefix by a write to that prefix sees another object.
     const live = reads.filter(
-      (read) => !writes.some(({ member }) => between(member, captured, read.at)),
+      (read) => !writes.some(({ member }) => between(member, captured, read.position)),
     );
     objects = aliasedObjects(sourceCode, live.map(readValue));
   }
