@@ -1,7 +1,7 @@
 //! Which function a call names: the local bindings in scope inside each function body, and the forms that
 //! reach the function itself.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use syn::ext::IdentExt;
 use syn::visit::{self, Visit};
 use syn::{Expr, Fields, Item, Pat, PatIdent, UseTree};
@@ -243,8 +243,9 @@ impl Frame {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum LocalType {
+    Imported(Vec<String>),
     Owner,
     Pointer,
     Other,
@@ -288,16 +289,49 @@ impl FileItems {
     pub fn new(items: &[Item]) -> Self {
         let mut file = Self::default();
         file.index(items);
-        for (key, target) in std::mem::take(&mut file.pending) {
-            let declared = file.declarations.get(&target);
-            if declared.is_none_or(|d| d.types) {
-                file.type_imports.insert(key.clone(), target.clone());
-            }
-            if declared.is_none_or(|d| d.values) {
-                file.value_imports.insert(key, target);
+        let mut pending = std::mem::take(&mut file.pending);
+        while !pending.is_empty() {
+            let waiting: HashSet<_> = pending.iter().map(|(key, _)| key.clone()).collect();
+            let before = pending.len();
+            pending.retain(|(key, path)| {
+                let Some(target) = file.import_key(path, &waiting) else {
+                    return true;
+                };
+                file.register_import(key, target);
+                false
+            });
+            if pending.len() == before {
+                break;
             }
         }
         file
+    }
+
+    fn import_key(&self, path: &[String], waiting: &HashSet<Vec<String>>) -> Option<Vec<String>> {
+        let (leaf, prefix) = path.split_last()?;
+        let mut key = Vec::new();
+        for part in prefix {
+            key.push(part.clone());
+            if waiting.contains(&key) {
+                return None;
+            }
+            if let Some(target) = self.type_imports.get(&key) {
+                key.clone_from(target);
+            }
+        }
+        key.push(leaf.clone());
+        (!waiting.contains(&key)).then_some(key)
+    }
+
+    fn register_import(&mut self, key: &[String], target: Vec<String>) {
+        let ty = self.type_imports.get(&target).unwrap_or(&target);
+        if self.declarations.get(ty).is_none_or(|d| d.types) {
+            self.type_imports.insert(key.to_vec(), ty.clone());
+        }
+        let value = self.value_imports.get(&target).unwrap_or(&target);
+        if self.declarations.get(value).is_none_or(|d| d.values) {
+            self.value_imports.insert(key.to_vec(), value.clone());
+        }
     }
 
     fn index(&mut self, items: &[Item]) {
@@ -337,9 +371,12 @@ impl FileItems {
     }
 
     pub(super) fn resolve(&self, path: &[String]) -> Vec<String> {
-        let mut full = vec![];
-        for part in self.absolute(path) {
-            full.push(part);
+        self.resolve_from(Vec::new(), &self.absolute(path))
+    }
+
+    fn resolve_from(&self, mut full: Vec<String>, path: &[String]) -> Vec<String> {
+        for part in path {
+            full.push(part.clone());
             if let Some(target) = self.type_imports.get(&full) {
                 full.clone_from(target);
             }
@@ -391,28 +428,46 @@ impl FileItems {
         match ty {
             syn::Type::BareFn(_) => LocalType::Pointer,
             syn::Type::Path(p) if p.qself.is_none() && p.path.leading_colon.is_none() => {
-                let path = segments(&p.path);
-                if let [name] = path.as_slice()
-                    && let Some(kind) = frame.local_type(name)
-                {
-                    return *kind;
-                }
-                self.target(&self.resolve(&path), &frame.own)
+                self.path_alias(&segments(&p.path), frame)
             }
             _ => LocalType::Other,
         }
     }
 
+    fn path_alias(&self, path: &[String], frame: &Frame) -> LocalType {
+        let Some(kind) = frame.local_type(&path[0]) else {
+            return self.target(&self.resolve(path), &frame.own);
+        };
+        if path.len() == 1 {
+            return kind.clone();
+        }
+        let LocalType::Imported(prefix) = kind else {
+            return LocalType::Other;
+        };
+        self.target(&self.resolve_from(prefix.clone(), &path[1..]), &frame.own)
+    }
+
+    fn imported_type(&self, full: &[String], own: &Own) -> LocalType {
+        match self.target(full, own) {
+            LocalType::Other => LocalType::Imported(full.to_vec()),
+            kind => kind,
+        }
+    }
+
     fn bind_imports(&self, i: &syn::ItemUse, own: &Own, block: &mut Block) {
         imports(&i.tree, &mut vec![], &mut |path, name| {
-            let full = self.resolve(path);
-            let key = self.absolute(path);
+            let Some(key) = self.import_key(&self.absolute(path), &HashSet::new()) else {
+                return;
+            };
+            let full = self.type_imports.get(&key).unwrap_or(&key);
             if self
                 .declarations
-                .get(&full)
+                .get(full)
                 .map_or_else(|| !self.value_imports.contains_key(&key), |d| d.types)
             {
-                block.types.insert(name.clone(), self.target(&full, own));
+                block
+                    .types
+                    .insert(name.clone(), self.imported_type(full, own));
             }
             let full = self.value_imports.get(&key).unwrap_or(&key);
             if self

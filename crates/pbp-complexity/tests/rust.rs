@@ -445,6 +445,10 @@ fn recursive_calls_follow_namespace_and_alias_dependencies() {
     for source in [
         "mod m{pub struct F{}} use m::F as f; fn f(){use crate::f as again; again()}",
         "mod m{pub struct A;} use m as renamed; use m::A; impl renamed::A {fn z(){A::z()}}",
+        "mod m{pub struct A;} use renamed::A; use m as renamed; impl renamed::A {fn z(){A::z()}}",
+        "mod m{pub struct F{}} use m as renamed; use renamed::F as f; fn f(){use crate::f as again; again()}",
+        "mod m{pub fn f(){use crate::renamed::f as again; again()}} use m as renamed;",
+        "mod m{pub struct A;} impl m::A{fn z(){use crate::m as renamed; type B=renamed::A; B::z()}}",
         "struct A; impl A {fn q(){type B=C; type C=A; B::q()}}",
         "mod m{pub struct A{}} use m::A; mod other{pub fn A(){}} use other::A; impl m::A {fn z(){A::z()}}",
     ] {
@@ -455,4 +459,10 @@ fn recursive_calls_follow_namespace_and_alias_dependencies() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn block_module_rename_shadows_file_import() {
+    let source = "mod m{pub struct A;} mod n{pub struct A; impl A{pub fn z(){}}} use m as renamed; impl m::A{fn z(){use crate::n as renamed; type B=renamed::A; B::z()}}";
+    assert_eq!(analyze("block_module", source)[1]["cognitive"], 0);
 }
