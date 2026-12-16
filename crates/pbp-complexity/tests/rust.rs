@@ -439,3 +439,20 @@ mod b {pub struct B;} use b::B; impl B {fn r(){use crate::b::B as C; C::r()}}";
     assert_eq!(report[2]["cognitive"], 0);
     assert_eq!(report[4]["cognitive"], 1);
 }
+
+#[test]
+fn recursive_calls_follow_namespace_and_alias_dependencies() {
+    for source in [
+        "mod m{pub struct F{}} use m::F as f; fn f(){use crate::f as again; again()}",
+        "mod m{pub struct A;} use m as renamed; use m::A; impl renamed::A {fn z(){A::z()}}",
+        "struct A; impl A {fn q(){type B=C; type C=A; B::q()}}",
+        "mod m{pub struct A{}} use m::A; mod other{pub fn A(){}} use other::A; impl m::A {fn z(){A::z()}}",
+    ] {
+        let rows = analyze("namespace_dependencies", source);
+        assert_eq!(
+            rows.as_array().unwrap().last().unwrap()["cognitive"],
+            1,
+            "{source}"
+        );
+    }
+}

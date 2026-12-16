@@ -82,13 +82,27 @@ impl Frame {
                 aliases.push(alias);
             }
         }
-        for alias in aliases {
-            let kind = file.alias(&alias.ty, self);
-            self.blocks
-                .last_mut()
-                .unwrap()
-                .types
-                .insert(alias.ident.unraw().to_string(), kind);
+        self.resolve_aliases(file, aliases);
+    }
+
+    fn resolve_aliases(&mut self, file: &FileItems, mut aliases: Vec<&syn::ItemType>) {
+        loop {
+            let pending = aliases.len();
+            aliases.retain(|alias| {
+                let kind = file.alias(&alias.ty, self);
+                if matches!(kind, LocalType::Other) {
+                    return true;
+                }
+                self.blocks
+                    .last_mut()
+                    .unwrap()
+                    .types
+                    .insert(alias.ident.unraw().to_string(), kind);
+                false
+            });
+            if aliases.len() == pending {
+                break;
+            }
         }
     }
 
@@ -252,7 +266,9 @@ pub(super) fn segments(path: &syn::Path) -> Vec<String> {
 #[derive(Default)]
 pub struct FileItems {
     pub module: Vec<String>,
-    imports: HashMap<Vec<String>, Vec<String>>,
+    type_imports: HashMap<Vec<String>, Vec<String>>,
+    value_imports: HashMap<Vec<String>, Vec<String>>,
+    pending: Vec<(Vec<String>, Vec<String>)>,
     declarations: HashMap<Vec<String>, Namespaces>,
 }
 
@@ -272,6 +288,15 @@ impl FileItems {
     pub fn new(items: &[Item]) -> Self {
         let mut file = Self::default();
         file.index(items);
+        for (key, target) in std::mem::take(&mut file.pending) {
+            let declared = file.declarations.get(&target);
+            if declared.is_none_or(|d| d.types) {
+                file.type_imports.insert(key.clone(), target.clone());
+            }
+            if declared.is_none_or(|d| d.values) {
+                file.value_imports.insert(key, target);
+            }
+        }
         file
     }
 
@@ -292,7 +317,7 @@ impl FileItems {
         if let Item::Use(i) = item {
             imports(&i.tree, &mut vec![], &mut |path, name| {
                 let key = self.absolute(&[name]);
-                self.imports.insert(key, self.absolute(path));
+                self.pending.push((key, self.absolute(path)));
             });
         }
         if let Some(id) = type_ident(item) {
@@ -312,8 +337,14 @@ impl FileItems {
     }
 
     pub(super) fn resolve(&self, path: &[String]) -> Vec<String> {
-        let full = self.absolute(path);
-        self.imports.get(&full).cloned().unwrap_or(full)
+        let mut full = vec![];
+        for part in self.absolute(path) {
+            full.push(part);
+            if let Some(target) = self.type_imports.get(&full) {
+                full.clone_from(target);
+            }
+        }
+        full
     }
 
     fn owner_names(&self, path: &[String]) -> Vec<String> {
@@ -323,7 +354,7 @@ impl FileItems {
         {
             names.push(name.clone());
         }
-        for (key, target) in &self.imports {
+        for (key, target) in &self.type_imports {
             if target == path
                 && let Some((name, module)) = key.split_last()
                 && module == self.module
@@ -375,11 +406,20 @@ impl FileItems {
     fn bind_imports(&self, i: &syn::ItemUse, own: &Own, block: &mut Block) {
         imports(&i.tree, &mut vec![], &mut |path, name| {
             let full = self.resolve(path);
-            let declared = self.declarations.get(&full);
-            if declared.is_none_or(|d| d.types) {
+            let key = self.absolute(path);
+            if self
+                .declarations
+                .get(&full)
+                .map_or_else(|| !self.value_imports.contains_key(&key), |d| d.types)
+            {
                 block.types.insert(name.clone(), self.target(&full, own));
             }
-            if declared.is_none_or(|d| d.values) {
+            let full = self.value_imports.get(&key).unwrap_or(&key);
+            if self
+                .declarations
+                .get(full)
+                .map_or_else(|| !self.type_imports.contains_key(&key), |d| d.values)
+            {
                 let alias = matches!(own, Own::Function {name, in_module:true}
                     if full.split_last() == Some((name, self.module.as_slice())));
                 block.values.push(Binding { name, alias });
