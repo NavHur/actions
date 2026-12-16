@@ -285,3 +285,63 @@ fn accepts_what_cpython_accepts() {
         );
     }
 }
+
+#[test]
+fn recursion_follows_the_binding_a_name_resolves_to() {
+    let source = "\
+def direct(n):
+    return direct(n)
+def parameter(parameter):
+    parameter()
+def local(other):
+    local()
+    local = other
+def comprehension(items):
+    return [comprehension() for comprehension in items]
+def walrus(items):
+    [(walrus := item) for item in items]
+    walrus()
+def declared():
+    global declared
+    declared = None
+    declared()
+def imported():
+    import imported
+    imported()
+def outer():
+    def inner():
+        inner()
+    outer()
+def hidden():
+    def hidden():
+        pass
+    hidden()
+def enclosing():
+    def helper():
+        nonlocal helper
+        helper()
+    helper = None
+fact = lambda n: fact(n - 1) if n else 1
+shadow = lambda shadow: shadow()
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[
+            ("direct", 1, Some(1), 1),
+            ("parameter", 3, Some(0), 1),
+            ("local", 5, Some(0), 1),
+            ("comprehension", 8, Some(0), 2),
+            ("walrus", 10, Some(0), 2),
+            ("declared", 13, Some(1), 1),
+            ("imported", 17, Some(0), 1),
+            ("outer", 20, Some(2), 1),
+            ("inner", 21, None, 1),
+            ("hidden", 24, Some(0), 1),
+            ("hidden", 25, None, 1),
+            ("enclosing", 28, Some(1), 1),
+            ("helper", 29, None, 1),
+            ("<lambda>", 33, Some(2), 2),
+            ("<lambda>", 34, Some(0), 1),
+        ])
+    );
+}

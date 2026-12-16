@@ -10,6 +10,8 @@ use ruff_python_ast::{
 };
 use ruff_text_size::{Ranged, TextSize};
 
+use super::recursion::Own;
+use super::scope::{Binding, Scope, Scopes};
 use super::source::Lines;
 use crate::scorer::{Function, Scorer, operator_runs};
 
@@ -32,7 +34,10 @@ pub struct Analyzer<'a> {
     lines: &'a Lines<'a>,
     tokens: &'a Tokens,
     scorer: Scorer,
-    classes: Vec<String>,
+    /// Each open class: its name and the scope binding it, innermost last.
+    classes: Vec<(String, Binding)>,
+    scopes: Scopes,
+    frames: Vec<Own>,
 }
 
 impl<'a> Analyzer<'a> {
@@ -42,6 +47,8 @@ impl<'a> Analyzer<'a> {
             tokens,
             scorer: Scorer::default(),
             classes: Vec::new(),
+            scopes: Scopes::new(),
+            frames: Vec::new(),
         }
     }
 
@@ -115,7 +122,13 @@ impl<'a> Analyzer<'a> {
             }
             Stmt::Assign(node) => {
                 self.exprs(&node.targets);
-                self.expr(&node.value);
+                match (&node.targets[..], &*node.value) {
+                    ([Expr::Name(target)], Expr::Lambda(lambda)) => {
+                        let binding = self.scopes.resolve(&target.id);
+                        self.lambda(lambda, Some((target.id.to_string(), binding)));
+                    }
+                    _ => self.expr(&node.value),
+                }
             }
             Stmt::AugAssign(node) => {
                 self.expr(&node.target);
@@ -164,8 +177,11 @@ impl<'a> Analyzer<'a> {
                 self.expr(&keyword.value);
             }
         }
-        self.classes.push(class.name.to_string());
+        let binding = self.scopes.resolve(&class.name);
+        self.classes.push((class.name.to_string(), binding));
+        self.scopes.push(Scope::class(&class.body));
         self.body(&class.body);
+        self.scopes.pop();
         self.classes.pop();
     }
 
@@ -184,16 +200,28 @@ impl<'a> Analyzer<'a> {
         }
         let in_class = !self.classes.is_empty() && !self.scorer.active();
         let short = function.name.as_str();
-        let (name, own_names) = if in_class {
-            let name = format!("{}.{short}", self.classes.join("."));
-            (name, vec![format!("self.{short}"), format!("cls.{short}")])
+        let name = if in_class {
+            let classes: Vec<&str> = self.classes.iter().map(|(name, _)| name.as_str()).collect();
+            format!("{}.{short}", classes.join("."))
         } else {
-            (short.to_owned(), vec![short.to_owned()])
+            short.to_owned()
         };
         let line = self.lines.line(self.def_start(function));
         let end_line = self.lines.line(function.end());
+        let own_names = match self.scopes.innermost().is_class() {
+            true => vec![format!("self.{short}"), format!("cls.{short}")],
+            false => Vec::new(),
+        };
         self.scorer.function(name, line, end_line, own_names);
+        let binding = self.scopes.resolve(short);
+        let is_method = self.scopes.innermost().is_class();
+        self.scopes.push(Scope::function(function));
+        // A method's name is bound in its class, which no call inside a function can see.
+        let name = (!is_method).then(|| (short.to_owned(), binding));
+        self.frames.push(Own { name });
         self.body(&function.body);
+        self.frames.pop();
+        self.scopes.pop();
         self.scorer.end_function();
     }
 
@@ -209,24 +237,30 @@ impl<'a> Analyzer<'a> {
             .map_or(function.start(), Ranged::start)
     }
 
-    fn lambda(&mut self, lambda: &'a ExprLambda) {
+    /// A lambda; `name` is the variable and scope a `name = lambda` assignment binds it to.
+    fn lambda(&mut self, lambda: &'a ExprLambda, name: Option<(String, Binding)>) {
         let line = self.lines.line(lambda.start());
         let end_line = self.lines.line(lambda.end());
         self.scorer
             .function("<lambda>".to_owned(), line, end_line, Vec::new());
+        let scope = Scope::lambda(lambda.parameters.as_deref(), &lambda.body);
+        self.scopes.push(scope);
+        self.frames.push(Own { name });
         self.expr(&lambda.body);
+        self.frames.pop();
+        self.scopes.pop();
         self.scorer.end_function();
     }
 
     fn call(&mut self, call: &'a ExprCall) {
-        match &*call.func {
-            Expr::Name(name) => self.scorer.call(name.id.as_str()),
-            Expr::Attribute(attribute) => {
-                if let Expr::Name(ExprName { id, .. }) = &*attribute.value {
-                    self.scorer.call(&format!("{id}.{}", attribute.attr));
-                }
-            }
-            _ => {}
+        let own = self.frames.last();
+        if own.is_some_and(|own| own.calls_itself(&self.scopes, &call.func)) {
+            self.scorer.recursive_call();
+        }
+        if let Expr::Attribute(attribute) = &*call.func
+            && let Expr::Name(ExprName { id, .. }) = &*attribute.value
+        {
+            self.scorer.call(&format!("{id}.{}", attribute.attr));
         }
         self.expr(&call.func);
         self.exprs(&call.arguments.args);
@@ -363,7 +397,7 @@ impl<'a> Analyzer<'a> {
     fn expr(&mut self, expression: &'a Expr) {
         match expression {
             Expr::BoolOp(node) => self.bool_op(node, false),
-            Expr::Lambda(node) => self.lambda(node),
+            Expr::Lambda(node) => self.lambda(node, None),
             Expr::If(node) => self.if_exp(node),
             Expr::Call(node) => self.call(node),
             Expr::ListComp(node) => self.comprehension(&[&node.elt], &node.generators),

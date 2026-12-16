@@ -1,0 +1,239 @@
+//! Python's name resolution, enough to tell which binding a call's name reaches: a name bound anywhere in a
+//! function is local to all of it unless declared `global` or `nonlocal`, and code in a function never sees
+//! the scope of a class around it. ceiling: a comprehension's variables count as the enclosing function's.
+
+use std::collections::HashSet;
+
+use ruff_python_ast::visitor::{self, Visitor};
+use ruff_python_ast::{
+    Alias, ExceptHandler, Expr, ExprContext, ExprName, ExprNamed, Parameters, Pattern, Stmt,
+    StmtClassDef, StmtFunctionDef,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Module,
+    Function,
+    Class,
+}
+
+pub struct Scope {
+    kind: Kind,
+    locals: HashSet<String>,
+    globals: HashSet<String>,
+    nonlocals: HashSet<String>,
+}
+
+/// The scope that binds a name: an index into `Scopes`, valid while that scope is open.
+pub type Binding = usize;
+
+impl Scope {
+    fn new(kind: Kind, names: Names) -> Self {
+        Scope {
+            kind,
+            locals: names.locals,
+            globals: names.globals,
+            nonlocals: names.nonlocals,
+        }
+    }
+
+    pub fn function(function: &StmtFunctionDef) -> Self {
+        let mut names = Names::default();
+        names.visit_body(&function.body);
+        names.parameters(&function.parameters);
+        Scope::new(Kind::Function, names)
+    }
+
+    pub fn lambda(parameters: Option<&Parameters>, body: &Expr) -> Self {
+        let mut names = Names::default();
+        names.visit_expr(body);
+        if let Some(parameters) = parameters {
+            names.parameters(parameters);
+        }
+        Scope::new(Kind::Function, names)
+    }
+
+    pub fn class(body: &[Stmt]) -> Self {
+        let mut names = Names::default();
+        names.visit_body(body);
+        Scope::new(Kind::Class, names)
+    }
+
+    pub fn is_class(&self) -> bool {
+        self.kind == Kind::Class
+    }
+
+    /// The binding `name` reaches here, at `index`, if this scope decides it.
+    fn binding(&self, name: &str, index: Binding) -> Option<Binding> {
+        if self.globals.contains(name) {
+            return Some(0);
+        }
+        let local = self.locals.contains(name) && !self.nonlocals.contains(name);
+        local.then_some(index)
+    }
+}
+
+/// The scopes open at the walk's position, the module's first.
+pub struct Scopes(Vec<Scope>);
+
+impl Scopes {
+    pub fn new() -> Self {
+        Scopes(vec![Scope::new(Kind::Module, Names::default())])
+    }
+
+    pub fn push(&mut self, scope: Scope) -> Binding {
+        self.0.push(scope);
+        self.0.len() - 1
+    }
+
+    pub fn pop(&mut self) -> Scope {
+        assert!(self.0.len() > 1, "the module scope stays open");
+        self.0.pop().expect("an open scope")
+    }
+
+    pub fn innermost(&self) -> &Scope {
+        self.0.last().expect("the module scope stays open")
+    }
+
+    /// The scope whose binding `name` reaches from the innermost scope; the module's for globals and builtins.
+    pub fn resolve(&self, name: &str) -> Binding {
+        let innermost = self.0.len() - 1;
+        self.0
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(index, scope)| *index == innermost || !scope.is_class())
+            .find_map(|(index, scope)| scope.binding(name, index))
+            .unwrap_or(0)
+    }
+}
+
+/// The names a scope binds, from its body without descending into the scopes nested in it.
+#[derive(Default)]
+struct Names {
+    locals: HashSet<String>,
+    globals: HashSet<String>,
+    nonlocals: HashSet<String>,
+}
+
+impl Names {
+    fn bind(&mut self, name: &str) {
+        self.locals.insert(name.to_owned());
+    }
+
+    fn parameters(&mut self, parameters: &Parameters) {
+        for parameter in parameters.iter() {
+            self.bind(parameter.name());
+        }
+    }
+
+    fn function_header(&mut self, function: &StmtFunctionDef) {
+        self.bind(&function.name);
+        for decorator in &function.decorator_list {
+            self.visit_expr(&decorator.expression);
+        }
+        self.defaults(&function.parameters);
+    }
+
+    fn class_header(&mut self, class: &StmtClassDef) {
+        self.bind(&class.name);
+        for decorator in &class.decorator_list {
+            self.visit_expr(&decorator.expression);
+        }
+        if let Some(arguments) = &class.arguments {
+            self.visit_arguments(arguments);
+        }
+    }
+
+    /// Parameter defaults are evaluated in the scope that defines the function.
+    fn defaults(&mut self, parameters: &Parameters) {
+        let defaults = parameters
+            .iter_non_variadic_params()
+            .filter_map(|parameter| parameter.default());
+        for default in defaults {
+            self.visit_expr(default);
+        }
+    }
+
+    /// `import a.b` binds `a`; `as` binds its name; `from m import *` binds nothing we can see.
+    fn imports(&mut self, names: &[Alias], dotted: bool) {
+        for alias in names {
+            let bound = match &alias.asname {
+                Some(asname) => asname.as_str(),
+                None if dotted => alias.name.split('.').next().unwrap_or_default(),
+                None => alias.name.as_str(),
+            };
+            if bound != "*" {
+                self.bind(bound);
+            }
+        }
+    }
+
+    fn name(&mut self, name: &ExprName) {
+        let binds = matches!(name.ctx, ExprContext::Store | ExprContext::Del);
+        if binds {
+            self.bind(&name.id);
+        }
+    }
+
+    /// `target := value`.
+    fn walrus(&mut self, named: &ExprNamed) {
+        if let Expr::Name(target) = &*named.target {
+            self.bind(&target.id);
+        }
+        self.visit_expr(&named.value);
+    }
+}
+
+impl<'a> Visitor<'a> for Names {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        match stmt {
+            Stmt::FunctionDef(function) => self.function_header(function),
+            Stmt::ClassDef(class) => self.class_header(class),
+            Stmt::Global(global) => self
+                .globals
+                .extend(global.names.iter().map(ToString::to_string)),
+            Stmt::Nonlocal(nonlocal) => {
+                self.nonlocals
+                    .extend(nonlocal.names.iter().map(ToString::to_string));
+            }
+            Stmt::Import(import) => self.imports(&import.names, true),
+            Stmt::ImportFrom(import) => self.imports(&import.names, false),
+            _ => visitor::walk_stmt(self, stmt),
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        match expr {
+            Expr::Name(name) => self.name(name),
+            Expr::Named(named) => self.walrus(named),
+            Expr::Lambda(lambda) => {
+                if let Some(parameters) = &lambda.parameters {
+                    self.defaults(parameters);
+                }
+            }
+            _ => visitor::walk_expr(self, expr),
+        }
+    }
+
+    fn visit_except_handler(&mut self, handler: &'a ExceptHandler) {
+        let ExceptHandler::ExceptHandler(inner) = handler;
+        if let Some(name) = &inner.name {
+            self.bind(name);
+        }
+        visitor::walk_except_handler(self, handler);
+    }
+
+    fn visit_pattern(&mut self, pattern: &'a Pattern) {
+        let bound = match pattern {
+            Pattern::MatchAs(node) => node.name.as_ref(),
+            Pattern::MatchStar(node) => node.name.as_ref(),
+            Pattern::MatchMapping(node) => node.rest.as_ref(),
+            _ => None,
+        };
+        if let Some(name) = bound {
+            self.bind(name);
+        }
+        visitor::walk_pattern(self, pattern);
+    }
+}
