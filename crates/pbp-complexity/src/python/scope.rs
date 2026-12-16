@@ -38,11 +38,14 @@ impl Scope {
         }
     }
 
-    pub fn function(function: &StmtFunctionDef) -> Self {
+    /// A function's scope; `receiver` is its first parameter's name when it is a method that never rebinds it.
+    pub fn function(function: &StmtFunctionDef) -> (Self, Option<String>) {
         let mut names = Names::default();
         names.visit_body(&function.body);
+        let receiver = first_parameter(&function.parameters)
+            .filter(|first| !names.locals.contains(first) && !is_static(function));
         names.parameters(&function.parameters);
-        Scope::new(Kind::Function, names)
+        (Scope::new(Kind::Function, names), receiver)
     }
 
     pub fn lambda(parameters: Option<&Parameters>, body: &Expr) -> Self {
@@ -81,6 +84,26 @@ impl Scope {
         let local = self.locals.contains(name) && !self.nonlocals.contains(name);
         local.then_some(index)
     }
+}
+
+fn first_parameter(parameters: &Parameters) -> Option<String> {
+    let first = parameters
+        .posonlyargs
+        .iter()
+        .chain(&parameters.args)
+        .next()?;
+    Some(first.parameter.name.to_string())
+}
+
+fn is_static(function: &StmtFunctionDef) -> bool {
+    function
+        .decorator_list
+        .iter()
+        .any(|decorator| match &decorator.expression {
+            Expr::Name(name) => name.id.as_str() == "staticmethod",
+            Expr::Attribute(attribute) => attribute.attr.as_str() == "staticmethod",
+            _ => false,
+        })
 }
 
 /// The scopes open at the walk's position, the module's first.

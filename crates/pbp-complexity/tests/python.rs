@@ -347,6 +347,59 @@ shadow = lambda shadow: shadow()
 }
 
 #[test]
+fn methods_recurse_through_their_receiver_and_class_binding() {
+    let source = "\
+class Walker:
+    def walk(self):
+        self.walk()
+    def via_class(self):
+        Walker.via_class(self)
+    @staticmethod
+    def static(other):
+        other.static()
+    @staticmethod
+    def static_owner():
+        Walker.static_owner()
+    @classmethod
+    def build(cls):
+        cls.build()
+    def rebound(self, other):
+        self = other
+        self.rebound()
+    def shadowed(self, Walker):
+        Walker.shadowed(self)
+    def bare(self):
+        bare()
+    def comprehension(self, items):
+        return [self.comprehension() for self in items]
+    def __init__(self):
+        Walker()
+def factory():
+    class Local:
+        def method(self):
+            self.method()
+    return Local
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[
+            ("Walker.walk", 2, Some(1), 1),
+            ("Walker.via_class", 4, Some(1), 1),
+            ("Walker.static", 7, Some(0), 1),
+            ("Walker.static_owner", 10, Some(1), 1),
+            ("Walker.build", 13, Some(1), 1),
+            ("Walker.rebound", 15, Some(0), 1),
+            ("Walker.shadowed", 18, Some(0), 1),
+            ("Walker.bare", 20, Some(0), 1),
+            ("Walker.comprehension", 22, Some(0), 2),
+            ("Walker.__init__", 24, Some(1), 1),
+            ("factory", 26, Some(1), 1),
+            ("method", 28, None, 1),
+        ])
+    );
+}
+
+#[test]
 fn comprehension_variables_stay_in_the_comprehension() {
     // A comprehension's variable shadows nothing outside it, and its first iterable runs outside it.
     let source = "\

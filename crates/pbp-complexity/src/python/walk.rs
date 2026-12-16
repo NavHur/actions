@@ -5,12 +5,12 @@
 use ruff_python_ast::token::{TokenKind, Tokens};
 use ruff_python_ast::{
     BoolOp, Comprehension, ElifElseClause, ExceptHandler, Expr, ExprBoolOp, ExprCall, ExprDict,
-    ExprIf, ExprLambda, ExprName, InterpolatedStringElements, Pattern, Stmt, StmtClassDef,
-    StmtFunctionDef, StmtMatch, StmtTry, TypeParam, TypeParams,
+    ExprIf, ExprLambda, InterpolatedStringElements, Pattern, Stmt, StmtClassDef, StmtFunctionDef,
+    StmtMatch, StmtTry, TypeParam, TypeParams,
 };
 use ruff_text_size::{Ranged, TextSize};
 
-use super::recursion::Own;
+use super::recursion::{Method, Own};
 use super::scope::{Binding, Scope, Scopes};
 use super::source::Lines;
 use crate::scorer::{Function, Scorer, operator_runs};
@@ -208,17 +208,28 @@ impl<'a> Analyzer<'a> {
         };
         let line = self.lines.line(self.def_start(function));
         let end_line = self.lines.line(function.end());
-        let own_names = match self.scopes.innermost().is_class() {
-            true => vec![format!("self.{short}"), format!("cls.{short}")],
-            false => Vec::new(),
-        };
-        self.scorer.function(name, line, end_line, own_names);
+        self.scorer.function(name, line, end_line, Vec::new());
         let binding = self.scopes.resolve(short);
         let is_method = self.scopes.innermost().is_class();
-        self.scopes.push(Scope::function(function));
+        let (scope, receiver) = Scope::function(function);
+        let method = is_method.then(|| Method {
+            name: short.to_owned(),
+            receiver,
+            class: self
+                .classes
+                .last()
+                .expect("a method's class is open")
+                .clone(),
+            constructor: matches!(short, "__init__" | "__new__"),
+        });
+        let scope = self.scopes.push(scope);
         // A method's name is bound in its class, which no call inside a function can see.
         let name = (!is_method).then(|| (short.to_owned(), binding));
-        self.frames.push(Own { name });
+        self.frames.push(Own {
+            scope,
+            name,
+            method,
+        });
         self.body(&function.body);
         self.frames.pop();
         self.scopes.pop();
@@ -244,8 +255,12 @@ impl<'a> Analyzer<'a> {
         self.scorer
             .function("<lambda>".to_owned(), line, end_line, Vec::new());
         let scope = Scope::lambda(lambda.parameters.as_deref(), &lambda.body);
-        self.scopes.push(scope);
-        self.frames.push(Own { name });
+        let scope = self.scopes.push(scope);
+        self.frames.push(Own {
+            scope,
+            name,
+            method: None,
+        });
         self.expr(&lambda.body);
         self.frames.pop();
         self.scopes.pop();
@@ -256,11 +271,6 @@ impl<'a> Analyzer<'a> {
         let own = self.frames.last();
         if own.is_some_and(|own| own.calls_itself(&self.scopes, &call.func)) {
             self.scorer.recursive_call();
-        }
-        if let Expr::Attribute(attribute) = &*call.func
-            && let Expr::Name(ExprName { id, .. }) = &*attribute.value
-        {
-            self.scorer.call(&format!("{id}.{}", attribute.attr));
         }
         self.expr(&call.func);
         self.exprs(&call.arguments.args);

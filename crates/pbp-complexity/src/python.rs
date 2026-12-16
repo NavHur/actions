@@ -9,8 +9,9 @@
 //! - Comprehensions: each `if` clause and each `for` clause after the first add 1 to both metrics; the first
 //!   `for` adds 1 to cyclomatic only.
 //! - Recursion (once per function): a call whose name resolves, by Python's scope rules (scope.rs), to the
-//!   binding the function's `def`, or a `name = lambda` assignment, created; a method calling itself
-//!   through `self.` or `cls.`.
+//!   binding the function's `def`, or a `name = lambda` assignment, created. A method also reaches itself
+//!   through its first parameter (`self`, `cls`) unless it is a `staticmethod` or rebinds it, and through
+//!   its class's binding (`Walker.walk`); `__init__` and `__new__` through a call of the class.
 //!
 //! A file is rejected exactly when CPython 3.15's `ast.parse` rejects it; see syntax.rs.
 
