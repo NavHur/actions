@@ -11,7 +11,7 @@ import {
 } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { basename, extname, join, resolve } from 'node:path'
+import { basename, dirname, extname, join, matchesGlob, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { parseAstro, projectParser, svelteScript, astroScript } from './max-props.mjs'
@@ -70,11 +70,25 @@ export function acrossFunctionsOption({ rules = {} }) {
   )
 }
 
+function templateOptions(oxlint, config) {
+  const root = config ? dirname(resolve(config)) : process.cwd()
+  const { rules, overrides = [] } = effectiveConfig(oxlint, config)
+  return (file) => {
+    const path = relative(root, file)
+    const effective = { ...rules }
+    for (const override of overrides) {
+      if (override.files.some((glob) => matchesGlob(path, glob)))
+        Object.assign(effective, override.rules)
+    }
+    return { acrossFunctions: acrossFunctionsOption({ rules: effective }) }
+  }
+}
+
 function checkFile(file, options) {
   const extension = extname(file)
   if (!isFrameworkFile(file)) return []
   const source = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
-  return templateTernaries(source, extension, process.cwd(), options).map((offset) => {
+  return templateTernaries(source, extension, process.cwd(), options(file)).map((offset) => {
     const line = source.slice(0, offset).split('\n').length
     return `${file}:${line}: Nested conditional expression; use if/else or a named helper.`
   })
@@ -321,11 +335,11 @@ if (
     pluginNamespace: values['plugin-namespace'],
     usedDirectives,
   })
-  const acrossFunctions =
+  const options =
     files.some(isFrameworkFile) &&
-    acrossFunctionsOption(effectiveConfig(resolve(values.oxlint), values['native-config']))
+    templateOptions(resolve(values.oxlint), values['native-config'])
   const reports = [
-    ...files.flatMap((file) => checkFile(file, { acrossFunctions })),
+    ...files.flatMap((file) => checkFile(file, options)),
     ...props.map(({ file, line, message }) => `${file}:${line}: ${message}`),
   ]
   for (const report of reports) console.error(report)

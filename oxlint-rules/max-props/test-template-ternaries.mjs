@@ -117,10 +117,21 @@ function checkTemplateTernariesAcrossFunctions(extension) {
   for (const name of ['eslint', 'unicorn']) {
     assert.equal(acrossFunctionsOption(rule({ acrossFunctions: true }, name)), false)
   }
-  for (const name of ['conditional', '@scope/conditional']) {
-    writeFileSync(config, JSON.stringify(rule({ acrossFunctions: true }, name)))
+  const other = join(scratch, 'excluded.' + extension)
+  writeFileSync(other, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
+  const { jsPlugins, rules } = rule({ acrossFunctions: true })
+  const scoped = {
+    jsPlugins,
+    overrides: [
+      { files: ['**/*.{svelte,astro}'], rules },
+      { files: ['excluded.*'], rules: rule({ acrossFunctions: false }).rules },
+    ],
+  }
+  for (const body of [{ jsPlugins, rules }, rule({ acrossFunctions: true }, '@scope/conditional'), scoped]) {
+    writeFileSync(config, JSON.stringify(body))
+    const args = body === scoped ? [...command, other] : command
     assert.throws(
-      () => execFileSync(process.execPath, command, options),
+      () => execFileSync(process.execPath, args, options),
       (error) => {
         assert.equal(error.status, 1)
         assert.deepEqual(
