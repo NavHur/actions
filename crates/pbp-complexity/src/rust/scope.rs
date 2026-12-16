@@ -1,6 +1,7 @@
 //! Which function a call names: the local bindings in scope inside each function body, and the forms that
 //! reach the function itself.
 
+use syn::ext::IdentExt;
 use syn::visit::{self, Visit};
 use syn::{Expr, Fields, Item, Pat, PatIdent, UseTree};
 
@@ -20,22 +21,28 @@ struct Binding {
     alias: bool,
 }
 
+#[derive(Default)]
+struct Block {
+    values: Vec<Binding>,
+    types: Vec<String>,
+}
+
 /// One function body: what it is, and the bindings of each block open inside it, innermost last.
 pub struct Frame {
     own: Own,
-    blocks: Vec<Vec<Binding>>,
+    blocks: Vec<Block>,
 }
 
 impl Frame {
     pub fn new(own: Own) -> Self {
         Frame {
             own,
-            blocks: vec![Vec::new()],
+            blocks: vec![Block::default()],
         }
     }
 
     pub fn open(&mut self) {
-        self.blocks.push(Vec::new());
+        self.blocks.push(Block::default());
     }
 
     pub fn close(&mut self) {
@@ -54,6 +61,8 @@ impl Frame {
     /// Bind the value-namespace items a block declares, which are in scope across the whole block.
     pub fn bind_items<'a>(&mut self, items: impl Iterator<Item = &'a Item>) {
         for item in items {
+            let block = self.blocks.last_mut().expect("open block");
+            type_names(item, &mut block.types);
             let mut names = Vec::new();
             item_names(item, &mut names);
             for name in names {
@@ -64,9 +73,9 @@ impl Frame {
 
     /// `let name = value;`: an alias of the function when the binding is immutable and the value names it.
     pub fn bind_let(&mut self, pat: &Pat, value: Option<&Expr>) {
-        let alias = plain_binding(pat).zip(value.and_then(single_name));
+        let alias = plain_binding(pat).zip(value);
         match alias {
-            Some((name, value)) if self.resolves_to_own(&value) => self.bind(name, true),
+            Some((name, value)) if self.calls_itself(value) => self.bind(name, true),
             _ => self.bind_pattern(pat),
         }
     }
@@ -75,6 +84,7 @@ impl Frame {
         self.blocks
             .last_mut()
             .expect("a frame always has its body's block")
+            .values
             .push(Binding { name, alias });
     }
 
@@ -83,7 +93,7 @@ impl Frame {
             .blocks
             .iter()
             .rev()
-            .flat_map(|block| block.iter().rev());
+            .flat_map(|block| block.values.iter().rev());
         let local = innermost_first.find(|binding| binding.name == name);
         match local {
             Some(binding) => binding.alias,
@@ -102,7 +112,9 @@ impl Frame {
                 *in_module && module == "self" && called == name
             }
             (Own::Method { name, owner }, [ty, called]) => {
-                called == name && (ty == "Self" || ty == owner)
+                called == name
+                    && (ty == "Self"
+                        || ty == owner && !self.blocks.iter().any(|block| block.types.contains(ty)))
             }
             _ => false,
         }
@@ -113,18 +125,23 @@ impl Frame {
         let Own::Method { name, .. } = &self.own else {
             return false;
         };
-        name == method && matches!(receiver, Expr::Path(path) if path.path.is_ident("self"))
+        name == method
+            && matches!(transparent(receiver), Expr::Path(path) if path.path.is_ident("self"))
     }
 }
 
 /// The segments of a path expression that starts from the current scope: not `::a` or `<T as U>::a`.
 fn relative_path(expr: &Expr) -> Option<Vec<String>> {
-    let Expr::Path(path) = expr else {
+    let Expr::Path(path) = transparent(expr) else {
         return None;
     };
     let relative = path.qself.is_none() && path.path.leading_colon.is_none();
     let segments = path.path.segments.iter();
-    relative.then(|| segments.map(|segment| segment.ident.to_string()).collect())
+    relative.then(|| {
+        segments
+            .map(|segment| segment.ident.unraw().to_string())
+            .collect()
+    })
 }
 
 /// `name` or `name: Type`, bound neither `mut` nor `ref`.
@@ -137,29 +154,40 @@ fn plain_binding(pat: &Pat) -> Option<String> {
             subpat: None,
             ident,
             ..
-        }) => Some(ident.to_string()),
+        }) => Some(ident.unraw().to_string()),
         _ => None,
     }
 }
 
-/// A one-segment path expression's name.
-fn single_name(expr: &Expr) -> Option<String> {
+fn transparent(expr: &Expr) -> &Expr {
     match expr {
-        Expr::Path(path) if path.qself.is_none() && path.path.leading_colon.is_none() => {
-            path.path.get_ident().map(ToString::to_string)
-        }
-        Expr::Paren(paren) => single_name(&paren.expr),
-        _ => None,
+        Expr::Paren(node) => transparent(&node.expr),
+        Expr::Cast(node) if matches!(*node.ty, syn::Type::BareFn(_)) => transparent(&node.expr),
+        _ => expr,
     }
+}
+
+fn type_names(item: &Item, names: &mut Vec<String>) {
+    let ident = match item {
+        Item::Struct(i) => &i.ident,
+        Item::Enum(i) => &i.ident,
+        Item::Type(i) => &i.ident,
+        Item::Union(i) => &i.ident,
+        Item::Trait(i) => &i.ident,
+        Item::Mod(i) => &i.ident,
+        Item::Use(i) => return use_names(&i.tree, names),
+        _ => return,
+    };
+    names.push(ident.unraw().to_string());
 }
 
 fn item_names(item: &Item, names: &mut Vec<String>) {
     match item {
-        Item::Fn(item) => names.push(item.sig.ident.to_string()),
-        Item::Const(item) => names.push(item.ident.to_string()),
-        Item::Static(item) => names.push(item.ident.to_string()),
+        Item::Fn(item) => names.push(item.sig.ident.unraw().to_string()),
+        Item::Const(item) => names.push(item.ident.unraw().to_string()),
+        Item::Static(item) => names.push(item.ident.unraw().to_string()),
         Item::Struct(item) if !matches!(item.fields, Fields::Named(_)) => {
-            names.push(item.ident.to_string());
+            names.push(item.ident.unraw().to_string());
         }
         Item::Use(item) => use_names(&item.tree, names),
         _ => {}
@@ -169,8 +197,8 @@ fn item_names(item: &Item, names: &mut Vec<String>) {
 fn use_names(tree: &UseTree, names: &mut Vec<String>) {
     match tree {
         UseTree::Path(path) => use_names(&path.tree, names),
-        UseTree::Name(name) if name.ident != "self" => names.push(name.ident.to_string()),
-        UseTree::Rename(rename) => names.push(rename.rename.to_string()),
+        UseTree::Name(name) if name.ident != "self" => names.push(name.ident.unraw().to_string()),
+        UseTree::Rename(rename) => names.push(rename.rename.unraw().to_string()),
         UseTree::Group(group) => {
             for tree in &group.items {
                 use_names(tree, names);
@@ -186,7 +214,7 @@ struct PatternNames(Vec<String>);
 
 impl<'ast> Visit<'ast> for PatternNames {
     fn visit_pat_ident(&mut self, node: &'ast PatIdent) {
-        self.0.push(node.ident.to_string());
+        self.0.push(node.ident.unraw().to_string());
         visit::visit_pat_ident(self, node);
     }
 

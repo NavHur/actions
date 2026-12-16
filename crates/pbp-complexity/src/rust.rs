@@ -24,6 +24,7 @@
 //! grammar is the upgrade.
 
 use proc_macro2::Span;
+use syn::ext::IdentExt;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
@@ -55,6 +56,7 @@ pub fn analyze(source: &str) -> Result<Vec<Function>, String> {
 
 #[derive(Default)]
 struct Walker {
+    in_block: bool,
     scorer: Scorer,
     /// The `impl` or `trait` whose methods are being walked, innermost last.
     owners: Vec<String>,
@@ -143,7 +145,10 @@ impl Walker {
         let short = signature.ident.to_string();
         let owner = self.owners.last().cloned().unwrap_or_default();
         let name = format!("{owner}::{short}");
-        let own = Own::Method { name: short, owner };
+        let own = Own::Method {
+            name: signature.ident.unraw().to_string(),
+            owner: owner.trim_start_matches("r#").to_owned(),
+        };
         self.function(signature, block, name, own);
     }
 
@@ -261,11 +266,17 @@ impl Walker {
 }
 
 impl<'ast> Visit<'ast> for Walker {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        let outer = std::mem::take(&mut self.in_block);
+        visit::visit_item_mod(self, node);
+        self.in_block = outer;
+    }
+
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
         let name = node.sig.ident.to_string();
-        let in_module = self.frames.is_empty();
+        let in_module = !self.in_block;
         let own = Own::Function {
-            name: name.clone(),
+            name: node.sig.ident.unraw().to_string(),
             in_module,
         };
         self.function(&node.sig, &node.block, name, own);
@@ -331,7 +342,7 @@ impl<'ast> Visit<'ast> for Walker {
     }
 
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
-        let method = node.method.to_string();
+        let method = node.method.unraw().to_string();
         if self
             .frames
             .last()
@@ -344,7 +355,7 @@ impl<'ast> Visit<'ast> for Walker {
 
     /// `let` in an `if` or `while` condition: its bindings reach the branch the caller scoped.
     fn visit_expr_let(&mut self, node: &'ast ExprLet) {
-        self.visit_expr(&node.expr);
+        visit::visit_expr_let(self, node);
         self.bind_pattern(&node.pat);
     }
 
@@ -357,7 +368,9 @@ impl<'ast> Visit<'ast> for Walker {
                     _ => None,
                 }));
             }
+            let outer = std::mem::replace(&mut walker.in_block, true);
             visit::visit_block(walker, node);
+            walker.in_block = outer;
         });
     }
 

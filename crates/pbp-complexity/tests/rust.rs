@@ -332,3 +332,39 @@ impl W {
         ])
     );
 }
+
+#[test]
+fn recursion_respects_path_syntax_and_item_containers() {
+    let source = "fn f(){(f)()}
+fn g<T>(){let a=g::<T>;a()}
+fn x(r#x:fn()){x()}
+fn h(){r#h()}
+fn a(){let b=self::a;b()}
+fn c(){let b=c as fn();b()}
+fn q(){mod sub {fn inner(){self::inner()}}}
+struct A;
+impl A {fn m(){
+struct A; impl A {fn m(){}}
+A::m()}
+fn other(&self){(self).other()}}
+macro_rules! p { ($e:expr) => { Some(_) } }
+fn probe(v: Option<i32>) { if let p!(if true {1} else {2}) = v {} }
+";
+    assert_eq!(
+        scores(&analyze("paths", source)),
+        expected(&[
+            ("f", 1, Some(1), 1),
+            ("g", 2, Some(1), 1),
+            ("x", 3, Some(0), 1),
+            ("h", 4, Some(1), 1),
+            ("a", 5, Some(1), 1),
+            ("c", 6, Some(1), 1),
+            ("q", 7, Some(1), 1),
+            ("inner", 7, None, 1),
+            ("A::m", 9, Some(0), 1),
+            ("A::m", 10, None, 1),
+            ("A::other", 12, Some(1), 1),
+            ("probe", 14, Some(3), 3)
+        ])
+    );
+}
