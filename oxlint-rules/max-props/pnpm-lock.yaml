@@ -20,6 +20,9 @@ importers:
       oxlint:
         specifier: 1.94.0
         version: 1.94.0
+      picomatch:
+        specifier: 4.0.7
+        version: 4.0.7
       svelte:
         specifier: 5.59.2
         version: 5.59.2
@@ -326,6 +329,10 @@ packages:
       vite-plus:
         optional: true
 
+  picomatch@4.0.7:
+    resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
+    engines: {node: '>=12'}
+
   svelte@5.59.2:
     resolution: {integrity: sha512-XsSgJYzoRJ1GfD5IOJorwRy77eIEv8I1p+3wDQGkDIEbVd8BFXCy4PTQ8diPtuazRRHq6IWidBg2m3rDrqNtcA==}
     engines: {node: '>=18'}
@@ -560,6 +567,8 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.94.0
       '@oxlint/binding-win32-ia32-msvc': 1.94.0
       '@oxlint/binding-win32-x64-msvc': 1.94.0
+
+  picomatch@4.0.7: {}
 
   svelte@5.59.2:
     dependencies:

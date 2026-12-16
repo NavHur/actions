@@ -128,6 +128,21 @@ function checkTemplateTernariesAcrossFunctions(extension) {
   const other = join(scratch, 'excluded.' + extension)
   writeFileSync(other, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
   const { jsPlugins, rules } = rule({ acrossFunctions: true })
+  const outside = join(scratch, `App!.${extension}`)
+  const inside = join(scratch, `App1.${extension}`)
+  for (const path of [outside, inside]) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
+  writeFileSync(config, JSON.stringify({
+    jsPlugins,
+    overrides: [{ files: [`App[.-9].${extension}`], rules }],
+  }))
+  assert.throws(
+    () => execFileSync(process.execPath, [...command, outside, inside], options),
+    (error) => {
+      assert.equal(error.status, 1)
+      assert.equal(error.stderr.trim(), `${inside}:1: ${NESTED_MESSAGE}`)
+      return true
+    },
+  )
   const scoped = {
     jsPlugins,
     overrides: [

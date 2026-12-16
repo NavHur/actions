@@ -11,10 +11,14 @@ import {
 } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { basename, dirname, extname, join, matchesGlob, relative, resolve } from 'node:path'
+import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { createRequire } from 'node:module'
 import { parseAstro, projectParser, svelteScript, astroScript } from './max-props.mjs'
+
+// Resolve from the pnpm store even with --preserve-symlinks-main.
+const picomatch = createRequire(realpathSync(fileURLToPath(import.meta.url)))('picomatch')
 
 const CHILD_OUTPUT_LIMIT_BYTES = 16 * 1024 * 1024
 
@@ -73,17 +77,14 @@ export function acrossFunctionsOption({ rules = {} }) {
   )
 }
 
-// Oxlint treats dots as ordinary characters. NUL cannot occur in a filename.
-const globOperand = (value) => value.replaceAll('.', '\0')
-
 function templateOptions(oxlint, config) {
   const root = config ? dirname(resolve(config)) : process.cwd()
   const { rules, overrides = [] } = effectiveConfig(oxlint, config)
   return (file) => {
-    const path = globOperand(relative(root, file))
+    const path = relative(root, file)
     const effective = { ...rules }
     for (const override of overrides) {
-      if (override.files.some((glob) => matchesGlob(path, globOperand(glob))))
+      if (override.files.some((glob) => picomatch.isMatch(path, glob, { dot: true, literalBrackets: false })))
         Object.assign(effective, override.rules)
     }
     return { acrossFunctions: acrossFunctionsOption({ rules: effective }) }

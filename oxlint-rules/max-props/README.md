@@ -185,7 +185,7 @@ This repository has no oxfmt, so `build.mjs` runs with a consumer repo's:
    installed where oxlint runs. Make sure the lint glob reaches `.svelte`/`.astro`
    files; plain `vp lint .` does. The plugin checks React directly; framework props and template ternaries need the companion. Also
    copy `template-ternaries.mjs` and the generated `max-props.mjs` (even in TS
-   plugin repos) into the same directory. Run the companion from the project
+   plugin repos) into the same directory and install `picomatch@4` as a dev dependency. Run the companion from the project
    root as part of both local lint and CI, passing every framework source file:
 
    ```sh
