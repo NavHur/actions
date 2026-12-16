@@ -59,6 +59,7 @@ impl<'a> Analyzer<'a> {
     pub fn body(&mut self, statements: &'a [Stmt]) {
         for statement in statements {
             self.stmt(statement);
+            self.scopes.finish_statement(statement);
         }
     }
 

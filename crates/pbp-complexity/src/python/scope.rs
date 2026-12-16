@@ -10,12 +10,11 @@ use ruff_python_ast::{
     Parameters, Pattern, Stmt, StmtClassDef, StmtFunctionDef,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Module,
     TypeParameters,
     Function,
-    Class,
+    Class(Names),
     Comprehension,
 }
 
@@ -75,7 +74,7 @@ impl Scope {
     pub fn class(body: &[Stmt]) -> Self {
         let mut names = Names::default();
         names.visit_body(body);
-        Scope::new(Kind::Class, names)
+        Scope::new(Kind::Class(Names::default()), names)
     }
 
     /// The scope of a comprehension: the names its `for` clauses bind.
@@ -88,7 +87,7 @@ impl Scope {
     }
 
     pub fn is_class(&self) -> bool {
-        self.kind == Kind::Class
+        matches!(self.kind, Kind::Class(_))
     }
 
     /// The binding `name` reaches here, at `index`, if this scope decides it.
@@ -125,10 +124,23 @@ fn is_static(function: &StmtFunctionDef) -> bool {
 pub struct Scopes(Vec<Scope>);
 
 impl Scopes {
+    pub fn finish_statement(&mut self, statement: &Stmt) {
+        if let Some(Scope {
+            kind: Kind::Class(visible),
+            ..
+        }) = self.0.last_mut()
+        {
+            visible.visit_stmt(statement);
+        }
+    }
+
     pub fn bound_name(&self, name: &str) -> BoundName {
         BoundName {
             name: name.to_owned(),
-            binding: self.resolve(name),
+            binding: self
+                .innermost()
+                .binding(name, self.0.len() - 1)
+                .unwrap_or_else(|| self.resolve(name)),
         }
     }
 
@@ -153,6 +165,14 @@ impl Scopes {
     /// The scope whose binding `name` reaches from the innermost scope; the module's for globals and builtins.
     pub fn resolve(&self, name: &str) -> Binding {
         let innermost = self.0.len() - 1;
+        let current = self.innermost();
+        // A pending class local falls back to the module, skipping enclosing functions.
+        if let Kind::Class(visible) = &current.kind
+            && current.binding(name, innermost) == Some(innermost)
+            && !visible.locals.contains(name)
+        {
+            return 0;
+        }
         self.0
             .iter()
             .enumerate()

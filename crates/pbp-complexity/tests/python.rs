@@ -435,3 +435,28 @@ class C[C]:
         ]
     );
 }
+
+#[test]
+fn class_reads_see_only_previous_bindings() {
+    let source = "\
+def g():
+    class Local:
+        x = g()
+        g = None
+def h():
+    class Local:
+        h = h()
+def f():
+    class Local:
+        f = None
+        f()
+";
+    assert_eq!(
+        scores(score(source.as_ref()).unwrap()),
+        named(&[
+            ("g", 1, Some(1), 1),
+            ("h", 5, Some(1), 1),
+            ("f", 8, Some(0), 1),
+        ])
+    );
+}
