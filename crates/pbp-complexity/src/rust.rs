@@ -126,7 +126,7 @@ impl Walker {
     fn function(&mut self, signature: &Signature, block: &Block, name: String, own: Own) {
         let first = line(signature.fn_token.span);
         let last = end_line(block.brace_token.span.close());
-        self.scorer.function(name, first, last, Vec::new());
+        self.scorer.function(name, first, last);
         let mut frame = Frame::new(own);
         for input in &signature.inputs {
             if let FnArg::Typed(typed) = input {
@@ -251,12 +251,8 @@ impl Walker {
 
     fn closure(&mut self, node: &ExprClosure) {
         let span = node.span();
-        self.scorer.function(
-            "<closure>".to_owned(),
-            line(span),
-            end_line(span),
-            Vec::new(),
-        );
+        self.scorer
+            .function("<closure>".to_owned(), line(span), end_line(span));
         self.frames.push(Frame::new(Own::Closure));
         self.visit_expr(&node.body);
         self.frames.pop();

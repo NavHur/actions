@@ -25,7 +25,6 @@ struct Frame {
     function: usize,
     nesting: usize,
     recursion_counted: bool,
-    own_names: Vec<String>,
 }
 
 /// Whether `enter_nesting` raised a level, so `leave_nesting` lowers only what it raised.
@@ -43,15 +42,9 @@ impl Scorer {
         !self.frames.is_empty()
     }
 
-    /// Start scoring a function body; `end_function` closes it. `own_names` are the call forms that count
-    /// as recursion. Returns the function's index, for analyzers that find its end while parsing.
-    pub fn function(
-        &mut self,
-        name: String,
-        line: usize,
-        end_line: usize,
-        own_names: Vec<String>,
-    ) -> usize {
+    /// Start scoring a function body; `end_function` closes it. Returns the function's index, for analyzers
+    /// that find its end while parsing.
+    pub fn function(&mut self, name: String, line: usize, end_line: usize) -> usize {
         let (nesting, cognitive) = match self.frames.last() {
             Some(frame) => (frame.nesting + 1, None),
             None => (0, Some(0)),
@@ -68,7 +61,6 @@ impl Scorer {
             function,
             nesting,
             recursion_counted: false,
-            own_names,
         });
         function
     }
@@ -138,17 +130,6 @@ impl Scorer {
             self.fundamental(1);
         }
     }
-
-    /// Count recursion once per function when `form` names the function itself.
-    pub fn call(&mut self, form: &str) {
-        let Some(frame) = self.frames.last_mut() else {
-            return;
-        };
-        if !frame.recursion_counted && frame.own_names.iter().any(|own| own == form) {
-            frame.recursion_counted = true;
-            self.fundamental(1);
-        }
-    }
 }
 
 /// Runs of like operators in a flattened boolean chain: `a && b || c` is 2.
@@ -171,16 +152,16 @@ mod tests {
     #[test]
     fn nested_functions_fold_cognitive_into_the_top_level_one() {
         let mut scorer = Scorer::default();
-        scorer.function("outer".into(), 1, 9, vec!["outer".into()]);
+        scorer.function("outer".into(), 1, 9);
         scorer.structural();
         let region = scorer.enter_nesting();
-        scorer.function("inner".into(), 3, 5, vec![]);
+        scorer.function("inner".into(), 3, 5);
         scorer.structural();
         scorer.decision(1);
         scorer.end_function();
         scorer.leave_nesting(region);
-        scorer.call("outer");
-        scorer.call("outer");
+        scorer.recursive_call();
+        scorer.recursive_call();
         scorer.end_function();
         let [outer, inner] = &scorer.functions[..] else {
             panic!("two functions")

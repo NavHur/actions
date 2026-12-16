@@ -88,7 +88,7 @@ impl Parser<'_> {
             None => (name.clone(), Own::function(&self.namespace, &name)),
         };
         self.scorer
-            .function(qualified, self.line(start), self.line(closer), Vec::new());
+            .function(qualified, self.line(start), self.line(closer));
         self.frames.push(own);
         self.block();
         self.frames.pop();
@@ -107,8 +107,7 @@ impl Parser<'_> {
         self.skip_until(&["{"]);
         let closer = self.closer(self.i, self.tokens.len() - 1);
         let (line, end_line) = (self.line(start), self.line(closer));
-        self.scorer
-            .function("<closure>".to_owned(), line, end_line, Vec::new());
+        self.scorer.function("<closure>".to_owned(), line, end_line);
         self.frames.push(Own::Closure { variable });
         self.block();
         self.frames.pop();
@@ -126,9 +125,7 @@ impl Parser<'_> {
         self.skip_until(&["T_DOUBLE_ARROW"]);
         self.i += 1;
         let line = self.line(start);
-        let function = self
-            .scorer
-            .function("<arrow>".to_owned(), line, line, Vec::new());
+        let function = self.scorer.function("<arrow>".to_owned(), line, line);
         self.frames.push(Own::Arrow);
         let mut ends = stop.to_vec();
         ends.extend([",", ")", "]", "}"]);

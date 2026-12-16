@@ -208,7 +208,7 @@ impl<'a> Analyzer<'a> {
         };
         let line = self.lines.line(self.def_start(function));
         let end_line = self.lines.line(function.end());
-        self.scorer.function(name, line, end_line, Vec::new());
+        self.scorer.function(name, line, end_line);
         let binding = self.scopes.resolve(short);
         let is_method = self.scopes.innermost().is_class();
         let (scope, receiver) = Scope::function(function);
@@ -252,8 +252,7 @@ impl<'a> Analyzer<'a> {
     fn lambda(&mut self, lambda: &'a ExprLambda, name: Option<(String, Binding)>) {
         let line = self.lines.line(lambda.start());
         let end_line = self.lines.line(lambda.end());
-        self.scorer
-            .function("<lambda>".to_owned(), line, end_line, Vec::new());
+        self.scorer.function("<lambda>".to_owned(), line, end_line);
         let scope = Scope::lambda(lambda.parameters.as_deref(), &lambda.body);
         let scope = self.scopes.push(scope);
         self.frames.push(Own {
