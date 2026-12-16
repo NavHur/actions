@@ -72,7 +72,7 @@ test('the default limit is 15', { timeout }, () => {
 test('recursion follows value bindings through TypeScript wrappers', { timeout }, () => {
   const { messages: output } = messages('cognitive-complexity-bindings.ts.fixture')
   const names = [
-    'typeShadow', 'nonNull', 'typed', 'handler', 'typeFirst', 'valueFirst', 'asserted', 'walk', 'visit',
+    'typeShadow', 'nonNull', 'typed', 'handler', 'typeFirst', 'valueFirst', 'asserted', 'walk', 'visit', 'viaLiteral',
   ]
   assert.equal(output.length, names.length)
   for (const name of names)

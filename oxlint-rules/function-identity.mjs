@@ -1,7 +1,7 @@
 // Resolve recursive calls by binding so shadowed names and unrelated owners stay distinct.
 const WRAPPERS = new Set([
   'TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression',
-  'TSTypeAssertion', 'TSInstantiationExpression', 'ParenthesizedExpression',
+  'TSTypeAssertion', 'TSInstantiationExpression', 'ParenthesizedExpression', 'ChainExpression',
 ]);
 
 function unwrap(node) {
@@ -40,6 +40,7 @@ function assignmentName(left) {
 }
 
 function staticPropertyName(key, computed) {
+  if (computed) key = unwrap(key);
   if (key.type === 'PrivateIdentifier') return `#${key.name}`;
   if (!computed && key.type === 'Identifier') return key.name;
   if (key.type === 'Literal' && !key.regex && !key.bigint) {
@@ -138,14 +139,44 @@ function* receiverPaths(sourceCode, receiver) {
   }
 }
 
+function sameProperty(left, right) {
+  return sameMemberKey(left.property, left.computed, right.property, right.computed);
+}
+
+function writesBetween(member, left, right) {
+  const position = member.range[0];
+  const a = left.range[0], b = right.range[0];
+  if (position <= Math.min(a, b) || position >= Math.max(a, b)) return false;
+  const target = wrappedValue(member);
+  const parent = target.parent;
+  if (parent.type === 'AssignmentExpression') return parent.left === target;
+  return parent.type === 'UpdateExpression' ||
+    (parent.type === 'UnaryExpression' && parent.operator === 'delete');
+}
+
+function accessesProperty(object, property) {
+  const member = object.parent;
+  return member.type === 'MemberExpression' && member.object === object &&
+    sameProperty(member, property);
+}
+
+function writesReceiver(identifier, left, right) {
+  let object = wrappedValue(identifier);
+  for (let i = left.length - 1; i >= 0; i--) {
+    if (!accessesProperty(object, left[i])) return false;
+    const member = object.parent;
+    if (writesBetween(member, left[i], right[i])) return true;
+    object = wrappedValue(member);
+  }
+  return false;
+}
+
 function sameReceiverPath(left, right) {
   return left.variable === right.variable &&
     !reassignedBetween(left.variable, left.capture, right.capture) &&
     left.path.length === right.path.length &&
-    left.path.every((member, index) => {
-      const other = right.path[index];
-      return sameMemberKey(member.property, member.computed, other.property, other.computed);
-    });
+    left.path.every((member, index) => sameProperty(member, right.path[index])) &&
+    !left.variable.references.some((ref) => writesReceiver(ref.identifier, left.path, right.path));
 }
 
 function sameReceiverBinding(sourceCode, receiver, target) {

@@ -489,3 +489,26 @@ nestedAssigned.methods.viaLeaf = () => leaf.viaLeaf();
 leaf.viaPath = () => nestedAssigned["methods"].viaPath();
 // expect viaSibling 0
 leaf.viaSibling = () => nestedAssigned.other.viaSibling();
+
+const optionalLeaf = nestedAssigned?.methods;
+// expect optionalAlias 1
+nestedAssigned.methods.optionalAlias = () => optionalLeaf.optionalAlias();
+// expect optionalPath 1
+leaf.optionalPath = () => (nestedAssigned?.methods).optionalPath();
+nestedAssigned.other = {};
+// expect unchangedLeaf 1
+nestedAssigned.methods.unchangedLeaf = () => leaf.unchangedLeaf();
+nestedAssigned["methods"] = {};
+const replacement = nestedAssigned.methods;
+// expect oldLeaf 0
+nestedAssigned.methods.oldLeaf = () => leaf.oldLeaf();
+// expect differentLeaves 0
+replacement.differentLeaves = () => leaf.differentLeaves();
+// expect savedLeaves 1
+optionalLeaf.savedLeaves = () => leaf.savedLeaves();
+
+const tree = { branch: { methods: {} } };
+const savedMethods = tree.branch.methods;
+tree.branch = { methods: {} };
+// expect replacedBranch 0
+tree.branch.methods.replacedBranch = () => savedMethods.replacedBranch();

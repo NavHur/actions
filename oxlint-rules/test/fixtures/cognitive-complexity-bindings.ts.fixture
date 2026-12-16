@@ -11,3 +11,7 @@ asserted! = () => asserted();
 const target: any = {};
 (target as any).walk = () => target.walk();
 (target!.nested as any).visit = () => (target as any).nested!.visit();
+const literal = target["nested" as const];
+target.nested.viaLiteral = () => literal.viaLiteral();
+const dynamic = target[key as string];
+target.nested.viaDynamic = () => dynamic.viaDynamic();
