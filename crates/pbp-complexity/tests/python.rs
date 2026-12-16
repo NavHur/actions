@@ -565,3 +565,65 @@ def d(obj):
         ])
     );
 }
+
+#[test]
+fn wildcard_deletion() {
+    let rows = score(
+        br#"def p(x):
+ class C:
+  p=print
+  match x:
+   case _: del p
+  p(x)"#,
+    )
+    .unwrap();
+    assert_eq!(rows[0].3, Some(2));
+}
+
+#[test]
+fn guard_store() {
+    let rows = score(
+        br#"def g(x):
+ class C:
+  match x:
+   case _ if (g:=print) is None: pass
+   case _: g(x)"#,
+    )
+    .unwrap();
+    assert_eq!(rows[0].3, Some(2));
+}
+
+#[test]
+fn exception_group_sequence() {
+    let rows = score(
+        br#"def h():
+ class C:
+  try: raise ExceptionGroup("x",[ValueError(),TypeError()])
+  except* ValueError: h=print
+  except* TypeError: h("handled")"#,
+    )
+    .unwrap();
+    assert_eq!(rows[0].3, Some(2));
+}
+
+#[test]
+fn delete_index_store() {
+    let rows = score(
+        br#"def d(obj):
+ class C:
+  del obj[(d:=print)], obj[d("visible")]"#,
+    )
+    .unwrap();
+    assert_eq!(rows[0].3, Some(0));
+}
+
+#[test]
+fn assignment_report_order() {
+    let rows = score(
+        br#"def f(obj):
+ obj[lambda: 1] = (
+  lambda: 2 if obj else 3)"#,
+    )
+    .unwrap();
+    assert_eq!((rows[1].1, rows[1].4, rows[2].1, rows[2].4), (2, 1, 3, 2));
+}

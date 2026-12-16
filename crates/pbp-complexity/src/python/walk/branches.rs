@@ -1,6 +1,10 @@
 use super::*;
 use std::collections::HashSet;
 
+pub(super) enum IfKind {
+    If,
+    Elif,
+}
 impl<'a> Analyzer<'a> {
     fn branch(&mut self, merged: &mut HashSet<String>, walk: impl FnOnce(&mut Self)) {
         let incoming = self.scopes.class_bindings().cloned();
@@ -16,11 +20,10 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    pub(super) fn if_stmt(&mut self, node: &If<'a>, as_elif: bool) {
-        if as_elif {
-            self.scorer.fundamental(1);
-        } else {
-            self.scorer.structural();
+    pub(super) fn if_stmt(&mut self, node: &If<'a>, kind: IfKind) {
+        match kind {
+            IfKind::If => self.scorer.structural(),
+            IfKind::Elif => self.scorer.fundamental(1),
         }
         self.scorer.decision(1);
         self.expr(node.test);
@@ -28,11 +31,11 @@ impl<'a> Analyzer<'a> {
         self.branch(&mut merged, |walker| walker.nested_body(node.body));
         match or_else(node.clauses) {
             OrElse::Empty => {}
-            OrElse::If(elif) if self.lines.is_elif(elif.start) => self.if_stmt(&elif, true),
+            OrElse::If(elif) if self.lines.is_elif(elif.start) => self.if_stmt(&elif, IfKind::Elif),
             OrElse::If(inner) => {
                 self.scorer.fundamental(1);
                 let region = self.scorer.enter_nesting();
-                self.if_stmt(&inner, false);
+                self.if_stmt(&inner, IfKind::If);
                 self.scorer.leave_nesting(region);
             }
             OrElse::Body(body) => {
@@ -79,8 +82,15 @@ impl<'a> Analyzer<'a> {
     pub(super) fn try_stmt(&mut self, node: &'a StmtTry) {
         self.body(&node.body);
         let mut merged = HashSet::new();
+        let success = self.scopes.class_bindings().cloned();
         for handler in &node.handlers {
             self.branch(&mut merged, |walker| walker.handler(handler));
+            if node.is_star {
+                self.merge(merged.clone());
+            }
+        }
+        if let Some((visible, before)) = self.scopes.class_bindings().zip(success) {
+            *visible = before;
         }
         self.body(&node.orelse);
         self.merge(merged);
@@ -93,7 +103,15 @@ impl<'a> Analyzer<'a> {
         self.expr(&node.subject);
         let mut merged = HashSet::new();
         for case in &node.cases {
-            self.branch(&mut merged, |walker| walker.case(case));
+            if self.case_is_exhaustive(case) {
+                self.scopes.publish_pattern(&case.pattern);
+                self.nested_body(&case.body);
+            } else {
+                self.branch(&mut merged, |walker| {
+                    walker.scopes.publish_pattern(&case.pattern);
+                    walker.nested_body(&case.body);
+                });
+            }
         }
         self.merge(merged);
     }
@@ -111,19 +129,20 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    fn case(&mut self, case: &'a ruff_python_ast::MatchCase) {
-        self.scopes.publish_pattern(&case.pattern);
+    fn case_is_exhaustive(&mut self, case: &'a ruff_python_ast::MatchCase) -> bool {
         let capture =
             matches!(&case.pattern, Pattern::MatchAs(capture) if capture.pattern.is_none());
-        if !capture || case.guard.is_some() {
+        let exhaustive = capture && case.guard.is_none();
+        if !exhaustive {
             self.scorer.decision(1);
         }
         if let Some(guard) = &case.guard {
+            self.scopes.publish_pattern(&case.pattern);
             self.scorer.fundamental(1);
             self.scorer.decision(1);
             self.expr(guard);
         }
-        self.nested_body(&case.body);
+        exhaustive
     }
 }
 fn or_else(clauses: &[ElifElseClause]) -> OrElse<'_> {

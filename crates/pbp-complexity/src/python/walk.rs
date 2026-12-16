@@ -1,6 +1,6 @@
 //! The walk the retired complexity_python.py's `Analyzer` made over a module: a pre-order walk in CPython's `ast` field
-//! order, so functions come out in the same order, with the reference's visitors where it has one and
-//! `ast.iter_child_nodes` everywhere else.
+//! order for function reports.
+//! Assignments evaluate the value first and publish targets in sequence while retaining AST report order.
 
 mod branches;
 
@@ -94,7 +94,7 @@ impl<'a> Analyzer<'a> {
                     body: &node.body,
                     clauses: &node.elif_else_clauses,
                 },
-                false,
+                branches::IfKind::If,
             ),
             Stmt::For(node) => {
                 self.loop_stmt(&node.iter, Some(&node.target), &node.body, &node.orelse)
@@ -116,7 +116,7 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    /// Statements without a body: `ast.iter_child_nodes` over their expressions.
+    /// Assignments evaluate the value before publishing each target, then restore AST order.
     fn simple_stmt(&mut self, statement: &'a Stmt) {
         match statement {
             Stmt::Return(node) => self.optional(node.value.as_deref()),
@@ -127,11 +127,14 @@ impl<'a> Analyzer<'a> {
                 self.expr(&node.value);
             }
             Stmt::Assign(node) => {
+                let start = self.scorer.functions.len();
                 self.assignment(&node.targets, &node.value);
+                let values = self.scorer.functions.len() - start;
                 for target in &node.targets {
                     self.expr(target);
                     self.scopes.publish_target(target);
                 }
+                self.scorer.functions[start..].rotate_left(values);
             }
             Stmt::AugAssign(node) => {
                 self.expr(&node.target);
@@ -272,8 +275,14 @@ impl<'a> Analyzer<'a> {
 
     fn delete_targets(&mut self, targets: &'a [Expr]) {
         for target in targets {
-            self.expr(target);
-            self.scopes.delete_target(target);
+            match target {
+                Expr::Tuple(t) => self.delete_targets(&t.elts),
+                Expr::List(l) => self.delete_targets(&l.elts),
+                _ => {
+                    self.expr(target);
+                    self.scopes.delete_target(target);
+                }
+            }
         }
     }
 

@@ -153,10 +153,10 @@ impl Scopes {
     }
 
     pub fn delete_target(&mut self, target: &Expr) {
-        if let Some(values) = self.class_values() {
-            let mut deleted = Names::default();
-            deleted.visit_expr(target);
-            values.locals.retain(|name| !deleted.locals.contains(name));
+        if let Expr::Name(name) = target
+            && let Some(values) = self.class_bindings()
+        {
+            values.remove(name.id.as_str());
         }
     }
 
