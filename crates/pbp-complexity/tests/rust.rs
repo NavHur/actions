@@ -427,3 +427,15 @@ fn g(x:i32){type Callback<T>=fn(T);let a=g as Callback<i32>;a(x)}";
         ])
     );
 }
+
+#[test]
+fn owners_follow_module_imports_and_block_shadowing() {
+    let source = "struct A; impl A {fn z(){}}
+mod other {pub struct A;} impl other::A {fn z(){A::z()}}
+impl A {fn q(){type B=A; struct A; impl A {fn q(){}} B::q()}}
+mod b {pub struct B;} use b::B; impl B {fn r(){use crate::b::B as C; C::r()}}";
+    let report = analyze("owner_paths", source);
+    assert_eq!(report[1]["cognitive"], 0);
+    assert_eq!(report[2]["cognitive"], 0);
+    assert_eq!(report[4]["cognitive"], 1);
+}

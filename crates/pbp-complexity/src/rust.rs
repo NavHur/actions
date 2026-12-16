@@ -16,7 +16,7 @@
 //! - Recursion: a call that resolves to the function itself, counted once per function. A free function's
 //!   name reaches it unless a parameter, `let`, pattern, or block item shadows it, and so does an immutable
 //!   `let` alias of it or `self::name` from its module; a method reaches itself through `self.`, `Self::`,
-//!   or its `impl`'s type. ceiling: a `use` that shadows the type inside the body is not tracked.
+//!   or its `impl`'s type. Direct imports resolve against same-file items. Unknown block imports shadow both namespaces.
 //! - Names: `name` for a free function, `Type::name` for an `impl` or `trait` method, `<closure>`.
 //!
 //! ceiling: a macro's arguments are scored only when they parse as comma-separated expressions (`vec!`,
@@ -133,7 +133,7 @@ impl Walker {
         let first = line(signature.fn_token.span);
         let last = end_line(block.brace_token.span.close());
         self.scorer.function(name, first, last);
-        let mut frame = Frame::new(own);
+        let mut frame = Frame::new(own, &self.file);
         frame.bind_generics(&signature.generics);
         for input in &signature.inputs {
             if let FnArg::Typed(typed) = input {
@@ -263,7 +263,7 @@ impl Walker {
         let span = node.span();
         self.scorer
             .function("<closure>".to_owned(), line(span), end_line(span));
-        self.frames.push(Frame::new(Own::Closure));
+        self.frames.push(Frame::new(Own::Closure, &self.file));
         self.visit_expr(&node.body);
         self.frames.pop();
         self.scorer.end_function();
