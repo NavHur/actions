@@ -128,6 +128,17 @@ impl Scorer {
         }
     }
 
+    /// A call the analyzer resolved to the innermost function itself: +1 flat, once per function.
+    pub fn recursive_call(&mut self) {
+        let Some(frame) = self.frames.last_mut() else {
+            return;
+        };
+        if !frame.recursion_counted {
+            frame.recursion_counted = true;
+            self.fundamental(1);
+        }
+    }
+
     /// Count recursion once per function when `form` names the function itself.
     pub fn call(&mut self, form: &str) {
         let Some(frame) = self.frames.last_mut() else {
