@@ -31,6 +31,9 @@ published to npm from this directory of NavHur/actions.
   consequent and alternate positions, missing test positions and deeper nests.
   With `acrossFunctions: true` it also reports a conditional inside a function
   that is itself inside a conditional, such as `a ? () => (b ? 1 : 2) : null`.
+  The Svelte and Astro companion, `max-props/template-ternaries.mjs`, applies
+  the same option to markup. It reads the option from this rule's entry in the
+  project's oxlint config, so set it once, in that config.
 - `no-long-comment` caps each source comment at `maxLines` lines of prose.
   JSDoc, trailing comments, blank lines, tooling directives (`oxlint-`,
   `@ts-`, ...) and references (`See `, `Ref:`, URLs, issue keys such as

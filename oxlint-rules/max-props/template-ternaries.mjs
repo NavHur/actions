@@ -34,23 +34,41 @@ function templateChildren(node) {
   return isScript ? [node.openingElement] : Object.values(node)
 }
 
-function nestedConditionals(node, inside = false) {
+// As in the nested-ternary rule, nesting resets at a function unless acrossFunctions is set.
+const resetsNesting = (node, acrossFunctions) => !acrossFunctions && FUNCTIONS.has(node.type)
+
+function nestedConditionals(node, acrossFunctions, inside = false) {
   if (node === null || typeof node !== 'object') return []
   const conditional = node.type === 'ConditionalExpression'
   const found = conditional && inside ? [node.start] : []
-  const nested = !FUNCTIONS.has(node.type) && (inside || conditional)
-  return [...found, ...templateChildren(node).flatMap((child) => nestedConditionals(child, nested))]
+  const nested = !resetsNesting(node, acrossFunctions) && (inside || conditional)
+  const children = templateChildren(node).flatMap((child) =>
+    nestedConditionals(child, acrossFunctions, nested),
+  )
+  return [...found, ...children]
 }
 
-export function templateTernaries(source, extension, cwd) {
-  return nestedConditionals(templateTree(source, extension, cwd))
+export function templateTernaries(source, extension, cwd, { acrossFunctions = false } = {}) {
+  return nestedConditionals(templateTree(source, extension, cwd), acrossFunctions)
 }
 
-function checkFile(file) {
+const isFrameworkFile = (file) => /\.(svelte|astro)$/.test(file)
+
+// The nested-ternary rule's acrossFunctions, from a JS plugin rule named no-nested-ternary.
+const NESTED_TERNARY_RULE = /^(?!(?:eslint|unicorn)\/)[^/]+\/no-nested-ternary$/
+
+function acrossFunctionsOption({ rules = {} }) {
+  return Object.entries(rules).some(
+    ([name, entry]) =>
+      NESTED_TERNARY_RULE.test(name) && Array.isArray(entry) && entry[1]?.acrossFunctions === true,
+  )
+}
+
+function checkFile(file, options) {
   const extension = extname(file)
-  if (extension !== '.svelte' && extension !== '.astro') return []
+  if (!isFrameworkFile(file)) return []
   const source = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
-  return templateTernaries(source, extension, process.cwd()).map((offset) => {
+  return templateTernaries(source, extension, process.cwd(), options).map((offset) => {
     const line = source.slice(0, offset).split('\n').length
     return `${file}:${line}: Nested conditional expression; use if/else or a named helper.`
   })
@@ -186,7 +204,7 @@ export function frameworkProps(
   const scratch = mkdtempSync(join(tmpdir(), 'framework-props-'))
   try {
     const inputs = new Map()
-    for (const file of files.filter((file) => /\.(svelte|astro)$/.test(file))) {
+    for (const file of files.filter(isFrameworkFile)) {
       const extension = extname(file)
       const source = readFileSync(file, 'utf8')
       const stripped = source.replace(/^\uFEFF/, '')
@@ -297,8 +315,11 @@ if (
     pluginNamespace: values['plugin-namespace'],
     usedDirectives,
   })
+  const acrossFunctions =
+    files.some(isFrameworkFile) &&
+    acrossFunctionsOption(effectiveConfig(resolve(values.oxlint), values['native-config']))
   const reports = [
-    ...files.flatMap(checkFile),
+    ...files.flatMap((file) => checkFile(file, { acrossFunctions })),
     ...props.map(({ file, line, message }) => `${file}:${line}: ${message}`),
   ]
   for (const report of reports) console.error(report)

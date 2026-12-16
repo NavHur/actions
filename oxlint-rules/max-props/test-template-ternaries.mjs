@@ -76,10 +76,57 @@ function checkTemplateTernaries(extension) {
   )
 }
 
+const NESTED_MESSAGE = 'Nested conditional expression; use if/else or a named helper.'
+
+// The companion takes acrossFunctions from the nested-ternary rule in the project's oxlint config.
+function checkTemplateTernariesAcrossFunctions(extension) {
+  const file = join(scratch, `across.${extension}`)
+  writeFileSync(
+    file,
+    [
+      '<p>{a ? () => (b ? 1 : 2) : 3}</p>',
+      '<p>{a ? items.map((item) => (item ? 1 : 2)) : 3}</p>',
+      '<p>{items.map((item) => (item ? 1 : 2))}</p>',
+    ].join('\n'),
+  )
+  const config = join(scratch, `across-${extension}.json`)
+  const command = [
+    join(here, 'template-ternaries.mjs'),
+    '--oxlint',
+    join(here, 'node_modules/.bin/oxlint'),
+    '--native-config',
+    config,
+    file,
+  ]
+  const options = { cwd: here, encoding: 'utf8', stdio: 'pipe' }
+  const rule = (ruleOptions) => ({
+    jsPlugins: [{ name: 'conditional', specifier: join(here, '../nested-ternary.mjs') }],
+    rules: { 'conditional/no-nested-ternary': ['error', ruleOptions] },
+  })
+  for (const body of [{}, rule({}), rule({ acrossFunctions: false })]) {
+    writeFileSync(config, JSON.stringify(body))
+    assert.equal(execFileSync(process.execPath, command, options), '', JSON.stringify(body))
+  }
+  writeFileSync(config, JSON.stringify(rule({ acrossFunctions: true })))
+  assert.throws(
+    () => execFileSync(process.execPath, command, options),
+    (error) => {
+      assert.equal(error.status, 1)
+      assert.deepEqual(
+        error.stderr.trim().split('\n'),
+        [1, 2].map((line) => `${file}:${line}: ${NESTED_MESSAGE}`),
+      )
+      return true
+    },
+  )
+}
+
 try {
   checkClientScriptTernaries()
   checkTemplateTernaries('svelte')
   checkTemplateTernaries('astro')
+  checkTemplateTernariesAcrossFunctions('svelte')
+  checkTemplateTernariesAcrossFunctions('astro')
   console.log('template ternary checks passed')
 } finally {
   rmSync(scratch, { recursive: true, force: true })

@@ -193,7 +193,10 @@ This repository has no oxfmt, so `build.mjs` runs with a consumer repo's:
    ```
 
    It runs oxlint on component-only TypeScript inputs for max-props and checks
-   template ASTs for nested ternaries, resetting nesting at functions. It defaults
+   template ASTs for nested ternaries, resetting nesting at functions unless the
+   project's `no-nested-ternary` rule sets `acrossFunctions: true`. It reads that
+   option from the oxlint config oxlint finds from the project root, or from
+   `--native-config PATH`, and only from the top-level `rules`. It defaults
    to `node_modules/.bin/oxlint`, 8 props, and the `props` plugin namespace.
    Pass `--oxlint PATH`, `--max N`, or `--plugin-namespace pbp` (for the merged
    plugin) before `--` to match your project's lint setup. Existing
