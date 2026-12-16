@@ -143,11 +143,10 @@ function sameProperty(left, right) {
   return sameMemberKey(left.property, left.computed, right.property, right.computed);
 }
 
-function writesBetween(member, left, right) {
-  const position = member.range[0];
+function between(node, left, right) {
+  const position = node.range[0];
   const a = left.range[0], b = right.range[0];
-  if (position <= Math.min(a, b) || position >= Math.max(a, b)) return false;
-  return isWriteTarget(wrappedValue(member));
+  return Math.min(a, b) < position && position < Math.max(a, b);
 }
 
 function isWriteTarget(target) {
@@ -180,46 +179,87 @@ function accessesProperty(object, property) {
     sameProperty(member, property);
 }
 
-function constAlias(sourceCode, object) {
+function constDeclaration(object) {
   const declaration = object.parent;
-  if (declaration.type !== 'VariableDeclarator' || declaration.init !== object ||
-      declaration.id.type !== 'Identifier' || declaration.parent.kind !== 'const') return;
+  return declaration.type === 'VariableDeclarator' && declaration.init === object &&
+    declaration.parent.kind === 'const' ? declaration : null;
+}
+
+function constAlias(sourceCode, object) {
+  const declaration = constDeclaration(object);
+  if (declaration?.id.type !== 'Identifier') return null;
   return sourceCode.getDeclaredVariables(declaration)[0];
 }
 
-function* receiverReferences(sourceCode, variable, capture, seen) {
-  if (seen.has(variable)) return;
-  seen.add(variable);
+// The const bindings that destructure `property` from `object` without a default, such as
+// `const { key: name } = object`.
+function destructuredBindings(sourceCode, object, property) {
+  const declaration = constDeclaration(object);
+  if (declaration?.id.type !== 'ObjectPattern') return [];
+  const variables = sourceCode.getDeclaredVariables(declaration);
+  return declaration.id.properties
+    .filter((entry) => entry.type === 'Property' && entry.value.type === 'Identifier' &&
+      sameMemberKey(entry.key, entry.computed, property.property, property.computed))
+    .map(({ value }) => variables.find((variable) => variable.identifiers.includes(value)));
+}
+
+// Every expression holding a work item's value (an object node, or a binding and its capture),
+// following const aliases with a worklist so a long alias chain cannot overflow the stack.
+function aliasedObjects(sourceCode, work) {
+  const objects = [];
+  const seen = new Set();
+  for (let next = 0; next < work.length; next++) {
+    const { object, variable, capture } = work[next];
+    if (object) {
+      objects.push(object);
+      pushAlias(sourceCode, work, object);
+    } else if (!seen.has(variable)) {
+      seen.add(variable);
+      pushCapturedReferences(work, variable, capture);
+    }
+  }
+  return objects;
+}
+
+function pushAlias(sourceCode, work, object) {
+  const alias = constAlias(sourceCode, object);
+  if (alias) work.push({ variable: alias, capture: object });
+}
+
+// The references that still read the value `variable` held at `capture`.
+function pushCapturedReferences(work, variable, capture) {
   for (const { identifier } of variable.references) {
     if (reassignedBetween(variable, capture, identifier)) continue;
-    yield* aliasedObjects(sourceCode, wrappedValue(identifier), seen);
+    work.push({ object: wrappedValue(identifier) });
   }
 }
 
-function* aliasedObjects(sourceCode, object, seen) {
-  yield object;
-  const alias = constAlias(sourceCode, object);
-  if (alias) yield* receiverReferences(sourceCode, alias, object, seen);
+// The reads of `property` on `objects`: member expressions and destructured const bindings.
+function propertyReads(sourceCode, objects, property) {
+  return objects.flatMap((object) => {
+    if (accessesProperty(object, property)) return [{ at: object.parent, member: object.parent }];
+    return destructuredBindings(sourceCode, object, property)
+      .map((variable) => ({ at: object, variable }));
+  });
 }
 
-function* matchingMembers(objects, property) {
-  for (const object of objects) {
-    if (accessesProperty(object, property)) yield object.parent;
-  }
-}
-
-function* nestedObjects(sourceCode, members) {
-  for (const member of members) {
-    yield* aliasedObjects(sourceCode, wrappedValue(member), new Set());
-  }
+function readValue(read) {
+  if (read.member) return { object: wrappedValue(read.member) };
+  return { variable: read.variable, capture: read.at };
 }
 
 function writesReceiver(sourceCode, left, right) {
-  let objects = receiverReferences(sourceCode, left.variable, left.capture, new Set());
+  let objects = aliasedObjects(sourceCode, [{ variable: left.variable, capture: left.capture }]);
   for (let i = left.path.length - 1; i >= 0; i--) {
-    const members = [...matchingMembers(objects, left.path[i])];
-    if (members.some((member) => writesBetween(member, left.path[i], right.path[i]))) return true;
-    objects = nestedObjects(sourceCode, members);
+    const captured = left.path[i];
+    const reads = propertyReads(sourceCode, objects, captured);
+    const writes = reads.filter(({ member }) => member && isWriteTarget(wrappedValue(member)));
+    if (writes.some(({ member }) => between(member, captured, right.path[i]))) return true;
+    // A read separated from the captured prefix by a write to that prefix sees another object.
+    const live = reads.filter(
+      (read) => !writes.some(({ member }) => between(member, captured, read.at)),
+    );
+    objects = aliasedObjects(sourceCode, live.map(readValue));
   }
   return false;
 }

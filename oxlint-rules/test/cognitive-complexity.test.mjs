@@ -78,3 +78,23 @@ test('recursion follows value bindings through TypeScript wrappers', { timeout }
   for (const name of names)
     assert.match(reported(output, name) ?? name, /cognitive complexity 1,/)
 })
+
+test('a long flat chain of const aliases still scores the method', { timeout }, () => {
+  const aliases = Array.from({ length: 5000 }, (_, n) => `const a${n + 1} = a${n};`)
+  const source = [
+    'const a0 = { methods: {} };',
+    ...aliases,
+    'a0.methods.walk = () => a0.methods.walk();',
+    '',
+  ].join('\n')
+  const { diagnostics } = lintFixture('alias-chain.js', config({ max: 0 }), { source })
+  assert.deepEqual(
+    diagnostics.map(({ code, message }) => [code, message]),
+    [
+      [
+        'pbp(cognitive-complexity)',
+        'Function `walk` has cognitive complexity 1, above the limit of 0. Split the branching into smaller named functions.',
+      ],
+    ],
+  )
+})

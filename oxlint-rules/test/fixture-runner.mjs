@@ -58,13 +58,14 @@ export function parseLintReport(result, fixtureName) {
 }
 
 // Lints a copy of fixtures/NAME (NAME may name a subdirectory), named without its directory and
-// `.fixture` suffix, and returns the finished run.
-export function runFixture(fixtureName, config, { oxlint = defaultOxlint, args = [] } = {}) {
+// `.fixture` suffix, and returns the finished run. With `source`, lints that text instead.
+export function runFixture(fixtureName, config, { oxlint = defaultOxlint, args = [], source } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'oxlint-rules-'))
   const file = join(directory, basename(fixtureName).replace(/\.fixture$/, ''))
   const configPath = join(directory, '.oxlintrc.json')
   try {
-    copyFileSync(join(fixturesDirectory, fixtureName), file)
+    if (source === undefined) copyFileSync(join(fixturesDirectory, fixtureName), file)
+    else writeFileSync(file, source)
     writeFileSync(configPath, JSON.stringify(config))
     const result = spawnSync(oxlint, ['-c', configPath, ...args, file], {
       cwd: directory,
