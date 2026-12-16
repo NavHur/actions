@@ -140,7 +140,8 @@ function checkNestedConfig(extension, oxlint, jsPlugins, rules, configName = '.o
   mkdirSync(join(project, 'lib'), { recursive: true })
   symlinkSync(join(here, 'node_modules'), join(project, 'node_modules'))
   writeFileSync(join(project, '.oxlintrc.json'), '{}')
-  writeFileSync(join(project, 'src', configName), JSON.stringify({ jsPlugins, rules }))
+  const body = JSON.stringify({ jsPlugins, rules })
+  writeFileSync(join(project, 'src', configName), configName.endsWith('.ts') ? `export default ${body}` : body)
   const nested = join(project, 'src', `App.${extension}`)
   const plain = join(project, 'lib', `App.${extension}`)
   for (const path of [nested, plain]) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
@@ -206,6 +207,7 @@ function checkTemplateTernariesAcrossFunctions(extension) {
   checkOverrideGlobs(extension, { oxlint, config, command, options }, jsPlugins, rules)
   checkNestedConfig(extension, oxlint, jsPlugins, rules)
   checkNestedConfig(extension, oxlint, jsPlugins, rules, '.oxlintrc.jsonc')
+  checkNestedConfig(extension, oxlint, jsPlugins, rules, 'oxlint.config.ts')
   const scoped = {
     jsPlugins,
     overrides: [
