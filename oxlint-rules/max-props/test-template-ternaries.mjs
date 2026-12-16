@@ -1,7 +1,7 @@
 // The companion's nested template conditional check, run as a command on Svelte and Astro files.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -82,7 +82,8 @@ const NESTED_MESSAGE = 'Nested conditional expression; use if/else or a named he
 
 // The companion takes acrossFunctions from the nested-ternary rule in the project's oxlint config.
 function checkTemplateTernariesAcrossFunctions(extension) {
-  const file = join(scratch, `across.${extension}`)
+  mkdirSync(join(scratch, '.hidden'), { recursive: true })
+  const file = join(scratch, '.hidden', `across.${extension}`)
   writeFileSync(
     file,
     [
@@ -110,6 +111,13 @@ function checkTemplateTernariesAcrossFunctions(extension) {
     rule({}),
     rule({ acrossFunctions: false }),
     rule({ acrossFunctions: true }, 'conditional', 'off'),
+    {
+      ...rule({ acrossFunctions: true }),
+      overrides: [{
+        files: [`.hidden/*.${extension}`],
+        rules: rule({ acrossFunctions: true }, 'conditional', 'off').rules,
+      }],
+    },
   ]) {
     writeFileSync(config, JSON.stringify(body))
     assert.equal(execFileSync(process.execPath, command, options), '', JSON.stringify(body))

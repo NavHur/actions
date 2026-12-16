@@ -66,18 +66,24 @@ function isPluginTernary(name) {
 export function acrossFunctionsOption({ rules = {} }) {
   return Object.entries(rules).some(
     ([name, entry]) =>
-      isPluginTernary(name) && Array.isArray(entry) && entry[1]?.acrossFunctions === true,
+      isPluginTernary(name) &&
+      Array.isArray(entry) &&
+      !['allow', 'off', 0].includes(entry[0]) &&
+      entry[1]?.acrossFunctions === true,
   )
 }
+
+// Oxlint treats dots as ordinary characters. NUL cannot occur in a filename.
+const globOperand = (value) => value.replaceAll('.', '\0')
 
 function templateOptions(oxlint, config) {
   const root = config ? dirname(resolve(config)) : process.cwd()
   const { rules, overrides = [] } = effectiveConfig(oxlint, config)
   return (file) => {
-    const path = relative(root, file)
+    const path = globOperand(relative(root, file))
     const effective = { ...rules }
     for (const override of overrides) {
-      if (override.files.some((glob) => matchesGlob(path, glob)))
+      if (override.files.some((glob) => matchesGlob(path, globOperand(glob))))
         Object.assign(effective, override.rules)
     }
     return { acrossFunctions: acrossFunctionsOption({ rules: effective }) }
