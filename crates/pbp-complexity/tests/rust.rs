@@ -443,6 +443,11 @@ mod b {pub struct B;} use b::B; impl B {fn r(){use crate::b::B as C; C::r()}}";
 #[test]
 fn recursive_calls_follow_namespace_and_alias_dependencies() {
     for source in [
+        "mod m{pub fn f(){use crate::m as renamed; use renamed::f as renamed; renamed()}}",
+        "mod m{pub fn f(){use crate::renamed as again; again()}} use m as renamed; use renamed::f as renamed;",
+        "mod m{pub fn f(){use other::f as again; use renamed as other; use crate::m as renamed; again()}}",
+        "mod m{pub fn f(){use g as again; use crate::m::f as g; again()}}",
+        "use std::mem::drop as other; fn f(){use crate::other as f; f(1)}",
         "mod m{pub fn f(){use crate::m as renamed; use renamed::f as again; again()}}",
         "mod m{pub struct A;} impl m::A{fn z(){use renamed::A as B; use crate::m as renamed; B::z()}}",
         "mod m{pub fn f(){use crate::m as renamed; {use renamed::f as again; again()}}}",

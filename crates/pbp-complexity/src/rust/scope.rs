@@ -24,6 +24,8 @@ struct Binding {
 
 #[derive(Default)]
 struct Block {
+    imported_types: HashMap<String, LocalType>,
+    imported_values: HashMap<String, bool>,
     values: Vec<Binding>,
     types: HashMap<String, LocalType>,
 }
@@ -99,19 +101,28 @@ impl Frame {
             let waiting: HashSet<_> = pending.iter().map(|(name, _)| name.clone()).collect();
             before = pending.len();
             pending.retain(|(name, path)| {
-                if path.len() > 1 && waiting.contains(&path[0]) {
+                if waiting.contains(&path[0])
+                    && !self.prefix_ready(path)
+                    && *path != [name.as_str()]
+                {
                     return true;
                 }
-                let key = file.block_key(path, self);
-                file.bind_import(
-                    key,
-                    name.clone(),
-                    &self.own,
-                    self.blocks.last_mut().unwrap(),
-                );
+                let (ty, value) = file.block_import(path, self);
+                self.blocks
+                    .last_mut()
+                    .unwrap()
+                    .bind_import(name.clone(), ty, value);
                 false
             });
         }
+    }
+
+    fn prefix_ready(&self, path: &[String]) -> bool {
+        path.len() > 1
+            && matches!(
+                self.blocks.last().unwrap().types.get(&path[0]),
+                Some(LocalType::Imported(_))
+            )
     }
 
     fn resolve_aliases(&mut self, file: &FileItems, mut aliases: Vec<&syn::ItemType>) {
@@ -338,11 +349,12 @@ impl FileItems {
         let mut key = Vec::new();
         for part in prefix {
             key.push(part.clone());
-            if waiting.contains(&key) && !self.declarations.get(&key).is_some_and(|d| d.types) {
-                return None;
-            }
             if let Some(target) = self.type_imports.get(&key) {
                 key.clone_from(target);
+            } else if waiting.contains(&key)
+                && !self.declarations.get(&key).is_some_and(|d| d.types)
+            {
+                return None;
             }
         }
         key.push(leaf.clone());
@@ -504,19 +516,47 @@ impl FileItems {
         key
     }
 
-    fn bind_import(&self, key: Vec<String>, name: String, own: &Own, block: &mut Block) {
-        let namespaces = self.import_namespaces(&key);
-        let full = self.type_imports.get(&key).unwrap_or(&key);
-        if namespaces.types {
-            block
-                .types
-                .insert(name.clone(), self.imported_type(full, own));
+    fn block_import(&self, path: &[String], frame: &Frame) -> (Option<LocalType>, Option<bool>) {
+        if let [source] = path {
+            let mut blocks = frame.blocks.iter().rev();
+            let ty = blocks.clone().find_map(|b| b.imported_types.get(source));
+            let value = blocks.find_map(|b| b.imported_values.get(source));
+            if ty.is_some() || value.is_some() {
+                return (ty.cloned(), value.copied());
+            }
         }
-        let full = self.value_imports.get(&key).unwrap_or(&key);
-        if namespaces.values {
-            let alias = matches!(own, Own::Function {name, in_module:true}
-                    if full.split_last() == Some((name, self.module.as_slice())));
-            block.values.push(Binding { name, alias });
+        self.file_binding(self.block_key(path, frame), &frame.own)
+    }
+
+    fn file_binding(&self, key: Vec<String>, own: &Own) -> (Option<LocalType>, Option<bool>) {
+        let namespaces = self.import_namespaces(&key);
+        let ty = self.type_imports.get(&key).unwrap_or(&key);
+        let value = self.value_imports.get(&key).unwrap_or(&key);
+        if self.type_imports.contains_key(&key)
+            && self.value_imports.contains_key(&key)
+            && ty == value
+            && !self.declarations.contains_key(value)
+        {
+            return (None, None);
+        }
+        let alias = matches!(own, Own::Function {name, in_module:true}
+                    if value.split_last() == Some((name, self.module.as_slice())));
+        (
+            namespaces.types.then(|| self.imported_type(ty, own)),
+            namespaces.values.then_some(alias),
+        )
+    }
+}
+
+impl Block {
+    fn bind_import(&mut self, name: String, ty: Option<LocalType>, value: Option<bool>) {
+        if let Some(ty) = ty {
+            self.imported_types.insert(name.clone(), ty.clone());
+            self.types.insert(name.clone(), ty);
+        }
+        if let Some(alias) = value {
+            self.imported_values.insert(name.clone(), alias);
+            self.values.push(Binding { name, alias });
         }
     }
 }
