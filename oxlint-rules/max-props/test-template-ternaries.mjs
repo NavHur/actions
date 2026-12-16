@@ -1,0 +1,244 @@
+// The companion's nested template conditional check, run as a command on Svelte and Astro files.
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { acrossFunctionsOption } from './template-ternaries.mjs'
+
+const here = fileURLToPath(new URL('.', import.meta.url))
+const scratch = mkdtempSync(join(tmpdir(), 'template-ternaries-'))
+
+function checkClientScriptTernaries() {
+  const file = join(scratch, 'client.astro')
+  const command = [
+    join(here, 'template-ternaries.mjs'),
+    '--oxlint',
+    join(here, 'node_modules/.bin/oxlint'),
+    file,
+  ]
+  const options = { cwd: here, encoding: 'utf8', stdio: 'pipe' }
+  writeFileSync(file, '<script>const x = a ? fn(b ? 1 : 2) : 3</script>\n')
+  assert.equal(execFileSync(process.execPath, command, options), '')
+  writeFileSync(file, '<script define:vars={{ x: a ? b ? 1 : 2 : 3 }}>const y = 1</script>\n')
+  assert.throws(
+    () => execFileSync(process.execPath, command, options),
+    (error) => error.status === 1 && error.stderr.includes(`${file}:1:`),
+  )
+}
+
+function checkTemplateTernaries(extension) {
+  const bad = join(scratch, `nested.${extension}`)
+  const ok = join(scratch, `independent.${extension}`)
+  writeFileSync(
+    bad,
+    [
+      '<p>{a ? b ? 1 : 2 : 3}</p>',
+      '<p>{(a ? 1 : 2) ? 3 : 4}</p>',
+      '<p>{a ? fn(b ? 1 : 2) : 3}</p>',
+      '<p>{a ? () => b ? c ? 1 : 2 : 3 : 4}</p>',
+    ].join('\n'),
+  )
+  const script =
+    extension === 'svelte'
+      ? '<script>let x = a ? b ? 1 : 2 : 3</script>\n'
+      : '---\nlet x = a ? b ? 1 : 2 : 3\n---\n'
+  writeFileSync(
+    ok,
+    script +
+      [
+        '<p>{a ? () => b ? 1 : 2 : 3}</p>',
+        '<p>{fn(a ? 1 : 2, b ? 3 : 4)}</p>',
+        '<p>literal a ? b ? c : d : e</p>',
+      ].join('\n'),
+  )
+  const command = [
+    join(here, 'template-ternaries.mjs'),
+    '--oxlint',
+    join(here, 'node_modules/.bin/oxlint'),
+  ]
+  const options = { cwd: here, encoding: 'utf8', stdio: 'pipe' }
+  assert.equal(execFileSync(process.execPath, [...command, ok], options), '')
+  assert.throws(
+    () => execFileSync(process.execPath, [...command, bad], options),
+    (error) => {
+      assert.equal(error.status, 1)
+      const locations = error.stderr
+        .trim()
+        .split('\n')
+        .map((line) => line.split(':').slice(0, 2).join(':'))
+      assert.deepEqual(
+        locations,
+        [1, 2, 3, 4].map((line) => `${bad}:${line}`),
+      )
+      return true
+    },
+  )
+}
+
+const NESTED_MESSAGE = 'Nested conditional expression; use if/else or a named helper.'
+
+function checkScriptOverride(oxlint, config, glob, extension, files, inside) {
+  const script = extension === 'svelte' ? '<script>debugger</script>' : '---\ndebugger\n---'
+  for (const path of files) writeFileSync(path, script)
+  writeFileSync(config, JSON.stringify({
+    rules: { 'no-debugger': 'off' },
+    overrides: [{ files: [`${glob}.${extension}`], rules: { 'no-debugger': 'error' } }],
+  }))
+  const lint = spawnSync(oxlint, ['-c', config, '-f', 'json', ...files], { encoding: 'utf8', cwd: scratch })
+  assert.equal(lint.status, 1, lint.stderr)
+  const { diagnostics } = JSON.parse(lint.stdout)
+  const matches = diagnostics.filter((d) => d.code.includes('no-debugger'))
+  assert.deepEqual(matches.map((d) => join(scratch, d.filename)), [inside])
+}
+
+// The companion takes acrossFunctions from the nested-ternary rule in the project's oxlint config.
+function checkOverrideGlobs(extension, run, jsPlugins, rules) {
+  const { oxlint, config, command, options } = run
+  for (const dir of ['group', '(group)', 'App', '(foo|bar)', 'bar)']) mkdirSync(join(scratch, dir), { recursive: true })
+  for (const [glob, excluded, included] of [
+    ['**/[[]id[]]', 'id', '[id]'],
+    ['**/App[]a]', 'Appb', 'App]'],
+    ['**/App[]a]', 'Appb', 'Appa'],
+    ['**/App[^]]', 'App]', 'Appa'],
+    ['App?', 'Appé', 'Appb'],
+    ['App??', 'Appb', 'Appé'],
+    ['App[!a]', 'Appé', 'Appb'],
+    ['App[.-9]', 'App!', 'App1'],
+    ['**/App[!a]', 'Appa', 'Appb'],
+    ['**/App[!a]B', 'AppaB', 'App/B'],
+    ['**/App[!a]B', 'AppaB', 'AppbB'],
+    ['(foo|bar)/*', 'bar)/App', '(foo|bar)/App'],
+    ['(group)/*', 'group/App', '(group)/App'],
+  ]) {
+    const outside = join(scratch, `${excluded}.${extension}`)
+    const inside = join(scratch, `${included}.${extension}`)
+    const files = [outside, inside]
+    checkScriptOverride(oxlint, config, glob, extension, files, inside)
+    for (const path of files) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
+    writeFileSync(config, JSON.stringify({
+      jsPlugins,
+      overrides: [{ files: [`${glob}.${extension}`], rules }],
+    }))
+    assert.throws(
+      () => execFileSync(process.execPath, [...command, outside, inside], options),
+      (error) => {
+        assert.equal(error.status, 1)
+        assert.equal(error.stderr.trim(), `${inside}:1: ${NESTED_MESSAGE}`)
+        return true
+      },
+    )
+  }
+}
+
+// Without --native-config, a nested .oxlintrc.json governs the files under it, as in oxlint.
+function checkNestedConfig(extension, oxlint, jsPlugins, rules, configName = '.oxlintrc.json') {
+  const project = join(scratch, `project-${extension}-${configName}`)
+  mkdirSync(join(project, 'src'), { recursive: true })
+  mkdirSync(join(project, 'lib'), { recursive: true })
+  symlinkSync(join(here, 'node_modules'), join(project, 'node_modules'))
+  writeFileSync(join(project, '.oxlintrc.json'), '{}')
+  const body = JSON.stringify({ jsPlugins, rules })
+  writeFileSync(join(project, 'src', configName), configName.endsWith('.ts') ? `export default ${body}` : body)
+  const nested = join(project, 'src', `App.${extension}`)
+  const plain = join(project, 'lib', `App.${extension}`)
+  for (const path of [nested, plain]) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
+  const command = [join(here, 'template-ternaries.mjs'), '--oxlint', oxlint, plain, nested]
+  assert.throws(
+    () => execFileSync(process.execPath, command, { cwd: project, encoding: 'utf8', stdio: 'pipe' }),
+    (error) => {
+      assert.equal(error.status, 1)
+      assert.equal(error.stderr.trim(), `${nested}:1: ${NESTED_MESSAGE}`)
+      return true
+    },
+  )
+}
+
+function checkTemplateTernariesAcrossFunctions(extension) {
+  mkdirSync(join(scratch, '.hidden'), { recursive: true })
+  const file = join(scratch, '.hidden', `across.${extension}`)
+  writeFileSync(
+    file,
+    [
+      '<p>{a ? () => (b ? 1 : 2) : 3}</p>',
+      '<p>{a ? items.map((item) => (item ? 1 : 2)) : 3}</p>',
+      '<p>{items.map((item) => (item ? 1 : 2))}</p>',
+    ].join('\n'),
+  )
+  const config = join(scratch, `across-${extension}.json`)
+  const oxlint = join(here, 'node_modules/.bin/oxlint')
+  const command = [
+    join(here, 'template-ternaries.mjs'),
+    '--oxlint',
+    oxlint,
+    '--native-config',
+    config,
+    file,
+  ]
+  const options = { cwd: here, encoding: 'utf8', stdio: 'pipe' }
+  const rule = (ruleOptions, name = 'conditional', severity = 'error') => ({
+    jsPlugins: [{ name, specifier: join(here, '../nested-ternary.mjs') }],
+    rules: { [`${name}/no-nested-ternary`]: [severity, ruleOptions] },
+  })
+  for (const body of [
+    {},
+    rule({}),
+    rule({ acrossFunctions: false }),
+    rule({ acrossFunctions: true }, 'conditional', 'off'),
+    {
+      ...rule({ acrossFunctions: true }),
+      overrides: [{
+        files: [`.hidden/*.${extension}`],
+        rules: rule({ acrossFunctions: true }, 'conditional', 'off').rules,
+      }],
+    },
+  ]) {
+    writeFileSync(config, JSON.stringify(body))
+    assert.equal(execFileSync(process.execPath, command, options), '', JSON.stringify(body))
+  }
+  for (const name of ['eslint', 'unicorn']) {
+    assert.equal(acrossFunctionsOption(rule({ acrossFunctions: true }, name)), false)
+  }
+  const other = join(scratch, 'excluded.' + extension)
+  writeFileSync(other, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
+  const { jsPlugins, rules } = rule({ acrossFunctions: true })
+  checkOverrideGlobs(extension, { oxlint, config, command, options }, jsPlugins, rules)
+  checkNestedConfig(extension, oxlint, jsPlugins, rules)
+  checkNestedConfig(extension, oxlint, jsPlugins, rules, '.oxlintrc.jsonc')
+  checkNestedConfig(extension, oxlint, jsPlugins, rules, 'oxlint.config.ts')
+  const scoped = {
+    jsPlugins,
+    overrides: [
+      { files: ['**/*.{svelte,astro}'], rules },
+      { files: ['excluded.*'], rules: rule({ acrossFunctions: false }).rules },
+    ],
+  }
+  for (const body of [{ jsPlugins, rules }, rule({ acrossFunctions: true }, '@scope/conditional'), scoped]) {
+    writeFileSync(config, JSON.stringify(body))
+    const args = body === scoped ? [...command, other] : command
+    assert.throws(
+      () => execFileSync(process.execPath, args, options),
+      (error) => {
+        assert.equal(error.status, 1)
+        assert.deepEqual(
+          error.stderr.trim().split('\n'),
+          [1, 2].map((line) => `${file}:${line}: ${NESTED_MESSAGE}`),
+        )
+        return true
+      },
+    )
+  }
+}
+
+try {
+  checkClientScriptTernaries()
+  checkTemplateTernaries('svelte')
+  checkTemplateTernaries('astro')
+  checkTemplateTernariesAcrossFunctions('svelte')
+  checkTemplateTernariesAcrossFunctions('astro')
+  console.log('template ternary checks passed')
+} finally {
+  rmSync(scratch, { recursive: true, force: true })
+}

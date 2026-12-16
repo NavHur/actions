@@ -151,6 +151,25 @@ function checkCompanionCli() {
       (error) =>
         error.status === 1 && /bad\.svelte:1: Nested conditional expression/.test(error.stderr),
     )
+  checkCompanionAcrossFunctions(args.slice(0, -1))
+}
+
+// The companion reads acrossFunctions from the project's discovered .oxlintrc.json.
+function checkCompanionAcrossFunctions(command) {
+  writeFileSync(join(cwd, 'across.svelte'), '<p>{a ? items.map((i) => (i ? 1 : 2)) : 3}</p>')
+  const config = (ruleOptions) =>
+    JSON.stringify({
+      jsPlugins: [{ name: 'nested-conditional', specifier: '@navhur/oxlint-rules/nested-ternary' }],
+      rules: { 'nested-conditional/no-nested-ternary': ['error', ruleOptions] },
+    })
+  writeFileSync(join(cwd, '.oxlintrc.json'), config({}))
+  execFileSync(process.execPath, [...command, 'across.svelte'], options)
+  writeFileSync(join(cwd, '.oxlintrc.json'), config({ acrossFunctions: true }))
+  assert.throws(
+    () => execFileSync(process.execPath, [...command, 'across.svelte'], options),
+    (error) =>
+      error.status === 1 && /across\.svelte:1: Nested conditional expression/.test(error.stderr),
+  )
 }
 
 const TEMPLATE_COMPLEXITY = './svelte-template-complexity'

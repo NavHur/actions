@@ -3,6 +3,6 @@
   "private": true,
   "description": "oxlint for measure_complexity.py in repositories without their own",
   "devDependencies": {
-    "oxlint": "1.87.0"
+    "oxlint": "1.94.0"
   }
 }

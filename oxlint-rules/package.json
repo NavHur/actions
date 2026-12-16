@@ -1,6 +1,6 @@
 {
   "name": "@navhur/oxlint-rules",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Shared Oxlint JS plugin rules: cognitive complexity, max props per component, nested ternaries, comments, type aliases, design, guards and the vendored anti-slop rules",
   "type": "module",
   "repository": {

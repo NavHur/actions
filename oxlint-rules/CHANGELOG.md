@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.0
+
+Changed rules:
+
+- `max-props/template-ternaries.mjs` applies `no-nested-ternary`'s
+  `acrossFunctions` to Svelte and Astro markup. It reads the option from the
+  rule's entry in the project's oxlint config (the one oxlint finds from the
+  project root, or `--native-config PATH`), so a project sets it once. With
+  it true, a template conditional inside a function inside another
+  conditional is reported, as in scripts. `templateTernaries()` takes
+  `{ acrossFunctions }`, default false.
+- The companion now reads the effective oxlint config before checking Svelte or
+  Astro files, and fails loudly (`Cannot read effective oxlint config`) when
+  that config can't load, for example when its `jsPlugins` don't resolve.
+- Matching `overrides` in the config apply in order for each file, and without
+  `--native-config` each file uses the nearest oxlint config (`.oxlintrc.json`,
+  `.oxlintrc.jsonc`, `oxlint.config.ts` or `oxlint.config.mts`) between it and
+  the project root.
+- `cognitive-complexity` closes three gaps in recursion through method
+  receivers ([#41](https://github.com/NavHur/actions/issues/41)):
+  - A write to a replacement branch no longer hides recursion through the
+    saved branch, so `branch.methods.walk = () => old.walk()` is recursion
+    after `root.branch = {...}; root.branch.methods = {}`.
+  - A const object-destructuring binding, such as
+    `const { branch: writer } = root`, now counts as `root.branch`, so a
+    write through it replaces the receiver and the call is no longer
+    counted as recursion.
+  - Thousands of chained const aliases no longer overflow the plugin's
+    stack, which made oxlint report a plugin error instead of a score.
+
 ## 0.2.0
 
 The package now holds every local Oxlint rule NavHur's web repositories ran

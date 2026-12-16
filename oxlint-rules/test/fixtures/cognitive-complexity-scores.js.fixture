@@ -576,3 +576,43 @@ tree.branch.methods.replacedBranch = () => savedMethods.replacedBranch();
   // expect nestedWriter 0
   branch.methods.nestedWriter = () => old.nestedWriter();
 }
+
+{
+  const root = { branch: { methods: {} } };
+  const branch = root.branch;
+  const old = branch.methods;
+  root.branch = { methods: {} };
+  root.branch.methods = {};
+  // expect newBranchWriter 1
+  branch.methods.newBranchWriter = () => old.newBranchWriter();
+  branch.methods = {};
+  // expect savedBranchWriter 0
+  branch.methods.savedBranchWriter = () => old.savedBranchWriter();
+}
+
+{
+  const root = { branch: { methods: {} } }, other = { branch: {} };
+  const old = root.branch.methods;
+  const { branch: unrelated } = other;
+  unrelated.methods = {};
+  // expect unrelatedDestructure 1
+  root.branch.methods.unrelatedDestructure = () => old.unrelatedDestructure();
+  const { branch: writer } = root;
+  writer.methods = {};
+  // expect renamedDestructure 0
+  root.branch.methods.renamedDestructure = () => old.renamedDestructure();
+  const saved = root.branch.methods;
+  const { branch } = root;
+  branch.methods = {};
+  // expect shorthandDestructure 0
+  root.branch.methods.shorthandDestructure = () => saved.shorthandDestructure();
+}
+
+{
+  const root = { a: { branch: { methods: {} } } };
+  const old = root.a.branch.methods;
+  const { a: { branch: writer } } = root;
+  writer.methods = {};
+  // expect nestedDestructure 0
+  root.a.branch.methods.nestedDestructure = () => old.nestedDestructure();
+}

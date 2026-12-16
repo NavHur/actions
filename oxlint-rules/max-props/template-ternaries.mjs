@@ -11,7 +11,7 @@ import {
 } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { basename, extname, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { parseAstro, projectParser, svelteScript, astroScript } from './max-props.mjs'
@@ -34,23 +34,110 @@ function templateChildren(node) {
   return isScript ? [node.openingElement] : Object.values(node)
 }
 
-function nestedConditionals(node, inside = false) {
+// As in the nested-ternary rule, nesting resets at a function unless acrossFunctions is set.
+const isFunction = (node) => FUNCTIONS.has(node.type)
+const neverStop = () => false
+
+function nestedConditionals(node, stopsAt, inside = false) {
   if (node === null || typeof node !== 'object') return []
   const conditional = node.type === 'ConditionalExpression'
   const found = conditional && inside ? [node.start] : []
-  const nested = !FUNCTIONS.has(node.type) && (inside || conditional)
-  return [...found, ...templateChildren(node).flatMap((child) => nestedConditionals(child, nested))]
+  const nested = !stopsAt(node) && (inside || conditional)
+  const children = templateChildren(node).flatMap((child) =>
+    nestedConditionals(child, stopsAt, nested),
+  )
+  return [...found, ...children]
 }
 
-export function templateTernaries(source, extension, cwd) {
-  return nestedConditionals(templateTree(source, extension, cwd))
+export function templateTernaries(source, extension, cwd, { acrossFunctions = false } = {}) {
+  return nestedConditionals(templateTree(source, extension, cwd), acrossFunctions ? neverStop : isFunction)
 }
 
-function checkFile(file) {
+const isFrameworkFile = (file) => /\.(svelte|astro)$/.test(file)
+
+// The nested-ternary rule's acrossFunctions, from a JS plugin rule named no-nested-ternary.
+function isPluginTernary(name) {
+  const separator = name.lastIndexOf('/')
+  if (separator < 1 || name.slice(separator + 1) !== 'no-nested-ternary') return false
+  const namespace = name.slice(0, separator)
+  return namespace !== 'eslint' && namespace !== 'unicorn'
+}
+
+export function acrossFunctionsOption({ rules = {} }) {
+  return Object.entries(rules).some(
+    ([name, entry]) =>
+      isPluginTernary(name) &&
+      Array.isArray(entry) &&
+      !['allow', 'off', 0].includes(entry[0]) &&
+      entry[1]?.acrossFunctions === true,
+  )
+}
+
+// Oxlint matches one UTF-8 byte per wildcard or class member.
+const byteString = (value) => Buffer.from(value).toString('latin1')
+
+function literalOrClass(token) {
+  if (token.length > 1 && token.startsWith('['))
+    return token.replace(/^\[!/, '[^').replace(/^(\[\^?)\]/, '$1\\]')
+  return token.replace(/^\\/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// Oxlint wildcards stop at separators, but character classes can consume them.
+function overridePattern(glob) {
+  let depth = 0
+  function translate(token) {
+    switch (token) {
+      case '**/': return '(?:.*/)?'
+      case '**': return '.*'
+      case '*': return '[^/]*'
+      case '?': return '[^/]'
+      case '{':
+        depth++
+        return '(?:'
+      case '}':
+        depth--
+        return ')'
+      case ',': return depth ? '|' : ','
+      default: return literalOrClass(token)
+    }
+  }
+  const source = byteString(glob).replace(/\\.|\[[!^]?.[^\]]*\]|(?<![^/])\*\*(?:\/|$)|./gs, translate)
+  return new RegExp(`^${source}$`, 'su')
+}
+
+const OXLINT_CONFIG_NAMES = ['.oxlintrc.json', '.oxlintrc.jsonc', 'oxlint.config.ts', 'oxlint.config.mts']
+
+// Without --native-config oxlint uses the nearest config file between the file and the cwd.
+function configDirectory(file, cwd) {
+  const from = relative(cwd, file)
+  if (from.startsWith('..') || isAbsolute(from)) return cwd
+  for (let dir = dirname(file); dir !== cwd; dir = dirname(dir)) {
+    if (OXLINT_CONFIG_NAMES.some((name) => existsSync(join(dir, name)))) return dir
+  }
+  return cwd
+}
+
+function effectiveRules({ rules, overrides = [] }, path) {
+  const effective = { ...rules }
+  for (const { files, rules: overridden } of overrides) {
+    if (files.some((glob) => overridePattern(glob).test(path))) Object.assign(effective, overridden)
+  }
+  return effective
+}
+
+function templateOptions(loadConfig, config) {
+  return (file) => {
+    const root = config ? dirname(resolve(config)) : configDirectory(resolve(file), process.cwd())
+    const path = byteString(relative(root, resolve(file)))
+    return { acrossFunctions: acrossFunctionsOption({ rules: effectiveRules(loadConfig(root), path) }) }
+  }
+}
+
+function checkFile(file, options) {
   const extension = extname(file)
-  if (extension !== '.svelte' && extension !== '.astro') return []
+  if (!isFrameworkFile(file)) return []
   const source = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
-  return templateTernaries(source, extension, process.cwd()).map((offset) => {
+  return templateTernaries(source, extension, process.cwd(), options(file)).map((offset) => {
     const line = source.slice(0, offset).split('\n').length
     return `${file}:${line}: Nested conditional expression; use if/else or a named helper.`
   })
@@ -186,7 +273,7 @@ export function frameworkProps(
   const scratch = mkdtempSync(join(tmpdir(), 'framework-props-'))
   try {
     const inputs = new Map()
-    for (const file of files.filter((file) => /\.(svelte|astro)$/.test(file))) {
+    for (const file of files.filter(isFrameworkFile)) {
       const extension = extname(file)
       const source = readFileSync(file, 'utf8')
       const stripped = source.replace(/^\uFEFF/, '')
@@ -205,7 +292,7 @@ export function frameworkProps(
   }
 }
 
-function nativeDiagnostics(files, oxlint, config, usedDirectives, rule) {
+function nativeDiagnostics(files, oxlint, config, loadConfig, usedDirectives, rule) {
   if (!files.length) return { diagnostics: [], failed: false }
   const args = config ? ['-c', config] : []
   const run = (extra) =>
@@ -220,17 +307,37 @@ function nativeDiagnostics(files, oxlint, config, usedDirectives, rule) {
   )
   const changed =
     diagnostics.length !== original.length || diagnostics.some((d, i) => d !== original[i])
-  const failed = changed ? warningGate(run, diagnostics) : result.status !== 0
+  const failed = changed ? warningGate(diagnostics, loadConfig) : result.status !== 0
   return { diagnostics, failed }
 }
 
-function warningGate(run, diagnostics) {
+function printConfig(oxlint, config, cwd) {
+  const args = config ? ['-c', config] : []
+  const result = spawnSync(oxlint, [...args, '--print-config'], {
+    encoding: 'utf8',
+    cwd,
+    maxBuffer: CHILD_OUTPUT_LIMIT_BYTES,
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0)
+    throw new Error(`Cannot read effective oxlint config: ${result.stdout}\n${result.stderr}`)
+  return JSON.parse(result.stdout)
+}
+
+// The configuration oxlint applies in a directory, or from `config` when one is named; read once each.
+function configLoader(oxlint, config) {
+  const cache = new Map()
+  return (dir) => {
+    const key = config ? '' : dir
+    const cached = cache.get(key) ?? printConfig(oxlint, config, config ? undefined : dir)
+    cache.set(key, cached)
+    return cached
+  }
+}
+
+function warningGate(diagnostics, loadConfig) {
   if (diagnostics.some(({ severity }) => severity === 'error')) return true
-  const config = run(['--print-config'])
-  if (config.error) throw config.error
-  if (config.status !== 0)
-    throw new Error(`Cannot read effective oxlint config: ${config.stdout}\n${config.stderr}`)
-  const { denyWarnings, maxWarnings } = JSON.parse(config.stdout).options ?? {}
+  const { denyWarnings, maxWarnings } = loadConfig(process.cwd()).options ?? {}
   const warnings = diagnostics.filter(({ severity }) => severity === 'warning').length
   return (denyWarnings && warnings > 0) || warnings > (maxWarnings ?? Infinity)
 }
@@ -288,8 +395,11 @@ if (
     pluginNamespace: values['plugin-namespace'],
     usedDirectives,
   })
+  const loadConfig = configLoader(resolve(values.oxlint), values['native-config'])
+  const options =
+    files.some(isFrameworkFile) && templateOptions(loadConfig, values['native-config'])
   const reports = [
-    ...files.flatMap(checkFile),
+    ...files.flatMap((file) => checkFile(file, options)),
     ...props.map(({ file, line, message }) => `${file}:${line}: ${message}`),
   ]
   for (const report of reports) console.error(report)
@@ -298,6 +408,7 @@ if (
         files,
         resolve(values.oxlint),
         values['native-config'],
+        loadConfig,
         usedDirectives,
         `${values['plugin-namespace']}/max-props`,
       )

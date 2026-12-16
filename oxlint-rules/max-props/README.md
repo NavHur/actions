@@ -193,7 +193,12 @@ This repository has no oxfmt, so `build.mjs` runs with a consumer repo's:
    ```
 
    It runs oxlint on component-only TypeScript inputs for max-props and checks
-   template ASTs for nested ternaries, resetting nesting at functions. It defaults
+   template ASTs for nested ternaries, resetting nesting at functions unless the
+   project's `no-nested-ternary` rule sets `acrossFunctions: true`. It reads that
+   option from `--native-config PATH`, or else from the nearest oxlint config
+   (`.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.config.ts` or `oxlint.config.mts`)
+   between each file and the project root, applying matching `overrides` in order over the top-level
+   `rules` for each file. It defaults
    to `node_modules/.bin/oxlint`, 8 props, and the `props` plugin namespace.
    Pass `--oxlint PATH`, `--max N`, or `--plugin-namespace pbp` (for the merged
    plugin) before `--` to match your project's lint setup. Existing
@@ -216,6 +221,6 @@ This repository has no oxfmt, so `build.mjs` runs with a consumer repo's:
 4. Port the fixtures as the repo's own test: copy the fixture files and `test.mjs`
    (run with the repo's `node_modules/.bin/oxlint`), or turn the tables into a Vitest
    case beside the repo's existing plugin tests. For framework templates, port
-   the CLI regression cases in `test-boundaries.mjs` too.
+   the CLI regression cases in `test-boundaries.mjs` and `test-template-ternaries.mjs` too.
 5. Prove it: one fixture at 9 props must fail the relevant lint command, and the tree must pass. Expect
    new unknown reports where components use app-imported or generic props types.
