@@ -205,6 +205,11 @@ function checkInstalledFixtures() {
 
 try {
   installPackedRules()
+  const readme = readFileSync(join(cwd, installed, 'README.md'), 'utf8')
+  assert.match(
+    readme,
+    /\]\(https:\/\/github\.com\/NavHur\/actions\/blob\/pbp-complexity-v[\d.]+\/crates\/pbp-complexity\/CHANGELOG\.md\)/,
+  )
   lintPackagedRules()
   lintEachExport()
   checkCompanionCli()
