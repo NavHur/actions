@@ -203,8 +203,19 @@ function checkInstalledFixtures() {
   execFileSync(process.execPath, [...args, relativePlugin], options)
 }
 
+// npm renders the README away from the repo, so the changelog link must be absolute and
+// pinned to the tag the complexity action installs, or readers land on the wrong release.
+function checkPackedReadmeLinks() {
+  const pins = join(import.meta.dirname, '../complexity/binaries.json')
+  const { tag } = JSON.parse(readFileSync(pins, 'utf8')).binaries['pbp-complexity']
+  const readme = readFileSync(join(cwd, installed, 'README.md'), 'utf8')
+  const link = `](https://github.com/NavHur/actions/blob/${tag}/crates/pbp-complexity/CHANGELOG.md)`
+  assert.ok(readme.includes(link), `packed README must link the ${tag} changelog`)
+}
+
 try {
   installPackedRules()
+  checkPackedReadmeLinks()
   lintPackagedRules()
   lintEachExport()
   checkCompanionCli()
