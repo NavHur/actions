@@ -4,6 +4,14 @@ description: >-
   one runner minute per push instead of two. Both checks run even when the
   first fails, each failure is annotated with its check's name, and the job
   fails when either does. Check out with fetch-depth 0 first.
+inputs:
+  scope:
+    description: >-
+      `diff` checks what the pull request or push changed. `tree` measures the
+      complexity of every tracked file, even without a base commit (a manual
+      run); file-size still checks only the change, and skips without a base.
+    required: false
+    default: diff
 runs:
   using: composite
   steps:
@@ -13,4 +21,5 @@ runs:
         BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         GH_TOKEN: ${{ github.token }}
         RUN: ${{ github.action_path }}/run.sh
+        SCOPE: ${{ inputs.scope }}
       run: bash "$RUN"
