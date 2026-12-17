@@ -1,6 +1,7 @@
 """The complexity action end to end: run.sh in a scratch NavHur repository, with the pinned binaries.
 
-Downloads the pinned releases, so it needs network and GH_TOKEN (or a signed-in gh).
+Downloads the pinned releases, so it needs network and GH_TOKEN.
+run.sh uses a scratch HOME, so a signed-in gh alone is not enough: GH_TOKEN="$(gh auth token)".
 Run from the repository root: python3 -m unittest discover -s complexity -p "test_*.py"
 """
 
