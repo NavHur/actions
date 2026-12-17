@@ -63,7 +63,9 @@ class Scope(ScratchRepo):
         result = self.run_action()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(self.base, result.stderr)
-        self.assertFalse((self.scratch / "runner/complexity/skill").exists())
+        scratch = self.scratch / "runner/complexity"
+        self.assertFalse((scratch / "home/.local/bin").exists())
+        self.assertFalse((scratch / "skill").exists())
 
     def test_an_unknown_scope_fails(self):
         result = self.run_action(scope="everything")

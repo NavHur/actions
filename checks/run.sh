@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tree scope measures all of HEAD for complexity. File size always compares against BASE.
+# Tree scope measures all of HEAD for complexity. File size compares against BASE when a base commit exists.
 set -uo pipefail
 
 scope="${SCOPE-diff}"
