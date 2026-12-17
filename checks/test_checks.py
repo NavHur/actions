@@ -26,6 +26,13 @@ def nested(a, b, c):
 SIMPLE = "def simple():\n    return 1\n"
 
 
+class Documentation(unittest.TestCase):
+    def test_scope_example_avoids_unsupported_release(self):
+        readme = (RUN.parents[1] / "README.md").read_text()
+        pin = readme.split("NavHur/actions/checks@", 1)[1].splitlines()[0]
+        self.assertNotIn("2d0e59c1ba0d73b1a4a7b08d0db5c8e67292ea98", pin)
+
+
 class Action(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
