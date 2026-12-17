@@ -10,32 +10,11 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
-RUN = Path(__file__).resolve().parent / "run.sh"
-AT_THE_LIMIT = """\
-def nested(a, b, c):
-    if a:
-        if b:
-            if c:
-                return 1
-    return 0
-"""  # cognitive 6: 1 + 2 + 3
-OVER_THE_LIMIT = AT_THE_LIMIT.replace("return 1", "return 1 if c else 2")  # cognitive 10
-JS_OVER_THE_LIMIT = """\
-export function nested(a, b, c) {
-  if (a) {
-    if (b) {
-      if (c) {
-        return a && b ? 1 : 2;
-      }
-    }
-  }
-  return 0;
-}
-"""  # cognitive 11: 1 + 2 + 3 for the ifs, 4 for the ternary, 1 for &&
+from scratch_repo import AT_THE_LIMIT, JS_OVER_THE_LIMIT, OVER_THE_LIMIT, RUN, ScratchRepo
+
 PLUGIN_DIR = "tools/node_modules/@navhur/oxlint-rules"
 PLUGIN_ENTRY = f"{PLUGIN_DIR}/pbp.mjs"
 FIXTURE_PLUGIN = """\
@@ -61,37 +40,7 @@ export default {
 """
 
 
-class Action(unittest.TestCase):
-    def setUp(self):
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.scratch = Path(scratch.name).resolve()
-        self.repo = self.scratch / "repo"
-        self.repo.mkdir()
-        self.git("init", "-q")
-        self.git("remote", "add", "origin", "https://github.com/NavHur/example.git")
-        self.commit("README.md", "example\n")
-        self.base = self.git("rev-parse", "HEAD").strip()
-
-    def git(self, *args: str) -> str:
-        command = ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", *args]
-        return subprocess.run(command, cwd=self.repo, check=True, capture_output=True, text=True).stdout
-
-    def commit(self, path: str, text: str) -> None:
-        (self.repo / path).write_text(text)
-        self.git("add", path)
-        self.git("commit", "-qm", f"add {path}")
-
-    def run_action(self) -> subprocess.CompletedProcess:
-        env = {
-            **os.environ,
-            "BASE": self.base,
-            "RUNNER_TEMP": str(self.scratch / "runner"),
-            # A resolved temp tree makes oxlint report relative filenames, so the subdirectory test exercises the rewrite.
-            "TMPDIR": str(self.scratch),
-        }
-        return subprocess.run(["bash", str(RUN)], cwd=self.repo, env=env, capture_output=True, text=True)
-
+class Action(ScratchRepo):
     def test_a_function_at_the_limit_passes(self):
         self.commit("ok.py", AT_THE_LIMIT)
         result = self.run_action()
