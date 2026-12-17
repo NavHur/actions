@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import unittest
 
-from scratch_repo import AT_THE_LIMIT, JS_OVER_THE_LIMIT, OVER_THE_LIMIT, ScratchRepo
+from scratch_repo import AT_THE_LIMIT, JS_OVER_THE_LIMIT, OVER_THE_LIMIT, RUN, ScratchRepo
 
 
 class Scope(ScratchRepo):
@@ -36,6 +36,34 @@ class Scope(ScratchRepo):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertNotIn("nothing to compare", result.stdout)
         self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
+
+    def test_standalone_step_overrides_job_scope(self):
+        action = RUN.with_name("action.yml").read_text()
+        self.assertRegex(action, r"(?m)^      env:\n(?:        .*\n)*        SCOPE: diff$")
+
+    def test_empty_scope_fails(self):
+        result = self.run_action(scope="")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unknown scope ''", result.stdout)
+
+    def test_quoted_js_path_is_measured_in_both_scopes(self):
+        self.commit("café.js", JS_OVER_THE_LIMIT)
+        for scope in ("tree", "diff"):
+            result = self.run_action(scope=scope)
+            self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
+
+    def test_tree_measures_js_staged_for_deletion(self):
+        self.commit("plain.js", JS_OVER_THE_LIMIT)
+        self.git("rm", "--cached", "plain.js")
+        result = self.run_action(scope="tree")
+        self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
+
+    def test_invalid_base_stops_before_analyzer_setup(self):
+        self.base = "missing-revision"
+        result = self.run_action()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(self.base, result.stderr)
+        self.assertFalse((self.scratch / "runner/complexity/skill").exists())
 
     def test_an_unknown_scope_fails(self):
         result = self.run_action(scope="everything")

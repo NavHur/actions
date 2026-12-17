@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-# Runs both checks' bodies so one job reports each failure; either failure fails the job.
-# SCOPE `diff` (the default) checks what changed since BASE; `tree` measures every tracked file's
-# complexity, with or without a base, while file-size still compares against BASE.
+# Tree scope measures all of HEAD for complexity. File size always compares against BASE.
 set -uo pipefail
 
-scope="${SCOPE:-diff}"
+scope="${SCOPE-diff}"
 case "$scope" in
   diff | tree) ;;
   *)

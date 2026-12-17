@@ -16,6 +16,7 @@ runs:
       env:
         # A pull request is checked against its base; a push, against the commit it replaced.
         BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        SCOPE: diff
         GH_TOKEN: ${{ github.token }}
         RUN: ${{ github.action_path }}/run.sh
       run: bash "$RUN"

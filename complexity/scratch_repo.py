@@ -57,9 +57,12 @@ class ScratchRepo(unittest.TestCase):
         env = {
             **os.environ,
             "BASE": self.base,
-            **({"SCOPE": scope} if scope else {}),
             "RUNNER_TEMP": str(self.scratch / "runner"),
             # A resolved temp tree makes oxlint report relative filenames, so the subdirectory test exercises the rewrite.
             "TMPDIR": str(self.scratch),
         }
+        if scope is None:
+            env.pop("SCOPE", None)
+        else:
+            env["SCOPE"] = scope
         return subprocess.run(["bash", str(RUN)], cwd=self.repo, env=env, capture_output=True, text=True)

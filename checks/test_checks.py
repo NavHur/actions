@@ -50,7 +50,9 @@ class Action(unittest.TestCase):
 
     def run_action(self, base: str | None = None, scope: str | None = None) -> subprocess.CompletedProcess:
         env = {**os.environ, "BASE": base or self.base, "RUNNER_TEMP": str(self.scratch / "runner")}
-        if scope:
+        if scope is None:
+            env.pop("SCOPE", None)
+        else:
             env["SCOPE"] = scope
         return subprocess.run(["bash", str(RUN)], cwd=self.repo, env=env, capture_output=True, text=True)
 
@@ -108,6 +110,13 @@ class Action(unittest.TestCase):
         self.assertNotIn("── file-size", result.stdout)
         self.assertIn("nested: cognitive 10 > 6", result.stdout)
         self.assertIn("checks: failed: complexity", result.stdout)
+
+    def test_empty_scope_fails_with_or_without_a_base(self):
+        for base in (self.base, "0" * 40):
+            result = self.run_action(base=base, scope="")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("unknown scope ''", result.stdout)
+            self.assertNotIn("──", result.stdout)
 
     def test_an_unknown_scope_fails_before_any_check(self):
         result = self.run_action(scope="everything")
