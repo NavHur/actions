@@ -50,7 +50,21 @@ older code.
   repository's separate `file-size` and `complexity` jobs; rename any
   required status checks to the new job when you switch.
 
+  Input `scope` (default `diff`) picks what complexity measures. `diff`
+  checks what the pull request or push changed. `tree` measures every
+  tracked file at the same limits. It also runs on events without a base
+  commit, such as manual runs. file-size checks only the change in both
+  scopes, and it's skipped when there's no base commit. A scope other than
+  these two fails the job. To check pull requests by their diff and pushes
+  and manual runs by the whole tree, replace both placeholders below with
+  the full commit SHA and version of a release that supports `scope`.
+
   ```yaml
+  on:
+    pull_request:
+    push:
+      branches: [main]
+    workflow_dispatch:
   jobs:
     checks:
       name: File size and complexity
@@ -59,7 +73,9 @@ older code.
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
           with:
             fetch-depth: 0
-        - uses: NavHur/actions/checks@2d0e59c1ba0d73b1a4a7b08d0db5c8e67292ea98 # v1.0.0
+        - uses: NavHur/actions/checks@<SCOPE_RELEASE_SHA> # <SCOPE_RELEASE_VERSION>
+          with:
+            scope: ${{ github.event_name == 'pull_request' && 'diff' || 'tree' }}
   ```
 
 - `ci-cache`: runner-local CI state for self-hosted runners. Inputs `command`
