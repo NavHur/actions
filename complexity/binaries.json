@@ -3,11 +3,11 @@
   "binaries": {
     "godot-guard": {
       "repo": "NavHur/godot-guard",
-      "tag": "v0.7.2",
+      "tag": "v0.8.0",
       "sha256": {
-        "aarch64-apple-darwin": "8fcfe4f899d88472a63775a138b5135541ae8ea2fb843cc453815bac2946ad83",
-        "aarch64-unknown-linux-gnu": "88fcfd56806fde06e88e6e88924c28ce4058cee21acadeef2ce4ba12dc737c8b",
-        "x86_64-unknown-linux-gnu": "f69107da8552c0fbc928d90ea7762296803a1e38b4c108e8515138d0b142cfca"
+        "aarch64-apple-darwin": "73fad39591387ed2497f78932dba7e01fc09f52cf90681b7c789205a322126e1",
+        "aarch64-unknown-linux-gnu": "0c0ecd179b00aef51241ef82d75582cac9ec3ed0ac11a3e787abf02ae906387c",
+        "x86_64-unknown-linux-gnu": "132dc1509ffb5a01e81ac6c2c9260c9703ed4595fd2814044c9376d1d7e5ff82"
       }
     },
     "pbp-complexity": {
