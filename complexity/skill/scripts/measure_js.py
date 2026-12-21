@@ -9,9 +9,17 @@ import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from js_plugin_paths import link_installed_plugins, link_node_modules, plugin_locations
+from js_plugin_paths import (
+    GroupUnmeasurable,
+    PluginPathError,
+    UnavailablePlugins,
+    missing_plugin_import,
+    prepare_plugins,
+    run_plugin_command,
+    use_installed_plugins,
+)
 from measured_function import Function, Measurement
-from revision import git, materialize, read_file, run
+from revision import git, read_file
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 PLUGIN = Path(os.environ.get("PBP_OXLINT_PLUGIN", SKILL_DIR.parent.parent / "oxlint-rules" / "pbp.mjs")).resolve()
@@ -185,7 +193,7 @@ def add_default_rules(top: dict, names: set[str], notes: list[str]) -> list:
     if not any(name.endswith("cognitive-complexity") for name in names):
         top["pbp/cognitive-complexity"] = ["warn", {"max": 0}]
         plugins.append(str(PLUGIN))
-        notes.append("config has no cognitive-complexity rule; measured with NavHur/actions' pbp plugin (whitepaper v1.7)")
+        notes.append("config has no cognitive-complexity rule; measured with @navhur/oxlint-rules' pbp plugin (whitepaper v1.7)")
     return plugins
 
 
@@ -225,14 +233,18 @@ def find_oxlint(root: Path, config_dir: Path) -> Path | None:
     return own if own.exists() else None
 
 
-def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> list[dict]:
+def run_oxlint(oxlint: Path, config: Path, files: list[Path], unavailable: UnavailablePlugins) -> list[dict]:
     # From the materialized tree: oxlint 1.64 panics on files outside its working directory
     # when the config has ignorePatterns.
-    result = run([str(oxlint), "-c", str(config), "--format", "json", *map(str, files)], config.parent)
+    result = run_plugin_command([str(oxlint), "-c", str(config), "--format", "json", *map(str, files)],
+                                config.parent, unavailable)
     try:
         diagnostics = json.loads(result.stdout[result.stdout.find("{"):])["diagnostics"]
     except (json.JSONDecodeError, KeyError):
-        sys.stderr.write(result.stdout + result.stderr)
+        output = result.stdout + result.stderr
+        if reason := missing_plugin_import(output, unavailable.reasons):
+            raise PluginPathError(reason) from None
+        sys.stderr.write(output)
         sys.exit(f"oxlint did not return JSON (exit {result.returncode}) for config {config}")
     # oxlint names files relative to its working directory, the config's directory, which is
     # not the tree root when the config sits in a subdirectory (apps/web): make them absolute.
@@ -304,9 +316,14 @@ def measure_js(root: Path, head: str | None, files: list[str], tree: Path, into:
         groups.setdefault(owning_config(path, configs), []).append(path)
     functions: list[Function] = []
     for config_path, group in groups.items():
-        # A linked node_modules from one config must not shadow files archived for another.
+        # A previous config's dependency links must not shadow a later config's archived paths.
         with tempfile.TemporaryDirectory(dir=tree) as group_tree:
-            functions += measure_group(root, head, config_path, group, Path(group_tree), into, limits)
+            try:
+                functions += measure_group(root, head, config_path, group, Path(group_tree), into, limits)
+            except GroupUnmeasurable as error:
+                label = config_path or "(no .oxlintrc.json)"
+                into.notes.append(f"{label}: {error}; {len(group)} JS/TS file(s) not measured")
+                into.unmeasured += group
     return functions
 
 
@@ -325,14 +342,13 @@ def group_config(root: Path, head: str | None, path: str | None) -> tuple[str, d
     return ".", {}, "(no .oxlintrc.json)"
 
 
-def skip_group(into: Measurement, label: str, group: list[str], reason: str) -> None:
-    into.notes.append(f"{label}: {reason}; {len(group)} JS/TS file(s) not measured")
-    into.unmeasured += group
-
-
-def note_missing_plugins(missing: list[str], label: str, group: list[str], into: Measurement) -> None:
-    verb = "is" if len(missing) == 1 else "are"
-    skip_group(into, label, group, f"{', '.join(missing)} {verb} not installed (run the package manager's install)")
+def select_analyzer(root: Path, config_dir: str, measured: dict) -> tuple[Path | None, str]:
+    oxlint = find_oxlint(root, root / config_dir)
+    if oxlint is None:
+        return None, f"no oxlint in the repository or in this skill (run `pnpm install` in {SKILL_DIR})"
+    if str(PLUGIN) in measured.get("jsPlugins", []) and not PLUGIN.is_file():
+        return None, f"no fallback @navhur/oxlint-rules plugin at {PLUGIN}"
+    return oxlint, ""
 
 
 def measure_group(root: Path, head: str | None, config_path: str | None, group: list[str], tree: Path,
@@ -340,40 +356,37 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
     config_dir, config, label = group_config(root, head, config_path)
     measured, enforced, plugin_paths, config_notes = measure_config(config, limits)
     into.notes += [f"{label}: {note}" for note in config_notes]
-    plugin_paths = [os.path.normpath(str(PurePosixPath(config_dir, p))) for p in plugin_paths]
-    plugin_dirs, installation_paths = plugin_locations(root, head, plugin_paths)
-    materialize(root, head, group + plugin_dirs, tree)
-    link_node_modules(root, tree, config_dir)
-    if missing := link_installed_plugins(root, tree, installation_paths):
-        note_missing_plugins(missing, label, group, into)
-        return []
-    oxlint = find_oxlint(root, root / config_dir)
+    oxlint, reason = select_analyzer(root, config_dir, measured)
     if oxlint is None:
-        skip_group(into, label, group, f"no oxlint in the repository or in this skill (run `pnpm install` in {SKILL_DIR})")
-        return []
-    temp_config = tree / config_dir / ".pbp-measure.oxlintrc.json"
-    temp_config.parent.mkdir(parents=True, exist_ok=True)
-    temp_config.write_text(json.dumps(measured, indent=2))
+        raise GroupUnmeasurable(reason)
+    installed, unavailable = prepare_plugins(root, head, tree, config_dir, plugin_paths, group)
+    use_installed_plugins(measured, installed)
+    use_installed_plugins(enforced, installed)
+    config_directory = tree / config_dir
+    config_directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=config_directory, suffix=".oxlintrc.json", delete=False) as config_file:
+        config_file.write(json.dumps(measured, indent=2))
+        temp_config = Path(config_file.name)
     print(f"Config: {label} -> {len(group)} JS-family file(s); rules: "
           + ", ".join(sorted(set(measured["rules"]) | {n for o in measured["overrides"] for n in o["rules"]})))
-    diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in group])
-    note_parse_failures(diagnostics, tree, label, into)
+    diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in group], unavailable)
     found = collect(diagnostics, tree)
-    tag_with_oxlint(found, enforced, oxlint, temp_config, tree)
+    tag_with_oxlint(found, enforced, oxlint, temp_config, tree, unavailable)
+    note_parse_failures(diagnostics, tree, label, into)
     note_unscored(group, found, label, into.notes)
     # oxlint lints files on parallel threads, so its diagnostics arrive in no fixed order: return source order.
     return [found[key] for key in sorted(found)]
 
 
 def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict | None, oxlint: Path,
-                    temp_config: Path, tree: Path) -> None:
+                    temp_config: Path, tree: Path, unavailable: UnavailablePlugins) -> None:
     for function in found.values():
         function.lint = None
     if enforced is None:
         return
     temp_config.write_text(json.dumps(enforced, indent=2))
     scored = sorted({f.path for f in found.values()})
-    real = collect(run_oxlint(oxlint, temp_config, [tree / p for p in scored]), tree) if scored else {}
+    real = collect(run_oxlint(oxlint, temp_config, [tree / p for p in scored], unavailable), tree) if scored else {}
     for key, function in found.items():
         function.lint = real[key].lint if key in real else {}
 

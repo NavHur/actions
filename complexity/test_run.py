@@ -59,7 +59,7 @@ class Action(ScratchRepo):
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
-        self.assertIn("measured with NavHur/actions' pbp plugin", result.stdout)
+        self.assertIn("measured with @navhur/oxlint-rules' pbp plugin", result.stdout)
 
     def test_js_over_limit_summary_follows_source_order(self):
         second = JS_OVER_THE_LIMIT.replace("nested", "later")
@@ -120,13 +120,13 @@ class Action(ScratchRepo):
     def test_a_plugin_missing_from_node_modules_is_reported_not_measured(self):
         self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY})
         self.commit("over.js", JS_OVER_THE_LIMIT)
-        self.assert_plugin_not_measured(f"{PLUGIN_DIR} is not installed")
+        self.assert_plugin_not_measured(PLUGIN_ENTRY)
 
     def test_a_plugin_with_only_its_package_directory_installed_is_not_measured(self):
         self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY})
         (self.repo / PLUGIN_DIR).mkdir(parents=True)
         self.commit("over.js", JS_OVER_THE_LIMIT)
-        self.assert_plugin_not_measured(f"{PLUGIN_DIR} is not installed")
+        self.assert_plugin_not_measured(PLUGIN_ENTRY)
 
     def commit_plugin_symlink(self) -> Path:
         entry = self.repo / PLUGIN_ENTRY
@@ -148,7 +148,7 @@ class Action(ScratchRepo):
         self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
 
         target.unlink()
-        self.assert_plugin_not_measured(f"{PLUGIN_DIR} is not installed")
+        self.assert_plugin_not_measured("tools/node_modules/actual-rules/pbp.mjs")
 
     def test_a_committed_symlink_to_a_committed_plugin_is_loaded_from_head(self):
         self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY})
@@ -246,9 +246,9 @@ class Action(ScratchRepo):
         )
         self.assertFalse(revision_entry.exists())
         live_entry.unlink()
-        self.assert_plugin_not_measured(f"{PLUGIN_DIR}/installed is not installed")
+        self.assert_plugin_not_measured("packages/live/cache/../modules/other.mjs")
 
-    def test_missing_plugin_directories_are_reported_once_each(self):
+    def test_every_missing_plugin_entrypoint_is_reported(self):
         other_dir = "tools/node_modules/other-rules"
         self.commit_rules_plugin_config(
             {
@@ -258,7 +258,7 @@ class Action(ScratchRepo):
             }
         )
         self.commit("over.js", JS_OVER_THE_LIMIT)
-        self.assert_plugin_not_measured(f"{PLUGIN_DIR}, {other_dir} are not installed")
+        self.assert_plugin_not_measured(f"{PLUGIN_ENTRY}, {PLUGIN_DIR}/sibling.mjs, {other_dir}/index.mjs")
 
     def test_an_installed_plugin_is_resolved_in_working_tree_mode(self):
         self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY})
@@ -285,12 +285,15 @@ class Action(ScratchRepo):
         entry.unlink()
         result = measure()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn(f"{PLUGIN_DIR} is not installed (run the package manager's install);", result.stdout)
+        self.assertIn(
+            f"missing installed plugin entrypoints: {PLUGIN_ENTRY} (run the package manager's install);", result.stdout
+        )
 
-    def assert_plugin_not_measured(self, note: str):
+    def assert_plugin_not_measured(self, entrypoints: str):
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn(f".oxlintrc.json: {note} (run the package manager's install);", result.stdout)
+        note = f"missing installed plugin entrypoints: {entrypoints} (run the package manager's install)"
+        self.assertIn(f".oxlintrc.json: {note};", result.stdout)
         self.assertIn("INCOMPLETE: 1 changed file(s) not measured (over.js)", result.stdout)
         self.assertNotIn("Traceback", result.stderr)
 

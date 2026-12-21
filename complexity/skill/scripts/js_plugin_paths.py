@@ -1,4 +1,4 @@
-"""Plan revision-owned JS plugin archives and link installed-only dependencies."""
+"""Materialize revision-owned JS plugins, and link installed dependencies into the scratch tree."""
 
 from __future__ import annotations
 
@@ -11,51 +11,31 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, NamedTuple
 
-from revision import git, run
+from revision import git, materialize, run
 
 SCOPE_PATH = "node_modules/@*"
 SCOPE_LOG_FAILURE = "PBP_SCOPE_LOG_FAILURE "
-MAX_SYMLINKS = 40
 
 
-def make_directories_until_link(tree: Path, path: Path) -> Path | None:
-    directory = tree
-    for index, part in enumerate(path.parts):
-        # Consume '..' only after creating the directory it steps out of.
-        directory = Path(os.path.normpath(directory / part))
-        if not directory.is_relative_to(tree):
-            raise ValueError(f"Cannot create {directory} outside the scratch tree")
-        if directory.is_symlink():
-            return (directory.parent / directory.readlink()).joinpath(*path.parts[index + 1:])
-        directory.mkdir(exist_ok=True)
-    return None
-
-
-def make_link_parent(tree: Path, path: Path) -> None:
-    tree = tree.resolve()
-    pending = tree / path
-    for _ in range(MAX_SYMLINKS + 1):
-        link_target = make_directories_until_link(tree, pending.relative_to(tree))
-        if link_target is None:
-            return
-        pending = link_target
-    raise ValueError(f"Too many symlinks in the scratch tree for {path}")
-
-
-def link_into_tree(root: Path, tree: Path, path: Path) -> None:
+def link_dependency(root: Path, tree: Path, path: Path, unavailable: dict[Path, str]) -> None:
     source, target = root / path, tree / path
     if not source.exists() or target.exists():
         return
-    make_link_parent(tree, path.parent)
-    if not target.parent.is_dir():
-        raise FileNotFoundError(f"Cannot traverse the scratch directory {target.parent}")
-    target.unlink(missing_ok=True)  # An archived sibling may have included a dangling entrypoint symlink.
-    target.symlink_to(source)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.unlink(missing_ok=True)  # An archived sibling may have included a dangling plugin link.
+    directory = target.resolve()
+    blocked = {entry.name for entry in unavailable if entry.parent == directory}
+    if not blocked:
+        target.symlink_to(source)
+        return
+    target.mkdir()
+    for entry in (entry for entry in source.iterdir() if entry.name not in blocked):
+        (target / entry.name).symlink_to(entry)
 
 
-def link_node_modules(root: Path, tree: Path, config_dir: str) -> None:
+def link_node_modules(root: Path, tree: Path, config_dir: str, unavailable: dict[Path, str]) -> None:
     for directory in {".", config_dir}:
-        link_into_tree(root, tree, Path(directory) / "node_modules")
+        link_dependency(root, tree, Path(directory) / "node_modules", unavailable)
 
 
 def revision_entry_mode(root: Path, head: str, entry: PurePosixPath) -> str:
@@ -76,73 +56,6 @@ def revision_path_entry(root: Path, head: str, path: PurePosixPath) -> tuple[Pur
             return entry, mode, path.parts[index + 1:]
         parent = entry
     return parent, "040000", ()
-
-
-def revision_plugin_dirs(root: Path, head: str, path: str) -> list[str]:
-    """Archive the symlinks and linked package directories for a revision-owned module."""
-    dirs: list[str] = []
-    pending = PurePosixPath(path)
-    for _ in range(MAX_SYMLINKS + 1):
-        entry, mode, remaining = revision_path_entry(root, head, pending)
-        dirs.append(str(entry.parent))
-        if mode in ("100644", "100755") and not remaining:
-            return dirs
-        if mode != "120000":
-            return []
-        target, linked_dirs = linked_plugin_target(root, head, entry)
-        dirs += linked_dirs
-        pending = target.joinpath(*remaining)
-    return []
-
-
-def linked_plugin_target(root: Path, head: str, entry: PurePosixPath) -> tuple[PurePosixPath, list[str]]:
-    """Resolve a symlink's target and, when it is a directory, that directory to archive."""
-    target = entry.parent / git(root, "show", f"{head}:{entry}")
-    directory, mode, _ = revision_path_entry(root, head, target)
-    return target, [str(directory)] if mode == "040000" else []
-
-
-def plugin_locations(root: Path, head: str | None, paths: list[str]) -> tuple[list[str], list[str]]:
-    archive_dirs, installation_paths = [], []
-    for path in paths:
-        if "node_modules" not in PurePosixPath(path).parts:
-            archive_dirs.append(str(PurePosixPath(path).parent))
-        elif head and (dirs := revision_plugin_dirs(root, head, path)):
-            archive_dirs.extend(dirs)
-        else:
-            installation_paths.append(path)
-    return archive_dirs, installation_paths
-
-
-def link_installed_plugins(root: Path, tree: Path, plugin_paths: list[str]) -> list[str]:
-    """Link installed plugin entrypoints and return the directories of those missing."""
-    missing = []
-    for path in map(Path, plugin_paths):
-        if not (root / path).is_file():
-            missing.append(str(path.parent))
-            continue
-        parts = path.parts
-        modules = Path(*parts[:parts.index("node_modules") + 1])
-        link_into_tree(root, tree, modules)
-        # When the prefix contains archived sources, link only the missing entrypoint.
-        link_into_tree(root, tree, path)
-    return list(dict.fromkeys(missing))
-
-
-def link_dependency(root: Path, tree: Path, path: Path, unavailable: dict[Path, str]) -> None:
-    source, target = root / path, tree / path
-    if not source.exists() or target.exists():
-        return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.unlink(missing_ok=True)  # An archived sibling may have included a dangling plugin link.
-    directory = target.resolve()
-    blocked = {entry.name for entry in unavailable if entry.parent == directory}
-    if not blocked:
-        target.symlink_to(source)
-        return
-    target.mkdir()
-    for entry in (entry for entry in source.iterdir() if entry.name not in blocked):
-        (target / entry.name).symlink_to(entry)
 
 
 class GroupUnmeasurable(ValueError):
@@ -325,3 +238,96 @@ def missing_plugin_import(output: str, unavailable: dict[Path, str]) -> str:
     if match[2] and match[1].startswith(("./", "../")):
         path = Path(match[2]).parent / path
     return unavailable_submodule(path, unavailable) if path.is_absolute() else ""
+
+
+def terminal_plugin_location(path: str, entry: PurePosixPath, mode: str,
+                             remaining: tuple[str, ...]) -> PurePosixPath | None:
+    if not mode and "node_modules" in PurePosixPath(path).parts:
+        return entry.joinpath(*remaining)
+    valid_modes = ("160000",) if remaining else ("100644", "100755")
+    if mode in valid_modes:
+        return None
+    if not mode:
+        raise PluginPathError(f"{path}: committed entry {entry} is missing")
+    reason = "not a directory" if remaining else "not a regular file"
+    raise PluginPathError(f"{path}: committed entry {entry} is {reason} ({mode})")
+
+
+def revision_link_target(root: Path, head: str, entry: PurePosixPath, remaining: tuple[str, ...]) -> PurePosixPath:
+    raw_target = git(root, "show", f"{head}:{entry}")
+    if not remaining and raw_target.endswith(("/", "/.")):
+        raise PluginPathError(f"committed link {entry} requires a directory")
+    return entry.parent / raw_target
+
+
+def revision_installation(root: Path, head: str, path: str) -> PurePosixPath | None:
+    """Resolve an installed entrypoint, or defer to the snapshot with None.
+
+    The snapshot also resolves paths below a recorded Gitlink.
+    """
+    pending = PurePosixPath(path)
+    max_symlinks = 40
+    for _ in range(max_symlinks + 1):
+        entry, mode, remaining = revision_path_entry(root, head, pending)
+        if mode != "120000":
+            return terminal_plugin_location(path, entry, mode, remaining)
+        target = revision_link_target(root, head, entry, remaining)
+        pending = target.joinpath(*remaining)
+    raise PluginPathError(f"{path}: too many symlinks")
+
+
+def plugin_installation(root: Path, head: str | None, path: str) -> PurePosixPath | None:
+    if head:
+        return revision_installation(root, head, path)
+    if "node_modules" in PurePosixPath(path).parts:
+        return PurePosixPath(path)
+    return None
+
+
+def installed_specifier(plugin: str | dict, installed: dict[str, str]) -> str | dict:
+    if isinstance(plugin, str):
+        return installed.get(plugin, plugin)
+    specifier = plugin.get("specifier", "")
+    return {**plugin, "specifier": installed[specifier]} if specifier in installed else plugin
+
+
+def use_installed_plugins(config: dict | None, installed: dict[str, str]) -> None:
+    if config and "jsPlugins" in config:
+        config["jsPlugins"] = [installed_specifier(plugin, installed) for plugin in config["jsPlugins"]]
+
+
+def verify_recorded_entrypoints(tree: Path, paths: set[str], unavailable: dict[Path, str]) -> None:
+    for path in sorted(paths):
+        if not (tree / path).is_file():
+            reason = unavailable_submodule(tree / path, unavailable)
+            raise PluginPathError(reason or f"missing committed plugin entrypoint: {path}")
+
+
+def materialize_plugin_tree(root: Path, head: str | None, tree: Path, paths: set[str],
+                            group: list[str]) -> dict[Path, str]:
+    unavailable: dict[Path, str] = {}
+    if head and paths:
+        materialize_recorded_tree(root, head, tree.resolve(), Path("."), unavailable)
+        verify_recorded_entrypoints(tree, paths, unavailable)
+    else:
+        plugin_dirs = sorted({str(PurePosixPath(path).parent) for path in paths})
+        materialize(root, head, group + plugin_dirs, tree)
+    return unavailable
+
+
+def prepare_plugins(root: Path, head: str | None, tree: Path, config_dir: str,
+                    plugin_paths: list[str], group: list[str]) -> tuple[dict[str, str], UnavailablePlugins]:
+    paths = {p: os.path.normpath(str(PurePosixPath(config_dir, p))) for p in plugin_paths}
+    try:
+        installed = {path: entry for path in sorted(set(paths.values()))
+                     if (entry := plugin_installation(root, head, path)) is not None}
+        unavailable = materialize_plugin_tree(root, head, tree, set(paths.values()) - installed.keys(), group)
+    except PluginPathError as error:
+        raise PluginPathError(f"invalid committed plugin path: {error}") from error
+    link_node_modules(root, tree, config_dir, unavailable)
+    # Load installed modules from their live paths; archived symlinks may be dangling in the snapshot.
+    missing = {str(p) for p in installed.values() if not (root / p).is_file()}
+    if missing:
+        raise PluginPathError(f"missing installed plugin entrypoints: {', '.join(sorted(missing))} (run the package manager's install)")
+    specifiers = {spec: str(root / installed[path]) for spec, path in paths.items() if path in installed}
+    return specifiers, UnavailablePlugins(unavailable, scope_lookup_paths(root, tree, unavailable))
