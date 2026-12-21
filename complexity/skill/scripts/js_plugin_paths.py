@@ -129,7 +129,9 @@ def materialize_recorded_tree(root: Path, commit: str, tree: Path, path: Path,
                               unavailable: dict[Path, str]) -> None:
     entries = recorded_entries(root / path, commit)
     (tree / path).mkdir(parents=True, exist_ok=True)
-    materialize_blobs(root / path, tree / path, [entry for entry in entries if entry.mode != b"160000"])
+    # oxlint would skip the files a tracked .eslintignore lists, hiding their scores, so none is written.
+    blobs = [e for e in entries if e.mode != b"160000" and PurePosixPath(e.path).name != ".eslintignore"]
+    materialize_blobs(root / path, tree / path, blobs)
     for entry in entries:
         if entry.mode == b"160000":
             materialize_submodule(root, tree, path / entry.path, entry.oid.decode(), unavailable)

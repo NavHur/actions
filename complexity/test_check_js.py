@@ -130,6 +130,18 @@ class CheckJavaScript(JavaScriptCheckFixture):
         self.assertFalse(plugin.exists(), "an archive must not write through a live dependency link")
         self.assertNotIn("INCOMPLETE", result.stdout)
 
+    def test_a_committed_plugin_does_not_let_eslintignore_hide_a_file(self):
+        (self.repo / "rules.mjs").write_bytes(standalone_plugin())
+        config = {"jsPlugins": ["./rules.mjs"], "rules": {"pbp/cognitive-complexity": ["error", {"max": 1}]}}
+        (self.repo / ".oxlintrc.json").write_text(json.dumps(config))
+        (self.repo / ".eslintignore").write_text("a.js\n")
+        (self.repo / "a.js").write_text("function f(a, b) { if (a) { if (b) return 1; } return 0; }\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "ignore the changed file")
+        result = self.check("HEAD^", "HEAD")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("f: cognitive 3", result.stdout)
+
     def test_committed_plugin_link_to_installed_target(self):
         self.install_config()
         modules = self.repo / "skills/pedro-best-practices/node_modules"
