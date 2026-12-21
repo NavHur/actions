@@ -22,7 +22,20 @@ from measured_function import Function, Measurement
 from revision import git, read_file
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-PLUGIN = Path(os.environ.get("PBP_OXLINT_PLUGIN", SKILL_DIR.parent.parent / "oxlint-rules" / "pbp.mjs")).resolve()
+
+
+def plugin_candidates(skill: Path, override: str) -> list[Path]:
+    """Where the pbp plugin is looked for: PBP_OXLINT_PLUGIN alone when set, else the package installed for
+    the skill, then the `oxlint-rules` directory two levels above it (NavHur/actions' layout)."""
+    if override:
+        return [Path(override).resolve()]
+    return [skill / "node_modules" / "@navhur" / "oxlint-rules" / "pbp.mjs",
+            skill.parent.parent / "oxlint-rules" / "pbp.mjs"]
+
+
+PLUGIN_OVERRIDE = os.environ.get("PBP_OXLINT_PLUGIN", "")
+PLUGIN_CANDIDATES = plugin_candidates(SKILL_DIR, PLUGIN_OVERRIDE)
+PLUGIN = next((path for path in PLUGIN_CANDIDATES if path.is_file()), PLUGIN_CANDIDATES[0])
 CATEGORIES = ("correctness", "suspicious", "pedantic", "perf", "style", "restriction", "nursery")
 SCORE = re.compile(r"[Cc]omplexity (?:of |from )?(\d+)")
 MAXIMUM = re.compile(r"(?:Maximum allowed is|limit of|to the) (\d+)")
@@ -342,12 +355,20 @@ def group_config(root: Path, head: str | None, path: str | None) -> tuple[str, d
     return ".", {}, "(no .oxlintrc.json)"
 
 
+def missing_plugin_reason() -> str:
+    if PLUGIN_OVERRIDE:
+        return f"no fallback @navhur/oxlint-rules plugin: PBP_OXLINT_PLUGIN names {PLUGIN}, which is not a file"
+    looked = " or ".join(map(str, PLUGIN_CANDIDATES))
+    return (f"no fallback @navhur/oxlint-rules plugin at {looked} "
+            "(install the package in this skill, or set PBP_OXLINT_PLUGIN to its pbp.mjs)")
+
+
 def select_analyzer(root: Path, config_dir: str, measured: dict) -> tuple[Path | None, str]:
     oxlint = find_oxlint(root, root / config_dir)
     if oxlint is None:
         return None, f"no oxlint in the repository or in this skill (run `pnpm install` in {SKILL_DIR})"
     if str(PLUGIN) in measured.get("jsPlugins", []) and not PLUGIN.is_file():
-        return None, f"no fallback @navhur/oxlint-rules plugin at {PLUGIN}"
+        return None, missing_plugin_reason()
     return oxlint, ""
 
 
