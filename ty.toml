@@ -2,3 +2,7 @@
 # Code that came from NavHur/fleet's pedro-best-practices skill, which fleet type-checks under its own ty.toml;
 # its 7 findings under this repository's settings are their own change.
 exclude = ["file-size/file_size.py", "complexity/binaries.py", "complexity/skill/"]
+
+[environment]
+# The complexity skill's scripts import each other by name, as their tests do.
+extra-paths = ["complexity/skill/scripts"]
