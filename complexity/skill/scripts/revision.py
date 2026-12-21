@@ -65,10 +65,10 @@ def literal_github_owner(root: Path) -> str | None:
     return origin_owner(root, origin_pattern(GITHUB_HOST))
 
 
-def run(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
+def run(command: list[str], cwd: Path, *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     if os.environ.get("HOST_CHECK_ACTIVE") != "1" and os.access(HOST_CHECK, os.X_OK):
         command = [HOST_CHECK, *command]
-    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False)
+    return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, check=False)
 
 
 def changed_paths(root: Path, base: str, head: str | None) -> list[str]:
