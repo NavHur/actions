@@ -27,18 +27,22 @@ stricter of Pedro's limit and the repository's wins.
 Languages and how each is measured:
 - JS, TS, Svelte, Vue, Astro: the repository's oxlint and the complexity rules
   of the file's .oxlintrc.json, copied into a temporary config with max 0.
-  Configs without a cognitive rule get NavHur/actions' `pbp/cognitive-complexity`
-  plugin; files no config owns use classic `complexity` plus that plugin, run
+  Configs without a cognitive rule get `@navhur/oxlint-rules`'
+  `pbp/cognitive-complexity` plugin (PBP_OXLINT_PLUGIN; else the package in this
+  skill's node_modules; else `oxlint-rules/pbp.mjs` two levels above the skill);
+  files no config owns use classic `complexity` plus that plugin, run
   by the repository's oxlint or this skill's own. A second pass with the
   repository's real rules tags each excess `[lint: error]`, `[lint: warning]`,
   or `[lint passes]`, and reports functions the repository's stricter max
-  catches. A .oxlintrc.json that loads jsPlugins from node_modules needs
-  those packages installed first; otherwise its files are reported as not
-  measured and --check fails.
+  catches. A committed plugin is read from the measured revision, submodules
+  at their recorded commits. A .oxlintrc.json that loads jsPlugins from
+  node_modules needs those packages installed first. A plugin that cannot be
+  loaded marks its config's files as not measured, with the reason, and
+  --check fails.
 - Python, PHP, Rust: NavHur/actions' pbp-complexity (PBP_COMPLEXITY, PATH, or
-  the actions checkout's target/release); GDScript: godot-guard's `complexity --json`
-  (0.6+; PBP_GODOT_GUARD, the repository's .venv, or PATH). The action installs
-  both from complexity/binaries.json; see the actions README for local installation.
+  an actions checkout's target/release); GDScript: godot-guard's `complexity --json`
+  (0.6+; PBP_GODOT_GUARD, the repository's .venv, or PATH). See the NavHur/actions
+  README for installation.
   Tagged `[not lint-checked]`. Python limits in ruff/flake8
   (`max-complexity`) or complexipy (`max-complexity-allowed`) config count as
   repository limits.
