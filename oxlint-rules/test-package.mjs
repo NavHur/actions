@@ -274,8 +274,8 @@ function checkCompanionCli() {
       (error) =>
         error.status === 1 && /bad\.svelte:1: Nested conditional expression/.test(error.stderr),
     )
-  checkCompanionAcrossFunctions(args.slice(0, -1))
   checkTemplateExample(args.slice(0, -1))
+  checkCompanionAcrossFunctions(args.slice(0, -1))
 }
 
 function checkTemplateExample(command) {
@@ -283,6 +283,7 @@ function checkTemplateExample(command) {
   const section = readme.split('## Web preset')[1].split('## Use')[0]
   const example = section.split('```json\n')[1].split('```')[0]
   writeFileSync(join(cwd, 'templates.json'), example)
+  writeFileSync(join(cwd, 'across.svelte'), '<p>{a ? items.map((i) => (i ? 1 : 2)) : 3}</p>')
   const args = [...command, '--native-config', 'templates.json', 'across.svelte']
   assert.throws(
     () => execFileSync(process.execPath, args, options),
