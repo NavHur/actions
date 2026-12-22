@@ -34,7 +34,9 @@ older code.
   deliberately complex test fixtures, are listed and not measured. A `.oxlintrc.json` that loads `jsPlugins` from
   `node_modules` needs those packages installed before this step (for example
   `pnpm install --frozen-lockfile`); otherwise its files are reported as not
-  measured and the check fails. Check out with `fetch-depth: 0` first.
+  measured and the check fails. A committed plugin is read from the measured
+  commit, submodules at their recorded commits, so check out any submodule it
+  lives in. Check out with `fetch-depth: 0` first.
 
   ```yaml
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,7 +140,8 @@ These tags never count toward the actions' own `vX.Y.Z` versions.
 `make format` (ruff format at 120 columns), `make lint` (ruff check plus the
 nested-conditional AST check), `make typecheck` (ty check) and `make test` are
 the gate's steps, and CI runs them. The `complexity` and `checks` suites need
-`GH_TOKEN`. Install PyYAML
+`GH_TOKEN`; the `complexity` suite also needs Node 24 and the npm registry, for the
+pinned oxlint. Install PyYAML
 with `python3 -m pip install pyyaml==6.0.3` in the environment running
 `make test`.
 

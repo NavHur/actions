@@ -39,6 +39,10 @@ jobs:
       - run: ruff format --check .
       - run: make lint
       - run: make typecheck
+      # The complexity tests load JS plugins through oxlint, on the Node the other job uses.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
       # file-size plus complexity (cognitive 6, cyclomatic 18 on the functions a change touches), as consumers run it.
       - uses: ./checks
       # complexity and checks run the actions in a scratch repository, which needs the token.
