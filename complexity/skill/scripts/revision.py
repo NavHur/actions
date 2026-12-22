@@ -91,9 +91,9 @@ def exempt_files(root: Path, files: list[str], head: str | None = None) -> list[
 
     With `head` the attributes come from that revision (`--source`, Git 2.40+), else from the working tree.
     """
-    if not files:
+    if not files and not head:
         return []
-    stdin = ("\0".join(files) + "\0").encode()
+    stdin = ("\0".join(files) + "\0").encode() if files else b""
     source = [f"--source={head}"] if head else []
     fields = git_bytes(root, "check-attr", *source, "-z", "--stdin", EXEMPT_ATTRIBUTE, stdin=stdin).decode().split("\0")
     # -z prints path, attribute, value triples.

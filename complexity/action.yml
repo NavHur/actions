@@ -7,7 +7,7 @@ description: >-
   Functions the change does not touch never fail it, so excesses already on
   the base don't block a pull request. Runs complexity/skill's
   measure_complexity.py with the analyzers pinned in binaries.json and the
-  oxlint-rules cognitive-complexity rule. Check out with
+  oxlint-rules cognitive-complexity rule. Use Git 2.40 or later and check out with
   fetch-depth 0 first.
 runs:
   using: composite

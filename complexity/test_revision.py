@@ -57,6 +57,8 @@ class ExemptFiles(unittest.TestCase):
     def test_a_committed_marker_survives_its_removal_from_the_working_copy(self):
         self.commit(".gitattributes", MARKER)
         (self.repo / ".gitattributes").unlink()
+        self.git("add", "-u")
+        self.assertEqual(exempt_files(self.repo, ["app.py"]), [])
         self.assertEqual(exempt_files(self.repo, ["app.py"], "HEAD"), ["app.py"])
 
     def test_a_nested_gitattributes_comes_from_the_revision(self):
@@ -77,12 +79,22 @@ class ExemptFiles(unittest.TestCase):
         shim.chmod(0o755)
         with mock.patch.dict(os.environ, {"PATH": f"{shim.parent}{os.pathsep}{os.environ['PATH']}"}):
             with self.assertRaisesRegex(SystemExit, "--source=HEAD.*unknown option"):
+                exempt_files(self.repo, [], "HEAD")
+            with self.assertRaisesRegex(SystemExit, "--source=HEAD.*unknown option"):
                 exempt_files(self.repo, ["app.py"], "HEAD")
 
     def test_the_cli_scoring_a_revision_ignores_an_uncommitted_marker(self):
         self.commit("app.py", "def f():\n    return 1\n")
         (self.repo / ".gitattributes").write_text(MARKER)
-        command = [sys.executable, str(MEASURE), "EMPTY", "HEAD"]
+        self.assertIn("1 changed source files", self.score("HEAD"))
+
+    def test_the_cli_reads_markers_from_the_requested_commit(self):
+        self.commit("app.py", "def f():\n    return 1\n")
+        self.commit(".gitattributes", MARKER)
+        self.assertIn("1 changed source files", self.score("HEAD~1"))
+        self.assertIn("Exempt by .gitattributes complexity-exempt: app.py", self.score("HEAD"))
+
+    def score(self, revision):
+        command = [sys.executable, str(MEASURE), "EMPTY", revision]
         result = subprocess.run(command, cwd=self.repo, capture_output=True, text=True, check=True)
-        self.assertNotIn("Exempt by", result.stdout)
-        self.assertIn("1 changed source files", result.stdout)
+        return result.stdout
