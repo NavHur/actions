@@ -1,7 +1,7 @@
 {
   "name": "@navhur/oxlint-rules",
-  "version": "0.3.0",
-  "description": "Shared Oxlint JS plugin rules: cognitive complexity, max props per component, nested ternaries, comments, type aliases, design, guards and the vendored anti-slop rules",
+  "version": "0.4.0",
+  "description": "Shared Oxlint JS plugin rules: cognitive complexity, max props per component, nested ternaries, comments, type aliases, design, guards and the vendored anti-slop rules, with a shared Vite+ web lint preset",
   "type": "module",
   "repository": {
     "type": "git",
@@ -22,6 +22,10 @@
     "./no-long-comment": "./no-long-comment.mjs",
     "./prefer-type-alias": "./prefer-type-alias.mjs",
     "./svelte-template-complexity": "./svelte-template-complexity.mjs",
+    "./web-preset": {
+      "types": "./web-preset.d.mts",
+      "default": "./web-preset.mjs"
+    },
     "./max-props/*": "./max-props/*"
   },
   "files": [
@@ -33,6 +37,8 @@
     "no-long-comment.mjs",
     "prefer-type-alias.mjs",
     "svelte-template-complexity.mjs",
+    "web-preset.mjs",
+    "web-preset.d.mts",
     "anti-slop/LICENSE",
     "anti-slop/UPSTREAM.md",
     "anti-slop/*.mjs",
@@ -44,5 +50,13 @@
     "max-props/.oxfmtrc.json",
     "max-props/*.mjs",
     "max-props/*.ts"
-  ]
+  ],
+  "peerDependencies": {
+    "vite-plus": ">=1.11.1"
+  },
+  "peerDependenciesMeta": {
+    "vite-plus": {
+      "optional": true
+    }
+  }
 }
