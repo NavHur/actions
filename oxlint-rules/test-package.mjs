@@ -30,6 +30,10 @@ function installPackedRules() {
   symlinkSync(store, join(cwd, installed))
   for (const parser of ['svelte', '@astrojs/compiler-rs'])
     symlinkSync(join(dependencies, parser), join(cwd, 'node_modules', parser))
+  return store
+}
+
+function installVitePlus(store) {
   // The repo's own vite-plus, and the optional peer as pnpm places it beside the package.
   for (const modules of [join(cwd, 'node_modules'), join(store, '../..')])
     symlinkSync(join(dependencies, 'vite-plus'), join(modules, 'vite-plus'))
@@ -77,7 +81,7 @@ function lintPackagedRules() {
 
 const WEB_PRESET = './web-preset'
 
-// One file that breaks every rule of the preset once, and one of its type-aware rules.
+// Exercise both the base preset and the optional type-aware rules.
 const PRESET_SAMPLE = `import { it } from 'vitest'
 export const test = it
 export const pick = (a: boolean, b: boolean) => (a ? () => (b ? 1 : 2) : null)
@@ -88,10 +92,21 @@ export function Card(p: { ${[...'abcdefghi'].map((name) => `${name}: string`).jo
   return <p />
 }
 Promise.resolve(1)
+export async function wait() { await 1 }
+export async function immediate() { return 1 }
+export function inspect(value: object, name: string, items: string[]) {
+  String(value)
+  for (const index in items) console.log(index)
+  if (Promise.resolve(true)) console.log(name as string)
+  throw \`bad \${value}\`
+}
+export function choose(key: 'a' | 'b') {
+  switch (key) { case 'a': return 1 }
+}
 `
 
 // Lints PRESET_SAMPLE through `vp lint`, with the lint block a consumer writes.
-function presetReports(rules) {
+function presetReports(rules = null) {
   const config = join(cwd, 'vite.config.ts')
   writeFileSync(
     config,
@@ -99,9 +114,10 @@ function presetReports(rules) {
 export default {
   lint: {
     extends: [webPreset],
+    plugins: ['react', 'typescript'],
     categories: { correctness: 'off' },
-    rules: { ...typeAwareRules, ...${JSON.stringify(rules)} },
-    options: { typeAware: true },
+    ${rules ? `rules: { ...typeAwareRules, ...${JSON.stringify(rules)} },` : ''}
+    options: { typeAware: ${Boolean(rules)} },
   },
 }
 `,
@@ -109,23 +125,48 @@ export default {
   writeFileSync(join(cwd, 'tsconfig.json'), JSON.stringify({ include: ['preset.tsx'] }))
   writeFileSync(join(cwd, 'preset.tsx'), PRESET_SAMPLE)
   const vp = join(cwd, 'node_modules/vite-plus/bin/vp')
+  if (!rules) checkEffectivePreset(vp)
   const run = spawnSync(process.execPath, [vp, 'lint', '-f', 'json', 'preset.tsx'], options)
+  if (run.error) throw run.error
   assert.equal(run.status, 1, `${run.stdout}${run.stderr}`)
   rmSync(config)
   const report = JSON.parse(run.stdout.slice(run.stdout.indexOf('{')))
   return [...new Set(report.diagnostics.map(({ code }) => code))].toSorted()
 }
 
-// The preset reports from the tarball, and a repo's own entry for a rule replaces the preset's.
+function checkEffectivePreset(vp) {
+  const output = execFileSync(process.execPath, [vp, 'lint', '--print-config', 'preset.tsx'], options)
+  const { plugins, rules } = JSON.parse(output.slice(output.indexOf('{')))
+  assert.deepEqual(plugins.toSorted(), ['react', 'typescript'])
+  assert.deepEqual(rules.complexity, ['deny', { max: 18, variant: 'classic' }])
+  assert.deepEqual(rules['pbp/cognitive-complexity'], ['deny', { max: 6 }])
+  for (const rule of typeRuleNames) assert.equal(rules[`typescript/${rule}`], undefined, rule)
+}
+
+const typeRuleNames = [
+  'await-thenable',
+  'no-base-to-string',
+  'no-floating-promises',
+  'no-for-in-array',
+  'no-misused-promises',
+  'no-unnecessary-type-assertion',
+  'only-throw-error',
+  'require-await',
+  'restrict-template-expressions',
+  'switch-exhaustiveness-check',
+]
+const typeReports = typeRuleNames.map((rule) => `typescript(${rule})`)
+
 function lintWebPreset() {
-  assert.deepEqual(presetReports({}), [
+  const base = [
     'eslint(complexity)',
     'nested-conditional(no-nested-ternary)',
     'pbp(cognitive-complexity)',
     'props(max-props)',
-    'typescript(no-floating-promises)',
     'vite-plus(prefer-vite-plus-imports)',
-  ])
+  ]
+  assert.deepEqual(presetReports(), base)
+  assert.deepEqual(presetReports({}), [...base, ...typeReports].toSorted())
   const overridden = presetReports({
     complexity: ['error', { max: 30 }],
     'pbp/cognitive-complexity': ['error', { max: 30 }],
@@ -134,7 +175,7 @@ function lintWebPreset() {
     'nested-conditional/no-nested-ternary': 'error',
   })
   assert.deepEqual(overridden, [
-    'typescript(no-floating-promises)',
+    ...typeReports,
     'vite-plus(prefer-vite-plus-imports)',
   ])
 }
@@ -234,6 +275,20 @@ function checkCompanionCli() {
         error.status === 1 && /bad\.svelte:1: Nested conditional expression/.test(error.stderr),
     )
   checkCompanionAcrossFunctions(args.slice(0, -1))
+  checkTemplateExample(args.slice(0, -1))
+}
+
+function checkTemplateExample(command) {
+  const readme = readFileSync(join(cwd, installed, 'README.md'), 'utf8')
+  const section = readme.split('## Web preset')[1].split('## Use')[0]
+  const example = section.split('```json\n')[1].split('```')[0]
+  writeFileSync(join(cwd, 'templates.json'), example)
+  const args = [...command, '--native-config', 'templates.json', 'across.svelte']
+  assert.throws(
+    () => execFileSync(process.execPath, args, options),
+    (error) =>
+      error.status === 1 && /across.svelte:1: Nested conditional expression/.test(error.stderr),
+  )
 }
 
 // The companion reads acrossFunctions from the project's discovered .oxlintrc.json.
@@ -296,15 +351,16 @@ function checkPackedReadmeLinks() {
 }
 
 try {
-  installPackedRules()
+  const store = installPackedRules()
   checkPackedReadmeLinks()
   lintPackagedRules()
   lintEachExport()
-  lintWebPreset()
-  typecheckWebPreset()
   checkCompanionCli()
   await checkTemplateComplexity()
   checkInstalledFixtures()
+  installVitePlus(store)
+  lintWebPreset()
+  typecheckWebPreset()
   console.log('packed oxlint rules consumer checks passed')
 } finally {
   rmSync(scratch, { recursive: true, force: true })

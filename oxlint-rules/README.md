@@ -6,6 +6,7 @@ published to npm from this directory of NavHur/actions. It also holds the
 
 | Import | Plugin name | Rule | Options |
 |---|---|---|---|
+| `@navhur/oxlint-rules/web-preset` | none, a config | shared lint rules | [Web preset](#web-preset) |
 | `@navhur/oxlint-rules/cognitive-complexity` | `pbp` | `cognitive-complexity` | `{ max }`, default 15 |
 | `@navhur/oxlint-rules/max-props` | `props` | `max-props` | `{ max }`, default 8 |
 | `@navhur/oxlint-rules/nested-ternary` | `nested-conditional` | `no-nested-ternary` | `{ acrossFunctions }`, default false |
@@ -81,7 +82,8 @@ published to npm from this directory of NavHur/actions. It also holds the
 ## Web preset
 
 `@navhur/oxlint-rules/web-preset` holds the settings the Vite+ web
-repositories share. Its default export is a lint config for `extends`:
+repositories share. We test it with `vite-plus` 1.11.1. Its default export
+is a lint config for `extends`.
 
 | Rule | Setting |
 |---|---|
@@ -126,9 +128,10 @@ preset's whole entry: `'nested-conditional/no-nested-ternary': 'error'` drops
 `oxlint.config.ts` can use the preset. `.oxlintrc.json` cannot: it extends
 file paths only.
 
-`max-props/template-ternaries.mjs` reads an oxlint config, not
-`vite.config.ts`, so a repo that lints Svelte or Astro templates states the
-rule in a JSON file and passes it as `--native-config`:
+For Svelte or Astro template checks **without `--native-lint`**, keep framework
+files in `vp lint` for script checks. The companion
+`max-props/template-ternaries.mjs` reads an Oxlint config separately from
+`vite.config.ts`. Pass this template-only JSON as `--native-config`.
 
 ```json
 {
@@ -138,6 +141,11 @@ rule in a JSON file and passes it as `--native-config`:
   "rules": { "nested-conditional/no-nested-ternary": ["error", { "acrossFunctions": true }] }
 }
 ```
+
+With [`--native-lint`](./max-props/README.md), the companion uses the same
+config for scripts and templates. Before excluding framework files from
+`vp lint`, supply a complete standalone Oxlint config via `--native-config`
+that reproduces the preset and your local plugins, rules and overrides.
 
 ## Use
 
