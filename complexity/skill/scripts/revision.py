@@ -198,7 +198,7 @@ def materialize(root: Path, head: str | None, paths: list[str], tree: Path) -> N
         source, target = root / path, tree / path
         target.parent.mkdir(parents=True, exist_ok=True)
         if source.is_dir():
-            shutil.copytree(source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("node_modules"))
+            shutil.copytree(source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("node_modules", ".eslintignore"))
         elif source.exists():
             shutil.copy2(source, target)
 

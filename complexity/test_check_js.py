@@ -165,12 +165,16 @@ class CheckJavaScript(JavaScriptCheckFixture):
         config = {"jsPlugins": ["./rules.mjs"], "rules": {"pbp/cognitive-complexity": ["error", {"max": 1}]}}
         (self.repo / ".oxlintrc.json").write_text(json.dumps(config))
         (self.repo / ".eslintignore").write_text("a.js\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "track plugin and ignore file")
         (self.repo / "a.js").write_text("function f(a, b) { if (a) { if (b) return 1; } return 0; }\n")
         self.git("add", ".")
         self.git("commit", "-qm", "ignore the changed file")
-        result = self.check("HEAD^", "HEAD")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("f: cognitive 3", result.stdout)
+        for revisions in [("HEAD^", "HEAD"), ("HEAD^",)]:
+            with self.subTest(revisions=revisions):
+                result = self.check(*revisions)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("f: cognitive 3", result.stdout)
 
     def test_committed_plugin_link_to_installed_target(self):
         plugin = self.make_linked_plugin()
