@@ -59,10 +59,10 @@ class PluginLookup(unittest.TestCase):
         path.write_text(FIXTURE_PLUGIN.replace("SCORE", str(score)))
         return path
 
-    def measure(self, override: Path | None = None) -> str:
+    def measure(self, override: Path | str | None = None) -> str:
         env = {**os.environ, "HOST_CHECK_ACTIVE": "1"}
         env.pop("PBP_OXLINT_PLUGIN", None)
-        if override:
+        if override is not None:
             env["PBP_OXLINT_PLUGIN"] = str(override)
         command = [sys.executable, str(self.skill / "scripts/measure_complexity.py"), "HEAD", "--repo", str(self.repo)]
         result = subprocess.run(command, capture_output=True, text=True, env=env)
@@ -79,6 +79,12 @@ class PluginLookup(unittest.TestCase):
         self.package.unlink()
         self.assertIn("f: cognitive 23", self.measure())
 
+    def test_empty_override_disables_fallback(self):
+        output = self.measure("")
+        self.assertIn("PBP_OXLINT_PLUGIN is empty", output)
+        self.assertIn("INCOMPLETE", output)
+        self.assertNotIn("f: cognitive", output)
+
     def test_a_missing_override_is_reported_without_falling_back(self):
         self.override.unlink()
         output = self.measure(self.override)
@@ -89,7 +95,7 @@ class PluginLookup(unittest.TestCase):
     def test_a_config_naming_the_fallback_plugin_keeps_it_for_the_lint_pass(self):
         config = {"jsPlugins": [str(self.package)], "rules": {"pbp/cognitive-complexity": ["error", {"max": 6}]}}
         (self.repo / ".oxlintrc.json").write_text(json.dumps(config))
-        self.assertIn("f: cognitive 24", self.measure())
+        self.assertRegex(self.measure(), r"f: cognitive 24.*\[lint: error\]")
 
     def test_both_places_are_named_when_neither_has_the_plugin(self):
         self.package.unlink()

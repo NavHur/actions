@@ -13,24 +13,30 @@ from typing import BinaryIO, NamedTuple
 
 from revision import git, materialize, run
 
-SCOPE_PATH = "node_modules/@*"
 SCOPE_LOG_FAILURE = "PBP_SCOPE_LOG_FAILURE "
 
 
 def link_dependency(root: Path, tree: Path, path: Path, unavailable: dict[Path, str]) -> None:
     source, target = root / path, tree / path
-    if not source.exists() or target.exists():
+    if not source.is_dir() or target.is_symlink() or target.is_file() or target in unavailable:
         return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.unlink(missing_ok=True)  # An archived sibling may have included a dangling plugin link.
-    directory = target.resolve()
-    blocked = {entry.name for entry in unavailable if entry.parent == directory}
-    if not blocked:
+    if not target.exists() and not any(entry.parent == target for entry in unavailable):
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.symlink_to(source)
         return
-    target.mkdir()
-    for entry in (entry for entry in source.iterdir() if entry.name not in blocked):
-        (target / entry.name).symlink_to(entry)
+    target.mkdir(parents=True, exist_ok=True)
+    for entry in source.iterdir():
+        link_installed_sibling(root, tree, path / entry.name, unavailable)
+
+
+def link_installed_sibling(root: Path, tree: Path, path: Path, unavailable: dict[Path, str]) -> None:
+    target = tree / path
+    if target.is_symlink() or target in unavailable:
+        return
+    if not target.exists():
+        target.symlink_to(root / path)
+    elif path.match("node_modules/@*"):
+        link_dependency(root, tree, path, unavailable)
 
 
 def link_node_modules(root: Path, tree: Path, config_dir: str, unavailable: dict[Path, str]) -> None:
@@ -154,10 +160,9 @@ def scope_lookup_paths(root: Path, tree: Path, unavailable: dict[Path, str]) -> 
     scopes: dict[str, str] = {}
     tree = tree.resolve()
     for path in unavailable:
-        if path.match(SCOPE_PATH):
-            live = root / path.relative_to(tree)
-            for lookup in (path, live, live.parent.resolve() / live.name):
-                scopes[str(lookup)] = str(path)
+        live = root / path.relative_to(tree)
+        for lookup in (path, live, live.parent.resolve() / live.name):
+            scopes[str(lookup)] = str(path)
     return scopes
 
 
@@ -224,7 +229,6 @@ def plain_report(output: str) -> str:
 
 
 def missing_plugin_import(output: str, unavailable: dict[Path, str]) -> str:
-    output = plain_report(output)
     invalid_manifest = re.search(r"(?:Invalid package config |Error parsing |SyntaxError: )"
                                  r"(/[^\n]+?/package\.json)(?:[.:]| while importing )", output)
     if invalid_manifest:
@@ -302,17 +306,17 @@ def verify_recorded_entrypoints(tree: Path, paths: set[str], unavailable: dict[P
     for path in sorted(paths):
         if not (tree / path).is_file():
             reason = unavailable_submodule(tree / path, unavailable)
-            raise PluginPathError(reason or f"missing committed plugin entrypoint: {path}")
+            raise PluginPathError(f"{path}: {reason}" if reason else f"missing committed plugin entrypoint: {path}")
 
 
-def materialize_plugin_tree(root: Path, head: str | None, tree: Path, paths: set[str],
+def materialize_plugin_tree(root: Path, head: str | None, tree: Path, paths: set[str], installed: set[str],
                             group: list[str]) -> dict[Path, str]:
     unavailable: dict[Path, str] = {}
     if head and paths:
         materialize_recorded_tree(root, head, tree.resolve(), Path("."), unavailable)
-        verify_recorded_entrypoints(tree, paths, unavailable)
+        verify_recorded_entrypoints(tree, paths - installed, unavailable)
     else:
-        plugin_dirs = sorted({str(PurePosixPath(path).parent) for path in paths})
+        plugin_dirs = sorted({str(PurePosixPath(path).parent) for path in paths - installed})
         materialize(root, head, group + plugin_dirs, tree)
     return unavailable
 
@@ -323,7 +327,7 @@ def prepare_plugins(root: Path, head: str | None, tree: Path, config_dir: str,
     try:
         installed = {path: entry for path in sorted(set(paths.values()))
                      if (entry := plugin_installation(root, head, path)) is not None}
-        unavailable = materialize_plugin_tree(root, head, tree, set(paths.values()) - installed.keys(), group)
+        unavailable = materialize_plugin_tree(root, head, tree, set(paths.values()), set(installed), group)
     except PluginPathError as error:
         raise PluginPathError(f"invalid committed plugin path: {error}") from error
     link_node_modules(root, tree, config_dir, unavailable)

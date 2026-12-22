@@ -132,7 +132,8 @@ class CheckJavaScriptSubmoduleScopes(test_check_js_submodules.JavaScriptSubmodul
                 output = result.stdout + result.stderr
                 self.assertEqual(result.returncode, 1, output)
                 self.assertIn("numeric property keys", output)
-                self.assertNotIn("INCOMPLETE", output)
+                self.assertIn("INCOMPLETE", output)
+                self.assertNotIn(SCOPE_UNAVAILABLE, output)
             if state == "initialized":
                 self.deinit_scope(checkout)
 

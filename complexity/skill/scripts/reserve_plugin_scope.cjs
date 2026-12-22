@@ -11,12 +11,22 @@ const INVALID_TARGET = Symbol("invalid imports target");
 const INVALID_CONFIG = Symbol("invalid imports configuration");
 const scopedPackage = /^(@[^/\\%]+)\/((?!\.{1,2}(?:\/|$))[^/\\%]+)(?:\/|$)/;
 
-function unavailableScope(specifier, paths) {
+function packageName(specifier) {
+  if (Module.isBuiltin(specifier) || !/^[^./#\\]/.test(specifier)) return;
   const pkg = scopedPackage.exec(specifier);
-  if (!pkg) return;
-  const index = paths.findIndex((path) => unavailableScopes.has(join(path, pkg[1])));
-  if (index >= 0) {
-    return { index, path: unavailableScopes.get(join(paths[index], pkg[1])), name: `${pkg[1]}/${pkg[2]}` };
+  if (specifier.startsWith("@") && !pkg) return;
+  return pkg ? `${pkg[1]}/${pkg[2]}` : specifier.split("/")[0];
+}
+
+function unavailableScope(specifier, paths) {
+  const name = packageName(specifier);
+  if (!name) return;
+  const scope = name.split("/")[0];
+  for (const [index, directory] of paths.entries()) {
+    const path = unavailableScopes.get(directory)
+      ?? unavailableScopes.get(join(directory, scope))
+      ?? unavailableScopes.get(join(directory, name));
+    if (path) return { index, path, name };
   }
 }
 
@@ -187,7 +197,9 @@ function importTarget(specifier, imports, conditions) {
 }
 
 function checkPackage(specifier, filename, scope = packageScope) {
-  if (!scopedPackage.test(specifier)) return;
+  if (specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("file:")) {
+    return recordDirectoryAccess(new URL(specifier, pathToFileURL(filename)));
+  }
   const paths = Module._nodeModulePaths(dirname(filename));
   const reservation = unavailableScope(specifier, paths);
   if (!reservation) return;
@@ -237,6 +249,9 @@ else if (isMainThread) Module.register(pathToFileURL(__filename));
 
 const resolveFilename = Module._resolveFilename;
 Module._resolveFilename = function(specifier, parent, isMain, options) {
+  if (parent?.filename && (specifier.startsWith(".") || specifier.startsWith("/"))) {
+    recordDirectoryAccess(resolvePath(dirname(parent.filename), specifier));
+  }
   if (specifier.startsWith("#") && parent?.filename) {
     checkAlias(specifier, parent.filename, options?.conditions ?? requireConditions());
   }

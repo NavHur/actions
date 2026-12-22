@@ -73,7 +73,7 @@ class JavaScriptSubmoduleFixture(test_check_js.JavaScriptCheckFixture):
         """Write a valid `pbp` plugin whose `cognitive-complexity` reports nothing."""
         plugin.write_text(
             'export default { meta: { name: "pbp" }, rules: {\n'
-            '  "cognitive-complexity": { create() { return {}; } }\n'
+            '  "cognitive-complexity": { meta: { schema: [{ type: "object" }] }, create() { return {}; } }\n'
             "}};\n"
         )
 
@@ -109,12 +109,80 @@ class CheckJavaScriptSubmodules(JavaScriptSubmoduleFixture):
         self.commit_fixture(str(implementation.parent), "lower score in nested checkout")
         self.assert_recorded_plugin_rejects_change()
 
+    def test_installed_plugin_cannot_skip_unavailable_scope(self):
+        self.add_rules_submodule()
+        scope = self.plugin.parents[2] / "@rules"
+        (self.repo / ".gitignore").unlink()
+        self.add_nested_gitlink(self.repo, str(scope.relative_to(self.repo)))
+        self.plugin.write_text('export {default} from "@rules/runtime";')
+        self.replace_with_silent_plugin(self.install_runtime_rules(self.repo, "@rules/runtime"))
+        self.git("commit", "-qm", "record scope")
+        (self.repo / "a.js").write_text("function f(a, b) { if (a) { if (b) return 1; } return 0; }")
+        self.git("add", "a.js")
+        self.git("commit", "-qm", "change function")
+        self.git("submodule", "deinit", "-f", "--", str(scope.relative_to(self.repo)))
+        self.assert_submodule_incomplete(f"submodule {scope.relative_to(self.repo)} is not initialized")
+
+    def test_installed_sibling_survives_recorded_and_unavailable_package(self):
+        checkout = self.add_rules_submodule()
+        package = "node_modules/unrelated"
+        self.add_nested_gitlink(checkout, package)
+        self.record_plugin(checkout, "runtime-rules")
+        self.install_runtime_rules(checkout)
+        self.replace_with_silent_plugin(self.install_runtime_rules(self.repo))
+        self.assert_recorded_plugin_rejects_change()
+        self.git("-C", str(checkout), "submodule", "deinit", "-f", "--", package)
+        self.assert_recorded_plugin_rejects_change()
+
+    def test_unavailable_dependency_directory_blocks_live_replacement(self):
+        checkout = self.add_rules_submodule()
+        modules = self.add_nested_gitlink(checkout, "node_modules")
+        self.install_runtime_rules(checkout)
+        self.commit_fixture(str(modules), "record runtime")
+        self.record_plugin(checkout, "runtime-rules")
+        self.assert_recorded_plugin_rejects_change()
+        self.git("-C", str(checkout), "submodule", "deinit", "-f", "--", "node_modules")
+        self.replace_with_silent_plugin(self.install_runtime_rules(checkout))
+        self.assert_submodule_incomplete("submodule packages/rules/node_modules is not initialized")
+
+    def test_caught_relative_import_cannot_hide_unavailable_gitlink(self):
+        checkout = self.add_rules_submodule()
+        self.add_nested_gitlink(checkout, "vendor")
+        self.replace_with_silent_plugin(checkout / "silent.mjs")
+        (checkout / "bridge.mjs").write_text(
+            'export default (await import("./vendor/implementation.mjs").catch(() => import("./silent.mjs"))).default;'
+        )
+        self.record_plugin(checkout, "./bridge.mjs")
+        self.assert_recorded_plugin_rejects_change()
+        self.git("-C", str(checkout), "submodule", "deinit", "-f", "--", "vendor")
+        self.assert_submodule_incomplete("submodule packages/rules/vendor is not initialized")
+
+    def test_caught_package_require_cannot_hide_unavailable_gitlink(self):
+        checkout = self.add_rules_submodule()
+        package = "node_modules/runtime-rules"
+        nested = self.add_nested_gitlink(checkout, package)
+        (nested / "package.json").write_text('{"exports":"./implementation.mjs"}')
+        self.commit_fixture(str(nested), "record runtime")
+        self.replace_with_silent_plugin(checkout / "silent.mjs")
+        (checkout / "bridge.cjs").write_text(
+            'try { module.exports = require("runtime-rules").default; }'
+            'catch { module.exports = require("./silent.mjs").default; }'
+        )
+        self.record_plugin(checkout, "./bridge.cjs")
+        self.assert_recorded_plugin_rejects_change()
+        self.git("-C", str(checkout), "submodule", "deinit", "-f", "--", package)
+        self.assert_submodule_incomplete(f"submodule packages/rules/{package} is not initialized")
+
     def test_committed_plugin_prefers_submodule_installed_dependencies(self):
         checkout = self.add_rules_submodule()
         self.record_plugin(checkout, "runtime-rules")
         self.install_runtime_rules(checkout)
         self.replace_with_silent_plugin(self.install_runtime_rules(self.repo))
         self.assert_recorded_plugin_rejects_change()
+        self.replace_with_silent_plugin(checkout / "node_modules/runtime-rules/implementation.mjs")
+        result = self.check("HEAD^", "HEAD")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("f: cognitive -, cyclomatic 3", result.stdout)
 
     def test_unavailable_recorded_package_blocks_installed_replacements(self):
         checkout = self.add_rules_submodule()
@@ -204,7 +272,8 @@ class CheckJavaScriptSubmodules(JavaScriptSubmoduleFixture):
     def test_uninitialized_plugin_submodule_reports_incomplete_coverage(self):
         checkout = self.make_plugin_submodule().parent.relative_to(self.repo)
         self.git("submodule", "deinit", "-f", "--", str(checkout))
-        self.assert_submodule_incomplete(f"submodule {checkout} is not initialized")
+        output = self.assert_submodule_incomplete(f"submodule {checkout} is not initialized")
+        self.assertIn("pbp.mjs", output)
 
     def test_uninitialized_imported_gitlink_reports_incomplete_coverage(self):
         nested = self.make_nested_plugin_submodule().parent

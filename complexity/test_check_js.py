@@ -84,6 +84,40 @@ class JavaScriptCheckFixture(unittest.TestCase):
 
 
 class CheckJavaScript(JavaScriptCheckFixture):
+    def test_dangling_config_escape_reports_invalid_json(self):
+        (self.repo / ".oxlintrc.json").write_text('{"a": "b\\')
+        (self.repo / "a.js").write_text("function f() {}")
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(".oxlintrc.json: invalid JSON", result.stdout)
+
+    def test_failed_plugin_load_leaves_other_groups_measured(self):
+        config = {"jsPlugins": ["./rules.mjs"], "rules": {"pbp/cognitive-complexity": "error"}}
+        (self.repo / ".oxlintrc.json").write_text(json.dumps(config))
+        (self.repo / "z").mkdir()
+        (self.repo / "z/.oxlintrc.json").write_text("{}")
+        (self.repo / "z/z.js").write_text("function healthy(a) { if (a) return 1; }")
+        (self.repo / "a.js").write_text("function f() {}")
+        self.git("tag", "base")
+        missing = self.check()
+        self.assertIn("INCOMPLETE", missing.stdout, missing.stderr)
+        self.assertIn("rules.mjs", missing.stdout)
+        self.assertIn("healthy: cognitive 1", missing.stdout)
+        for source, cause in [
+            ('import "./missing.mjs"', "missing.mjs"),
+            ("export default { not valid js", "SyntaxError"),
+        ]:
+            (self.repo / "rules.mjs").write_text(source)
+            self.git("add", ".")
+            self.git("commit", "-qm", "broken plugin")
+            for revisions in [("base", "HEAD"), ("base",)]:
+                with self.subTest(source=source, revisions=revisions):
+                    result = self.check(*revisions)
+                    self.assertIn("INCOMPLETE", result.stdout, result.stderr)
+                    self.assertIn("rules.mjs", result.stdout)
+                    self.assertIn(cause, result.stdout)
+                    self.assertIn("healthy: cognitive 1", result.stdout)
+
     def test_committed_file_uses_the_installed_plugin_and_repository_limit(self):
         self.install_config()
         (self.repo / "a.js").write_text("function f(a, b) { if (a) { if (b) return 1; } return 0; }\n")
@@ -96,11 +130,7 @@ class CheckJavaScript(JavaScriptCheckFixture):
         self.assertNotIn("INCOMPLETE", result.stdout)
 
     def test_committed_plugin_under_node_modules_is_read_from_the_revision(self):
-        self.install_config()
-        modules = self.repo / "skills/pedro-best-practices/node_modules"
-        modules.unlink()
-        plugin = modules / "@navhur/oxlint-rules/pbp.mjs"
-        plugin.parent.mkdir(parents=True)
+        plugin = self.make_linked_plugin()
         content = standalone_plugin()
         plugin.write_bytes(content)
         installed = plugin.with_name("installed.mjs")
@@ -143,11 +173,8 @@ class CheckJavaScript(JavaScriptCheckFixture):
         self.assertIn("f: cognitive 3", result.stdout)
 
     def test_committed_plugin_link_to_installed_target(self):
-        self.install_config()
-        modules = self.repo / "skills/pedro-best-practices/node_modules"
-        modules.unlink()
-        plugin = modules / "@navhur/oxlint-rules/pbp.mjs"
-        plugin.parent.mkdir(parents=True)
+        plugin = self.make_linked_plugin()
+        modules = plugin.parents[2]
         target = modules / "actual/pbp.mjs"
         target.parent.mkdir()
         content = standalone_plugin()

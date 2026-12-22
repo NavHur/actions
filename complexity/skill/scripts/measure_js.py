@@ -5,15 +5,18 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
+from typing import NoReturn
 
 from js_plugin_paths import (
     GroupUnmeasurable,
     PluginPathError,
     UnavailablePlugins,
     missing_plugin_import,
+    plain_report,
     prepare_plugins,
     run_plugin_command,
     use_installed_plugins,
@@ -24,16 +27,16 @@ from revision import git, read_file
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
 
-def plugin_candidates(skill: Path, override: str) -> list[Path]:
+def plugin_candidates(skill: Path, override: str | None) -> list[Path]:
     """Where the pbp plugin is looked for: PBP_OXLINT_PLUGIN alone when set, else the package installed for
     the skill, then the `oxlint-rules` directory two levels above it (NavHur/actions' layout)."""
-    if override:
+    if override is not None:
         return [Path(override).resolve()]
     return [skill / "node_modules" / "@navhur" / "oxlint-rules" / "pbp.mjs",
             skill.parent.parent / "oxlint-rules" / "pbp.mjs"]
 
 
-PLUGIN_OVERRIDE = os.environ.get("PBP_OXLINT_PLUGIN", "")
+PLUGIN_OVERRIDE = os.environ.get("PBP_OXLINT_PLUGIN")
 PLUGIN_CANDIDATES = plugin_candidates(SKILL_DIR, PLUGIN_OVERRIDE)
 PLUGIN = next((path for path in PLUGIN_CANDIDATES if path.is_file()), PLUGIN_CANDIDATES[0])
 CATEGORIES = ("correctness", "suspicious", "pedantic", "perf", "style", "restriction", "nursery")
@@ -48,7 +51,7 @@ def owning_config(path: str, configs: list[str]) -> str | None:
         directory = str(PurePosixPath(config).parent)
         if directory == "." or path.startswith(directory + "/"):
             owners.append(config)
-    return max(owners, key=lambda config: len(str(PurePosixPath(config).parent)), default=None)
+    return max(owners, key=lambda config: len(PurePosixPath(config).parent.parts), default=None)
 
 
 def strip_jsonc(text: str) -> str:
@@ -77,17 +80,8 @@ def quoted_end(text: str, start: int) -> int:
     while i < len(text):
         if text[i] == '"':
             return i + 1
-        i += character_width(text, i)
+        i += 2 if text[i] == "\\" else 1
     return i
-
-
-def character_width(text: str, i: int) -> int:
-    """Characters taken by the one at `i`: an escape takes the next too; a dangling one is an error."""
-    if text[i] != "\\":
-        return 1
-    if i + 1 >= len(text):
-        raise IndexError("string index out of range")
-    return 2
 
 
 def is_complexity_rule(name: str) -> bool:
@@ -246,6 +240,16 @@ def find_oxlint(root: Path, config_dir: Path) -> Path | None:
     return own if own.exists() else None
 
 
+def report_oxlint_failure(result: subprocess.CompletedProcess, config: Path, unavailable: UnavailablePlugins) -> NoReturn:
+    output = plain_report(result.stdout + result.stderr)
+    if reason := missing_plugin_import(output, unavailable.reasons):
+        raise PluginPathError(reason) from None
+    if "Failed to load JS plugin:" in output:
+        raise PluginPathError(output.strip()) from None
+    sys.stderr.write(output)
+    sys.exit(f"oxlint did not return JSON (exit {result.returncode}) for config {config}")
+
+
 def run_oxlint(oxlint: Path, config: Path, files: list[Path], unavailable: UnavailablePlugins) -> list[dict]:
     # From the materialized tree: oxlint 1.64 panics on files outside its working directory
     # when the config has ignorePatterns.
@@ -254,11 +258,7 @@ def run_oxlint(oxlint: Path, config: Path, files: list[Path], unavailable: Unava
     try:
         diagnostics = json.loads(result.stdout[result.stdout.find("{"):])["diagnostics"]
     except (json.JSONDecodeError, KeyError):
-        output = result.stdout + result.stderr
-        if reason := missing_plugin_import(output, unavailable.reasons):
-            raise PluginPathError(reason) from None
-        sys.stderr.write(output)
-        sys.exit(f"oxlint did not return JSON (exit {result.returncode}) for config {config}")
+        report_oxlint_failure(result, config, unavailable)
     # oxlint names files relative to its working directory, the config's directory, which is
     # not the tree root when the config sits in a subdirectory (apps/web): make them absolute.
     for diagnostic in diagnostics:
@@ -351,12 +351,17 @@ def repository_configs(root: Path, head: str | None) -> list[str]:
 def group_config(root: Path, head: str | None, path: str | None) -> tuple[str, dict, str]:
     if path:
         text = read_file(root, head, path) or "{}"
-        return str(PurePosixPath(path).parent), json.loads(strip_jsonc(text)), path
+        try:
+            return str(PurePosixPath(path).parent), json.loads(strip_jsonc(text)), path
+        except json.JSONDecodeError as error:
+            raise GroupUnmeasurable(f"invalid JSON: {error}") from error
     return ".", {}, "(no .oxlintrc.json)"
 
 
 def missing_plugin_reason() -> str:
-    if PLUGIN_OVERRIDE:
+    if PLUGIN_OVERRIDE == "":
+        return "no fallback @navhur/oxlint-rules plugin: PBP_OXLINT_PLUGIN is empty"
+    if PLUGIN_OVERRIDE is not None:
         return f"no fallback @navhur/oxlint-rules plugin: PBP_OXLINT_PLUGIN names {PLUGIN}, which is not a file"
     looked = " or ".join(map(str, PLUGIN_CANDIDATES))
     return (f"no fallback @navhur/oxlint-rules plugin at {looked} "

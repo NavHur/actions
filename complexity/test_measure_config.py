@@ -36,10 +36,6 @@ class MeasureConfig(unittest.TestCase):
                      "values": [1, 2,],} // end"""
         self.assertEqual(json.loads(measure_js.strip_jsonc(source)), {"url": 'https://x/"//', "values": [1, 2]})
 
-    def test_a_dangling_escape_in_a_string_raises_index_error(self):
-        with self.assertRaisesRegex(IndexError, "^string index out of range$"):
-            measure_js.strip_jsonc('{"a": "b\\')
-
     def test_loose_rules_report_each_reason(self):
         limits = {"cognitive": 6, "cyclomatic": 18}
         self.assertEqual(measure_js.looser_than_limits("complexity", "off", limits), "turns it off")
