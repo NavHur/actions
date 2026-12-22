@@ -87,9 +87,10 @@ EXEMPT_ATTRIBUTE = "complexity-exempt"
 
 
 def exempt_files(root: Path, files: list[str], head: str | None = None) -> list[str]:
-    """The files .gitattributes marks complexity-exempt, such as deliberately complex fixtures.
+    """Return files marked complexity-exempt.
 
-    With `head` the attributes come from that revision (`--source`, Git 2.40+), else from the working tree.
+    Git reads .gitattributes from `head` (`--source`, Git 2.40+) or the working tree if omitted.
+    Local .git/info/attributes overrides rules and core.attributesFile supplies defaults.
     """
     if not files and not head:
         return []

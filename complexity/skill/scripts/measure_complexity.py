@@ -49,9 +49,9 @@ Languages and how each is measured:
   In a Godot repository with a `.godot-guard.yml`, godot-guard 0.2+
   (PBP_GODOT_GUARD, the repository's .venv, or PATH) reports its limits,
   which count too, and its verdict on each GDScript function it checks.
-Files .gitattributes marks `complexity-exempt` (deliberately complex test fixtures) are
-listed on an `Exempt by` line and not measured. With HEAD, its committed .gitattributes
-decide (Git 2.40+); without, the working tree's.
+Files marked `complexity-exempt` are listed under `Exempt by` and skipped.
+Git reads .gitattributes from HEAD (Git 2.40+) or the working tree if omitted.
+Local .git/info/attributes overrides rules and core.attributesFile supplies defaults.
 The script never edits the repository: files are copied (or extracted from
 HEAD) into a temporary tree. Exit status is 0 when the run completes. Under --check it is 1 when a changed
 function is over a limit or an analyzer is missing or fails (the INCOMPLETE line

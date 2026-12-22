@@ -61,6 +61,19 @@ class ExemptFiles(unittest.TestCase):
         self.assertEqual(exempt_files(self.repo, ["app.py"]), [])
         self.assertEqual(exempt_files(self.repo, ["app.py"], "HEAD"), ["app.py"])
 
+    def test_revision_respects_local_attribute_precedence(self):
+        self.commit(".gitattributes", "fixture.py complexity-exempt\n")
+        defaults = self.repo / "defaults"
+        defaults.write_text(MARKER + "fixture.py -complexity-exempt\n")
+        self.git("config", "core.attributesFile", str(defaults))
+        files = ["app.py", "fixture.py", "extra.py"]
+        self.assertEqual(exempt_files(self.repo, files, "HEAD"), ["app.py", "fixture.py"])
+
+        info = self.repo / ".git/info/attributes"
+        info.parent.mkdir(exist_ok=True)
+        info.write_text("fixture.py -complexity-exempt\nextra.py complexity-exempt\n")
+        self.assertEqual(exempt_files(self.repo, files, "HEAD"), ["app.py", "extra.py"])
+
     def test_a_nested_gitattributes_comes_from_the_revision(self):
         self.commit("sub/.gitattributes", MARKER)
         (self.repo / "sub/.gitattributes").write_text("other.py complexity-exempt\n")
