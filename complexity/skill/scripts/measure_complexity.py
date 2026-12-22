@@ -82,7 +82,8 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 
 ACTIONS_BUILD = SKILL_DIR.parent.parent / "target" / "release" / "pbp-complexity"
 LANGUAGE_NAMES = {"python": "Python", "gdscript": "GDScript", "php": "PHP", "rust": "Rust"}
-INSTALL = "see NavHur/actions README to build pbp-complexity or install the pinned analyzers"
+INSTALL = ("see NavHur/actions README to build pbp-complexity or install the pinned analyzers, "
+           "or run `bin/sync --apply` on a machine set up by fleet")
 
 
 def pbp_complexity() -> str | None:
