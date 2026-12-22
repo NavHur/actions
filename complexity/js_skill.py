@@ -26,7 +26,7 @@ def installed_skill() -> Path:
     _SCRATCH.append(scratch)
     skill = Path(scratch.name).resolve() / "skill"
     shutil.copytree(HERE / "skill", skill, ignore=shutil.ignore_patterns("node_modules", "__pycache__"))
-    subprocess.run([sys.executable, str(HERE / "oxlint.py"), str(skill)], check=True, capture_output=True)
+    subprocess.run([sys.executable, str(HERE / "oxlint.py"), str(skill)], check=True)
     package = skill / "node_modules" / "@navhur" / "oxlint-rules"
     package.mkdir(parents=True)
     for name in ("pbp.mjs", "function-identity.mjs"):  # pbp.mjs imports the second
