@@ -27,6 +27,13 @@ SIMPLE = "def simple():\n    return 1\n"
 
 
 class Documentation(unittest.TestCase):
+    def test_actions_document_minimum_git_version(self):
+        for action in ("checks", "complexity"):
+            with self.subTest(action=action):
+                metadata = (RUN.parents[1] / action / "action.yml").read_text()
+                header = " ".join(metadata.split("runs:", 1)[0].split())
+                self.assertIn("Git 2.40 or later", header)
+
     def test_scope_example_avoids_unsupported_release(self):
         readme = (RUN.parents[1] / "README.md").read_text()
         pin = readme.split("NavHur/actions/checks@", 1)[1].splitlines()[0]

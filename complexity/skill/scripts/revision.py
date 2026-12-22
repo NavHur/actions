@@ -86,12 +86,18 @@ def changed_files(root: Path, base: str, head: str | None) -> list[str]:
 EXEMPT_ATTRIBUTE = "complexity-exempt"
 
 
-def exempt_files(root: Path, files: list[str]) -> list[str]:
-    """The files the working tree's .gitattributes mark complexity-exempt, such as deliberately complex fixtures."""
-    if not files:
+def exempt_files(root: Path, files: list[str], head: str | None = None) -> list[str]:
+    """Return files marked complexity-exempt.
+
+    Git reads .gitattributes from `head` (`--source`, Git 2.40+) or the working tree if omitted.
+    Local .git/info/attributes overrides rules and core.attributesFile supplies defaults.
+    """
+    # With a revision, Git runs even for no files, so a Git without `check-attr --source` fails the run.
+    if not files and not head:
         return []
-    stdin = ("\0".join(files) + "\0").encode()
-    fields = git_bytes(root, "check-attr", "-z", "--stdin", EXEMPT_ATTRIBUTE, stdin=stdin).decode().split("\0")
+    stdin = ("\0".join(files) + "\0").encode() if files else b""
+    source = [f"--source={head}"] if head else []
+    fields = git_bytes(root, "check-attr", *source, "-z", "--stdin", EXEMPT_ATTRIBUTE, stdin=stdin).decode().split("\0")
     # -z prints path, attribute, value triples.
     return [path for path, value in zip(fields[0::3], fields[2::3]) if value in ("set", "true")]
 

@@ -30,13 +30,16 @@ older code.
   complexity limits (NavHur repositories: cognitive 6, cyclomatic 18; other
   owners: 8 and 16), or when an analyzer is missing or fails. Excesses in
   untouched functions never fail it, and files that don't parse are listed
-  without failing it. Files `.gitattributes` marks `complexity-exempt`, such as
-  deliberately complex test fixtures, are listed and not measured. A `.oxlintrc.json` that loads `jsPlugins` from
+  without failing it. Files marked `complexity-exempt`, such as deliberately
+  complex test fixtures, are listed and skipped. Git reads `.gitattributes`
+  from the measured commit. Local `.git/info/attributes` can override its
+  rules, and `core.attributesFile` can supply defaults for unspecified paths.
+  A `.oxlintrc.json` that loads `jsPlugins` from
   `node_modules` needs those packages installed before this step (for example
   `pnpm install --frozen-lockfile`); otherwise its files are reported as not
   measured and the check fails. A committed plugin is read from the measured
   commit, submodules at their recorded commits, so check out any submodule it
-  lives in. Check out with `fetch-depth: 0` first.
+  lives in. Use Git 2.40 or later and check out with `fetch-depth: 0` first.
 
   ```yaml
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +54,7 @@ older code.
   check's name, and the job fails when either check did. It replaces a
   repository's separate `file-size` and `complexity` jobs; rename any
   required status checks to the new job when you switch.
+  Use Git 2.40 or later and check out with `fetch-depth: 0` first.
 
   Input `scope` (default `diff`) picks what complexity measures. `diff`
   checks what the pull request or push changed. `tree` measures every

@@ -3,7 +3,8 @@ description: >-
   Run the file-size and complexity checks in one job, so a repository bills
   one runner minute per push instead of two. Both checks run even when the
   first fails, each failure is annotated with its check's name, and the job
-  fails when either does. Check out with fetch-depth 0 first.
+  fails when either does. Use Git 2.40 or later and check out with
+  fetch-depth 0 first.
 inputs:
   scope:
     description: >-
