@@ -30,8 +30,9 @@ older code.
   complexity limits (NavHur repositories: cognitive 6, cyclomatic 18; other
   owners: 8 and 16), or when an analyzer is missing or fails. Excesses in
   untouched functions never fail it, and files that don't parse are listed
-  without failing it. Files `.gitattributes` marks `complexity-exempt`, such as
-  deliberately complex test fixtures, are listed and not measured. A `.oxlintrc.json` that loads `jsPlugins` from
+  without failing it. Files the measured commit's `.gitattributes` marks
+  `complexity-exempt`, such as deliberately complex test fixtures, are listed
+  and not measured. A `.oxlintrc.json` that loads `jsPlugins` from
   `node_modules` needs those packages installed before this step (for example
   `pnpm install --frozen-lockfile`); otherwise its files are reported as not
   measured and the check fails. A committed plugin is read from the measured

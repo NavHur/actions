@@ -1,11 +1,18 @@
 """Regression tests for the revision's Git attribute lookup."""
 
+import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from complexity.skill.scripts.revision import exempt_files
+
+MEASURE = Path(__file__).resolve().parent / "skill" / "scripts" / "measure_complexity.py"
+MARKER = "app.py complexity-exempt\n"
 
 
 class ExemptFiles(unittest.TestCase):
@@ -29,3 +36,53 @@ class ExemptFiles(unittest.TestCase):
         )
         files = ["bare/with\nnewline.py", "true/with spaces.js", "false/a.rs", "unset/b.php", "ordinary.gd"]
         self.assertEqual(exempt_files(self.repo, files), files[:2])
+
+    def git(self, *args):
+        command = ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", *args]
+        subprocess.run(command, cwd=self.repo, check=True, capture_output=True)
+
+    def commit(self, path, text):
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+        self.git("add", path)
+        self.git("commit", "-qm", f"add {path}")
+
+    def test_an_uncommitted_marker_applies_to_the_working_tree_only(self):
+        self.commit("app.py", "x = 1\n")
+        (self.repo / ".gitattributes").write_text(MARKER)
+        self.assertEqual(exempt_files(self.repo, ["app.py"], "HEAD"), [])
+        self.assertEqual(exempt_files(self.repo, ["app.py"]), ["app.py"])
+
+    def test_a_committed_marker_survives_its_removal_from_the_working_copy(self):
+        self.commit(".gitattributes", MARKER)
+        (self.repo / ".gitattributes").unlink()
+        self.assertEqual(exempt_files(self.repo, ["app.py"], "HEAD"), ["app.py"])
+
+    def test_a_nested_gitattributes_comes_from_the_revision(self):
+        self.commit("sub/.gitattributes", MARKER)
+        (self.repo / "sub/.gitattributes").write_text("other.py complexity-exempt\n")
+        files = ["sub/app.py", "sub/other.py"]
+        self.assertEqual(exempt_files(self.repo, files, "HEAD"), ["sub/app.py"])
+
+    def test_a_git_without_source_fails_instead_of_reading_the_disk(self):
+        (self.repo / ".gitattributes").write_text(MARKER)
+        # Stands in for Git before 2.40, which rejects the option.
+        shim = self.repo / "bin" / "git"
+        shim.parent.mkdir()
+        shim.write_text(
+            f'#!/bin/sh\ncase "$*" in *--source*) echo "error: unknown option source" >&2; exit 129;; esac\n'
+            f'exec {shutil.which("git")} "$@"\n'
+        )
+        shim.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{shim.parent}{os.pathsep}{os.environ['PATH']}"}):
+            with self.assertRaisesRegex(SystemExit, "--source=HEAD.*unknown option"):
+                exempt_files(self.repo, ["app.py"], "HEAD")
+
+    def test_the_cli_scoring_a_revision_ignores_an_uncommitted_marker(self):
+        self.commit("app.py", "def f():\n    return 1\n")
+        (self.repo / ".gitattributes").write_text(MARKER)
+        command = [sys.executable, str(MEASURE), "EMPTY", "HEAD"]
+        result = subprocess.run(command, cwd=self.repo, capture_output=True, text=True, check=True)
+        self.assertNotIn("Exempt by", result.stdout)
+        self.assertIn("1 changed source files", result.stdout)

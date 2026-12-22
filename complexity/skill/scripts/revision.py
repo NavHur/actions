@@ -86,12 +86,16 @@ def changed_files(root: Path, base: str, head: str | None) -> list[str]:
 EXEMPT_ATTRIBUTE = "complexity-exempt"
 
 
-def exempt_files(root: Path, files: list[str]) -> list[str]:
-    """The files the working tree's .gitattributes mark complexity-exempt, such as deliberately complex fixtures."""
+def exempt_files(root: Path, files: list[str], head: str | None = None) -> list[str]:
+    """The files .gitattributes marks complexity-exempt, such as deliberately complex fixtures.
+
+    With `head` the attributes come from that revision (`--source`, Git 2.40+), else from the working tree.
+    """
     if not files:
         return []
     stdin = ("\0".join(files) + "\0").encode()
-    fields = git_bytes(root, "check-attr", "-z", "--stdin", EXEMPT_ATTRIBUTE, stdin=stdin).decode().split("\0")
+    source = [f"--source={head}"] if head else []
+    fields = git_bytes(root, "check-attr", *source, "-z", "--stdin", EXEMPT_ATTRIBUTE, stdin=stdin).decode().split("\0")
     # -z prints path, attribute, value triples.
     return [path for path, value in zip(fields[0::3], fields[2::3]) if value in ("set", "true")]
 
