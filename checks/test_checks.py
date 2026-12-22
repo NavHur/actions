@@ -31,7 +31,8 @@ class Documentation(unittest.TestCase):
         for action in ("checks", "complexity"):
             with self.subTest(action=action):
                 metadata = (RUN.parents[1] / action / "action.yml").read_text()
-                self.assertIn("Git 2.40 or later", metadata.split("runs:", 1)[0])
+                header = " ".join(metadata.split("runs:", 1)[0].split())
+                self.assertIn("Git 2.40 or later", header)
 
     def test_scope_example_avoids_unsupported_release(self):
         readme = (RUN.parents[1] / "README.md").read_text()

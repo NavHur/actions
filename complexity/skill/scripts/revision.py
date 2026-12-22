@@ -92,6 +92,7 @@ def exempt_files(root: Path, files: list[str], head: str | None = None) -> list[
     Git reads .gitattributes from `head` (`--source`, Git 2.40+) or the working tree if omitted.
     Local .git/info/attributes overrides rules and core.attributesFile supplies defaults.
     """
+    # With a revision, Git runs even for no files, so a Git without `check-attr --source` fails the run.
     if not files and not head:
         return []
     stdin = ("\0".join(files) + "\0").encode() if files else b""
