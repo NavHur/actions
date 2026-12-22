@@ -1,6 +1,6 @@
 // Exercise the packed consumer contract in an isolated pnpm-style workspace.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -26,9 +26,13 @@ function installPackedRules() {
   execFileSync('tar', ['-xzf', join(scratch, archive), '-C', store, '--strip-components=1'])
   mkdirSync(join(cwd, 'node_modules/@navhur'), { recursive: true })
   mkdirSync(join(cwd, 'node_modules/@astrojs'))
+  writeFileSync(join(cwd, 'package.json'), '{ "name": "ui", "private": true, "type": "module" }')
   symlinkSync(store, join(cwd, installed))
   for (const parser of ['svelte', '@astrojs/compiler-rs'])
     symlinkSync(join(dependencies, parser), join(cwd, 'node_modules', parser))
+  // The repo's own vite-plus, and the optional peer as pnpm places it beside the package.
+  for (const modules of [join(cwd, 'node_modules'), join(store, '../..')])
+    symlinkSync(join(dependencies, 'vite-plus'), join(modules, 'vite-plus'))
 }
 
 function lintPackagedRules() {
@@ -69,6 +73,84 @@ function lintPackagedRules() {
       return true
     },
   )
+}
+
+const WEB_PRESET = './web-preset'
+
+// One file that breaks every rule of the preset once, and one of its type-aware rules.
+const PRESET_SAMPLE = `import { it } from 'vitest'
+export const test = it
+export const pick = (a: boolean, b: boolean) => (a ? () => (b ? 1 : 2) : null)
+export function branches(n: number) {
+  ${'if (n) {} '.repeat(19)}
+}
+export function Card(p: { ${[...'abcdefghi'].map((name) => `${name}: string`).join('; ')} }) {
+  return <p />
+}
+Promise.resolve(1)
+`
+
+// Lints PRESET_SAMPLE through `vp lint`, with the lint block a consumer writes.
+function presetReports(rules) {
+  const config = join(cwd, 'vite.config.ts')
+  writeFileSync(
+    config,
+    `import webPreset, { typeAwareRules } from '@navhur/oxlint-rules/web-preset'
+export default {
+  lint: {
+    extends: [webPreset],
+    categories: { correctness: 'off' },
+    rules: { ...typeAwareRules, ...${JSON.stringify(rules)} },
+    options: { typeAware: true },
+  },
+}
+`,
+  )
+  writeFileSync(join(cwd, 'tsconfig.json'), JSON.stringify({ include: ['preset.tsx'] }))
+  writeFileSync(join(cwd, 'preset.tsx'), PRESET_SAMPLE)
+  const vp = join(cwd, 'node_modules/vite-plus/bin/vp')
+  const run = spawnSync(process.execPath, [vp, 'lint', '-f', 'json', 'preset.tsx'], options)
+  assert.equal(run.status, 1, `${run.stdout}${run.stderr}`)
+  rmSync(config)
+  const report = JSON.parse(run.stdout.slice(run.stdout.indexOf('{')))
+  return [...new Set(report.diagnostics.map(({ code }) => code))].toSorted()
+}
+
+// The preset reports from the tarball, and a repo's own entry for a rule replaces the preset's.
+function lintWebPreset() {
+  assert.deepEqual(presetReports({}), [
+    'eslint(complexity)',
+    'nested-conditional(no-nested-ternary)',
+    'pbp(cognitive-complexity)',
+    'props(max-props)',
+    'typescript(no-floating-promises)',
+    'vite-plus(prefer-vite-plus-imports)',
+  ])
+  const overridden = presetReports({
+    complexity: ['error', { max: 30 }],
+    'pbp/cognitive-complexity': ['error', { max: 30 }],
+    'props/max-props': 'off',
+    // No options, so the preset's acrossFunctions is gone and the sample's ternary passes.
+    'nested-conditional/no-nested-ternary': 'error',
+  })
+  assert.deepEqual(overridden, [
+    'typescript(no-floating-promises)',
+    'vite-plus(prefer-vite-plus-imports)',
+  ])
+}
+
+function typecheckWebPreset() {
+  writeFileSync(
+    join(cwd, 'consumer.mts'),
+    `import webPreset, { typeAwareRules } from '@navhur/oxlint-rules/web-preset'
+import type { OxlintConfig } from 'vite-plus/lint'
+export const lint: OxlintConfig = { extends: [webPreset], rules: { ...typeAwareRules } }
+// @ts-expect-error the preset is typed, not any
+export const wrong: number = webPreset
+`,
+  )
+  const flags = ['--noEmit', '--strict', '--skipLibCheck', '--module', 'nodenext', 'consumer.mts']
+  execFileSync(process.execPath, [join(dependencies, 'typescript/bin/tsc'), ...flags], options)
 }
 
 // The exports lintPackagedRules loads together, and one sample for each other export: its plugin
@@ -132,7 +214,7 @@ function lintSample(entry, { plugin, rule, ruleOptions, file, source }) {
 function lintEachExport() {
   const manifest = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'))
   const entries = Object.keys(manifest.exports).filter((entry) => !entry.endsWith('/*'))
-  const covered = [...COMBINED_EXPORTS, ...Object.keys(SAMPLES), TEMPLATE_COMPLEXITY]
+  const covered = [...COMBINED_EXPORTS, ...Object.keys(SAMPLES), TEMPLATE_COMPLEXITY, WEB_PRESET]
   assert.deepEqual(entries.toSorted(), covered.toSorted())
   for (const [entry, sample] of Object.entries(SAMPLES)) lintSample(entry, sample)
 }
@@ -218,6 +300,8 @@ try {
   checkPackedReadmeLinks()
   lintPackagedRules()
   lintEachExport()
+  lintWebPreset()
+  typecheckWebPreset()
   checkCompanionCli()
   await checkTemplateComplexity()
   checkInstalledFixtures()

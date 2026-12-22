@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+New export:
+
+- `@navhur/oxlint-rules/web-preset`: the lint settings NavHur's Vite+ web
+  repositories share, as a config for `extends` (default export) and
+  `typeAwareRules`. It caps `complexity` at 18, cognitive complexity at 6 and
+  props at 8, turns on `no-nested-ternary` with `acrossFunctions: true` and
+  `vite-plus/prefer-vite-plus-imports`, and declares `vite-plus` as an
+  optional peer dependency. No rule's behavior changed.
+
 ## 0.3.0
 
 Changed rules:

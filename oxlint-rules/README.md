@@ -1,7 +1,8 @@
 # @navhur/oxlint-rules
 
 The Oxlint JS plugin rules NavHur repos share, versioned as one package and
-published to npm from this directory of NavHur/actions.
+published to npm from this directory of NavHur/actions. It also holds the
+[web preset](#web-preset), the lint settings the Vite+ web repositories share.
 
 | Import | Plugin name | Rule | Options |
 |---|---|---|---|
@@ -77,7 +78,70 @@ published to npm from this directory of NavHur/actions.
   when it cannot check. `checkSvelteTemplates(targets, { cwd, oxlint,
   cognitive, cyclomatic })` returns the same report.
 
+## Web preset
+
+`@navhur/oxlint-rules/web-preset` holds the settings the Vite+ web
+repositories share. Its default export is a lint config for `extends`:
+
+| Rule | Setting |
+|---|---|
+| `complexity` | `error`, max 18, classic |
+| `pbp/cognitive-complexity` | `error`, max 6 |
+| `props/max-props` | `error`, max 8 |
+| `nested-conditional/no-nested-ternary` | `error`, `acrossFunctions: true` |
+| `vite-plus/prefer-vite-plus-imports` | `error` |
+
+`typeAwareRules` is apart so that a fast lint run can leave it out. It sets
+`await-thenable`, `no-base-to-string`, `no-floating-promises`,
+`no-for-in-array`, `no-misused-promises`, `no-unnecessary-type-assertion`,
+`only-throw-error`, `require-await`, `restrict-template-expressions` and
+`switch-exhaustiveness-check`, all `typescript/` and `error`.
+
+```ts
+// vite.config.ts
+import webPreset, { typeAwareRules } from '@navhur/oxlint-rules/web-preset';
+import { defineConfig } from 'vite-plus';
+
+const fastLint = process.env.VP_FAST_LINT === '1';
+
+export default defineConfig({
+  lint: {
+    extends: [webPreset],
+    rules: {
+      ...(fastLint ? {} : typeAwareRules),
+      // The repo's own settings go after, such as options for a preset rule.
+    },
+    options: { typeAware: !fastLint },
+  },
+});
+```
+
+The repo needs `vite-plus`, and keeps its plugins, categories, ignores,
+overrides and framework rules. Its own entry for a preset rule replaces the
+preset's whole entry: `'nested-conditional/no-nested-ternary': 'error'` drops
+`acrossFunctions`, so restate the options you keep. Remove
+`eslint/no-nested-ternary`, which the preset's rule covers.
+
+`extends` here takes config objects, so `vite.config.ts` and
+`oxlint.config.ts` can use the preset. `.oxlintrc.json` cannot: it extends
+file paths only.
+
+`max-props/template-ternaries.mjs` reads an oxlint config, not
+`vite.config.ts`, so a repo that lints Svelte or Astro templates states the
+rule in a JSON file and passes it as `--native-config`:
+
+```json
+{
+  "jsPlugins": [
+    { "name": "nested-conditional", "specifier": "@navhur/oxlint-rules/nested-ternary" }
+  ],
+  "rules": { "nested-conditional/no-nested-ternary": ["error", { "acrossFunctions": true }] }
+}
+```
+
 ## Use
+
+Without the preset, wire the rules one by one:
 
 ```jsonc
 // .oxlintrc.json, or lint: { ... } in vite.config.ts
@@ -93,7 +157,8 @@ published to npm from this directory of NavHur/actions.
 }
 ```
 
-Pin an exact version. Each repo keeps its own caps in its lint config.
+Pin an exact version. A repo on the [web preset](#web-preset) takes its caps
+from there; other repos set them in their lint config.
 
 ## The fixtures are the contract
 
@@ -106,7 +171,8 @@ the fixture change that shows it:
   `max-props/` after installing its dependencies. They include the tables
   slopsubs and nearwork grew in their vendored copies.
 - the export map: `test-package.mjs` packs the package, installs it and runs
-  every `exports` specifier and both commands.
+  every `exports` specifier and both commands. It lints with the web preset
+  through `vp lint` and typechecks a consumer of it.
 - no-nested-ternary: `test_nested_ternary.py` here.
 - the other rules: `test/<rule>.test.mjs` and their `test/fixtures/`.
 - cognitive-complexity: `test/cognitive-complexity.test.mjs`, which checks the
