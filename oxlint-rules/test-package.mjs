@@ -140,6 +140,7 @@ function checkEffectivePreset(vp) {
   assert.deepEqual(plugins.toSorted(), ['react', 'typescript'])
   assert.deepEqual(rules.complexity, ['deny', { max: 18, variant: 'classic' }])
   assert.deepEqual(rules['pbp/cognitive-complexity'], ['deny', { max: 6 }])
+  assert.deepEqual(rules['props/max-props'], ['deny', { max: 8 }])
   for (const rule of typeRuleNames) assert.equal(rules[`typescript/${rule}`], undefined, rule)
 }
 
