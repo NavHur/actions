@@ -54,6 +54,7 @@ older code.
   check's name, and the job fails when either check did. It replaces a
   repository's separate `file-size` and `complexity` jobs; rename any
   required status checks to the new job when you switch.
+  Use Git 2.40 or later and check out with `fetch-depth: 0` first.
 
   Input `scope` (default `diff`) picks what complexity measures. `diff`
   checks what the pull request or push changed. `tree` measures every
