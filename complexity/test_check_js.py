@@ -91,6 +91,13 @@ class CheckJavaScript(JavaScriptCheckFixture):
         self.assertEqual(result.returncode, 1)
         self.assertIn(".oxlintrc.json: invalid JSON", result.stdout)
 
+    def test_unterminated_block_comment_reports_invalid_json(self):
+        (self.repo / ".oxlintrc.json").write_text("{} /* dangling")
+        (self.repo / "a.js").write_text("function f() {}")
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(".oxlintrc.json: invalid JSON", result.stdout)
+
     def test_failed_plugin_load_leaves_other_groups_measured(self):
         config = {"jsPlugins": ["./rules.mjs"], "rules": {"pbp/cognitive-complexity": "error"}}
         (self.repo / ".oxlintrc.json").write_text(json.dumps(config))

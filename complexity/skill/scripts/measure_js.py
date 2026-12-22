@@ -71,8 +71,15 @@ def jsonc_token(text: str, start: int) -> tuple[str, int]:
         end = text.find("\n", start)
         return "", len(text) if end < 0 else end
     if text.startswith("/*", start):
-        return "", text.find("*/", start) + 2
+        return "", block_comment_end(text, start)
     return text[start], start + 1
+
+
+def block_comment_end(text: str, start: int) -> int:
+    end = text.find("*/", start + 2)
+    if end < 0:
+        raise json.JSONDecodeError("Unterminated block comment", text, start)
+    return end + 2
 
 
 def quoted_end(text: str, start: int) -> int:

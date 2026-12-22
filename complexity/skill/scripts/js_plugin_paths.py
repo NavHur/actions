@@ -40,6 +40,7 @@ def link_installed_sibling(root: Path, tree: Path, path: Path, unavailable: dict
 
 
 def link_node_modules(root: Path, tree: Path, config_dir: str, unavailable: dict[Path, str]) -> None:
+    tree = tree.resolve()
     for directory in {".", config_dir}:
         link_dependency(root, tree, Path(directory) / "node_modules", unavailable)
 
@@ -158,10 +159,11 @@ class UnavailablePlugins(NamedTuple):
 
 def scope_lookup_paths(root: Path, tree: Path, unavailable: dict[Path, str]) -> dict[str, str]:
     scopes: dict[str, str] = {}
-    tree = tree.resolve()
+    resolved_tree = tree.resolve()
     for path in unavailable:
-        live = root / path.relative_to(tree)
-        for lookup in (path, live, live.parent.resolve() / live.name):
+        relative = path.relative_to(resolved_tree)
+        live = root / relative
+        for lookup in (path, tree / relative, live, live.parent.resolve() / live.name):
             scopes[str(lookup)] = str(path)
     return scopes
 

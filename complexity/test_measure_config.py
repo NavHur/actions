@@ -20,6 +20,7 @@ from js_skill import SCRIPTS, installed_skill
 
 sys.path.insert(0, str(SCRIPTS))
 
+import js_plugin_paths
 import measure_js
 from js_plugin_paths import link_node_modules
 
@@ -228,6 +229,29 @@ class LinkNodeModules(unittest.TestCase):
         self.root, self.tree = Path(scratch.name, "repo"), Path(scratch.name, "tree")
         (self.root / "app").mkdir(parents=True)
         self.tree.mkdir()
+
+    def test_symlinked_snapshot_keeps_unavailable_scope_blocked(self):
+        alias = self.root / "snapshot"
+        alias.symlink_to(self.tree)
+        scope = Path("node_modules/@rules")
+        (self.root / scope / "runtime").mkdir(parents=True)
+        link_node_modules(self.root, alias, ".", {self.tree.resolve() / scope: "unavailable"})
+        self.assertFalse((alias / scope).exists())
+
+    def test_hook_records_caught_relative_import_through_symlinked_snapshot(self):
+        alias = self.root / "snapshot"
+        alias.symlink_to(self.tree)
+        reasons = {self.tree.resolve() / "vendor": "vendor unavailable"}
+        scopes = js_plugin_paths.scope_lookup_paths(self.root, alias, reasons)
+        unavailable = js_plugin_paths.UnavailablePlugins(reasons, scopes)
+        script = """
+            const load = require("node:module").createRequire(process.argv[1]);
+            try { load("./vendor/impl.cjs") } catch {}
+        """
+        with self.assertRaisesRegex(js_plugin_paths.PluginPathError, "vendor unavailable"):
+            js_plugin_paths.run_plugin_command(
+                ["node", "-e", script, str(alias / "plugin.cjs")], self.root, unavailable
+            )
 
     def test_root_and_config_directory_packages_are_linked(self):
         (self.root / "node_modules").mkdir()
