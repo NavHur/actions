@@ -21,6 +21,8 @@ function convert(source, file = 'sample.ts') {
     writeFileSync(join(directory, '.oxlintrc.json'), JSON.stringify(config))
     writeFileSync(join(directory, file), source)
     const run = spawnSync(oxlint, ['--fix', '-f', 'json', file], { cwd: directory, encoding: 'utf8' })
+    if (run.error) throw run.error
+    assert.ok([0, 1].includes(run.status), `status ${run.status}, signal ${run.signal}: ${run.stderr}`)
     const { diagnostics } = JSON.parse(run.stdout)
     return {
       output: readFileSync(join(directory, file), 'utf8'),
@@ -39,9 +41,11 @@ const CONVERTED = [
   ['const f = (a: unknown): a is string => typeof a === "string"', 'function f(a: unknown): a is string {\n  return typeof a === "string"\n}'],
   ['const f = () => (g(), 2)', 'function f() {\n  return (g(), 2)\n}'],
   ['const f = function () { return this }', 'function f() { return this }'],
-  ['const f = async function* named<T>(a: T) { yield a }', 'async function* f<T>(a: T) { yield a }'],
+  ['const f = async function* f<T>(a: T) { yield a }', 'async function* f<T>(a: T) { yield a }'],
   ['const f = () => {\n  // kept\n}', 'function f() {\n  // kept\n}'],
-  // `this` inside a nested function or class is that one's own.
+  ['const f = () => import.meta.url', 'function f() {\n  return import.meta.url\n}'],
+  ['const f = x => x.arguments', 'function f(x) {\n  return x.arguments\n}'],
+  ['const f = () => class { x = this }', 'function f() {\n  return class { x = this }\n}'],
   ['const f = () => function () { return this }', 'function f() {\n  return function () { return this }\n}'],
 ]
 
@@ -58,7 +62,34 @@ test('converts nested arrows in a second run', () => {
   assert.match(output, /function outer\(\) \{\n {2}function inner\(\) \{/)
 })
 
+for (const source of ['const { name } = () => 1', 'const [f] = () => []'])
+  test(`ignores ${source}`, () => assert.deepEqual(convert(source), { output: source, left: [] }))
+
+test('reports both grouped functions', () => {
+  const source = 'const a = () => 1, b = () => 2'
+  const { output, left } = convert(source)
+  assert.equal(output, source)
+  assert.equal(left.length, 2)
+  assert.match(left[0], /a.*shares a statement/)
+  assert.match(left[1], /b.*shares a statement/)
+})
+
+test('preserves writes to a JavaScript constant', () => {
+  const source = 'const f = () => 1; try { f = () => 2 } catch {}'
+  const { output, left } = convert(source, 'sample.js')
+  assert.equal(output, source)
+  assert.match(left[0], /reassigned/)
+})
+
 const BY_HAND = [
+  ['const f = async function* named<T>(a: T) { yield a }', 'another name'],
+  ['function g() { const f = () => class { [this.key] = 1 } }', '`this`'],
+  ['function g() { const f = () => new.target }', 'new.target'],
+  ['const f = async () => { throw Error() }', 'inferred'],
+  ['const f = () => { if (true) return 1; throw Error() }', 'inferred'],
+  ['const f = () => { while (true) { throw Error() } }', 'inferred'],
+  ['const f = () => { { throw Error() } }', 'inferred'],
+  ['const f = () => { try { throw Error() } finally { cleanup() } }', 'inferred'],
   ['const f: () => number = () => 1', 'type annotation'],
   ['let f = () => 1\nf = () => 2', 'reassigned'],
   ['const f = () => 1, g = 2', 'shares a statement'],

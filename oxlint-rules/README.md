@@ -125,6 +125,10 @@ export default defineConfig({
 });
 ```
 
+The React preset carries over the shared React overrides' `img: ['Image']`
+setting for `jsx-a11y/alt-text`. It checks image components named `Image`
+as well as native images.
+
 The repo needs `vite-plus`, and a Svelte repo needs `eslint-plugin-svelte`. It
 keeps its ignores, its framework plugins such as `nextjs`, and the settings of
 its own local rules. Its own entry for a preset rule replaces the preset's
@@ -173,18 +177,22 @@ The preset requires function declarations, and `func-style` has no autofix.
 ```json
 {
   "categories": { "correctness": "off" },
+  "ignorePatterns": ["**/node_modules/**", "**/vendor/**", "**/dist/**", "**/generated/**", "**/*.generated.*"],
   "jsPlugins": [{ "name": "codemod", "specifier": "@navhur/oxlint-rules/func-style-codemod" }],
   "rules": { "codemod/func-style": "error" }
 }
 ```
 
-Run `vp lint -c codemod.json --fix` until the files stop changing, because a
-run converts only the outer one of two nested functions. Then delete the file,
+Choose a tracked first-party source directory and exclude any other generated
+or vendored paths in it. Run `vp lint -c codemod.json --fix src` until the
+files stop changing. Each
+run converts only the outer one of two nested functions. Delete `codemod.json`
 and run the formatter, the typecheck and the tests.
 
 The codemod leaves a function alone and says why when a rewrite could change
-it: a type annotation on the constant, `let` or `var`, a shared declaration, a
-`switch` case, a body that only throws with no return type, a borrowed `this`, `arguments`, `super` or `new.target`, or a
+it: a type annotation on the constant, `let` or `var`, a reassignment, a shared declaration,
+a different function name, a `switch` case, a body containing a throw without
+an explicit return type, a borrowed `this`, `arguments`, `super` or `new.target`, or a
 comment that would be lost. Two effects need the typecheck and tests. A
 declaration is hoisted, and TypeScript does not carry an outer variable's
 narrowing into it.

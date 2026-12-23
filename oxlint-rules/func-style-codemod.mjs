@@ -5,7 +5,9 @@ const BLOCKERS = {
   mutable: '`let` or `var` can be reassigned',
   grouped: 'it shares a statement with other declarations',
   nested: 'it is not directly in a module, function or block',
-  selfName: 'the function expression refers to itself by another name',
+  selfName: 'the function expression has another name',
+  written: 'the binding is reassigned',
+  inferred: 'preserve the inferred return type when converting this body with a throw',
   lexical: 'the arrow function uses the `this`, `arguments`, `super` or `new.target` around it',
   comment: 'a comment would be lost',
   throws: 'it only throws, so a declaration would return `void`, not `never`. Add `: never`',
@@ -21,11 +23,15 @@ const BLOCK_PARENTS = new Set([
 
 const FUNCTION_TYPES = new Set(['ArrowFunctionExpression', 'FunctionExpression'])
 
-// A class's own `this` also stops at these, so an arrow outside them does not lend it.
-const OWN_THIS = new Set(['FunctionExpression', 'FunctionDeclaration', 'PropertyDefinition', 'StaticBlock'])
+const OWN_THIS = new Set(['FunctionExpression', 'FunctionDeclaration', 'StaticBlock'])
+
+function ownsThis(parent, child) {
+  return OWN_THIS.has(parent.type) || (parent.type === 'PropertyDefinition' && parent.value === child)
+}
 
 function markArrows(node, borrowing) {
-  for (let parent = node.parent; parent && !OWN_THIS.has(parent.type); parent = parent.parent) {
+  for (let parent = node.parent; parent && !ownsThis(parent, node); parent = parent.parent) {
+    node = parent
     if (parent.type === 'ArrowFunctionExpression') borrowing.add(parent)
   }
 }
@@ -59,26 +65,43 @@ function losesComment(sourceCode, declaration, init) {
     .some(({ range }) => !kept.some(([start, end]) => range[0] >= start && range[1] <= end))
 }
 
-function refersToOwnName(sourceCode, { id, init }) {
-  if (!init.id || init.id.name === id.name) return false
-  return sourceCode.getDeclaredVariables(init).some(
-    (variable) => variable.name === init.id.name && variable.references.length > 0,
+function reassigned(sourceCode, declarator) {
+  return sourceCode.getDeclaredVariables(declarator).some(
+    variable => variable.references.some(ref => ref.isWrite() && !ref.init),
   )
 }
 
-function blocker(sourceCode, declaration, declarator, borrowing) {
+function throwReason(init, throwing) {
+  if (init.returnType || !throwing.has(init)) return
+  const statements = init.body.body
+  if (!init.async && !init.generator && statements.length === 1 && statements[0].type === 'ThrowStatement')
+    return 'throws'
+  return 'inferred'
+}
+
+function markThrow(node, throwing) {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (parent.type === 'FunctionDeclaration') return
+    if (FUNCTION_TYPES.has(parent.type)) {
+      throwing.add(parent)
+      return
+    }
+  }
+}
+
+function blocker(sourceCode, declaration, declarator, { borrowing, throwing }) {
   const { id, init } = declarator
   const checks = {
     annotated: () => Boolean(id.typeAnnotation),
     mutable: () => declaration.kind !== 'const',
     grouped: () => declaration.declarations.length > 1,
     nested: () => !BLOCK_PARENTS.has(declaration.parent.type),
-    selfName: () => refersToOwnName(sourceCode, declarator),
+    selfName: () => init.id && init.id.name !== id.name,
+    written: () => reassigned(sourceCode, declarator),
     lexical: () => borrowing.has(init),
     comment: () => losesComment(sourceCode, declaration, init),
-    throws: () => !init.returnType && init.body.type === 'BlockStatement' && init.body.body.at(-1)?.type === 'ThrowStatement',
   }
-  return Object.keys(checks).find((name) => checks[name]())
+  return Object.keys(checks).find((name) => checks[name]()) ?? throwReason(init, throwing)
 }
 
 function declarationText(sourceCode, { id, init }) {
@@ -101,8 +124,22 @@ function wrapped(node, body) {
   return node.type === 'SequenceExpression' ? `(${body})` : body
 }
 
-function isFunctionDeclarator({ init }) {
-  return Boolean(init) && FUNCTION_TYPES.has(init.type)
+function isFunctionDeclarator({ id, init }) {
+  return id.type === 'Identifier' && Boolean(init) && FUNCTION_TYPES.has(init.type)
+}
+
+function report(context, declarator, facts) {
+  const { sourceCode } = context
+  const declaration = declarator.parent
+  const reason = blocker(sourceCode, declaration, declarator, facts)
+  const message = `\`${declarator.id.name}\` can be a function declaration.`
+  context.report({
+    node: declarator,
+    message: reason ? `Convert \`${declarator.id.name}\` by hand: ${BLOCKERS[reason]}.` : message,
+    fix: reason
+      ? null
+      : (fixer) => fixer.replaceText(declaration, declarationText(sourceCode, declarator)),
+  })
 }
 
 const funcStyleRule = {
@@ -112,29 +149,20 @@ const funcStyleRule = {
     const found = []
     // Arrows that read something from the scope around them that a function would redefine.
     const borrowing = new Set()
-    function report(declaration) {
-      const [declarator] = declaration.declarations.filter(isFunctionDeclarator)
-      const reason = blocker(sourceCode, declaration, declarator, borrowing)
-      const message = `\`${declarator.id.name}\` can be a function declaration.`
-      context.report({
-        node: declarator,
-        message: reason ? `Convert \`${declarator.id.name}\` by hand: ${BLOCKERS[reason]}.` : message,
-        fix: reason
-          ? null
-          : (fixer) => fixer.replaceText(declaration, declarationText(sourceCode, declarator)),
-      })
-    }
+    const throwing = new Set()
     return {
       ThisExpression: (node) => markArrows(node, borrowing),
       Super: (node) => markArrows(node, borrowing),
-      MetaProperty: (node) => markArrows(node, borrowing),
-      Identifier(node) {
-        if (node.name === 'arguments') markArrows(node, borrowing)
+      ThrowStatement: (node) => markThrow(node, throwing),
+      'MetaProperty[meta.name="new"]': (node) => markArrows(node, borrowing),
+      'Identifier[name="arguments"]'(node) {
+        const scope = sourceCode.getScope(node)
+        if (scope.references.some(ref => ref.identifier === node)) markArrows(node, borrowing)
       },
-      VariableDeclaration(node) {
-        if (node.declarations.some(isFunctionDeclarator)) found.push(node)
+      VariableDeclarator(node) {
+        if (isFunctionDeclarator(node)) found.push(node)
       },
-      'Program:exit': () => found.forEach(report),
+      'Program:exit': () => found.forEach(node => report(context, node, { borrowing, throwing })),
     }
   },
 }

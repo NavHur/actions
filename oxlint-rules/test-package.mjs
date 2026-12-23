@@ -94,7 +94,16 @@ debugger
 export const here = [window, Bun, Astro]
 export async function immediate() { return 1 }
 Promise.resolve(1)
-`,
+export async function wait() { await 1 }
+export function inspect(value: object, name: string, items: string[]) {
+  String(value)
+  for (const index in items) console.log(index)
+  if (Promise.resolve(true)) console.log(name as string)
+  throw \`bad \${value}\`
+}
+export function choose(key: 'a' | 'b') {
+  switch (key) { case 'a': return 1 }
+}`,
   'card.tsx': `export function Card(p: { ${nineProps} }) {
   return <p>{p.a}</p>
 }
@@ -125,20 +134,50 @@ const CORE_REPORTS = [
 const REACT_REPORTS = ['design(native-semantics)', 'react(jsx-key)', 'react(jsx-max-depth)']
 const TEST_REPORTS = ['vitest(prefer-lowercase-title)']
 const SVELTE_REPORTS = ['svelte(no-inspect)']
-const TYPE_REPORTS = ['typescript(no-floating-promises)', 'typescript(require-await)']
+const typeRuleNames = [
+  'await-thenable',
+  'no-base-to-string',
+  'no-floating-promises',
+  'no-for-in-array',
+  'no-misused-promises',
+  'no-unnecessary-type-assertion',
+  'only-throw-error',
+  'require-await',
+  'restrict-template-expressions',
+  'switch-exhaustiveness-check',
+]
+const TYPE_REPORTS = typeRuleNames.map((rule) => `typescript(${rule})`)
 
-// Lints the samples through `vp lint`, with the lint block a consumer writes.
-function presetReports({ groups = [], rules = '', typeAware = false } = {}) {
+const BASE_LINT = 'extends: [webPreset]'
+
+function presetReports({ groups = [], rules = '' } = {}) {
+  if (!groups.length && !rules) return lintSamples(BASE_LINT)
+  return lintSamples(`extends: [${['webPreset', ...groups].join(', ')}], rules: { ${rules} }`)
+}
+
+function typeAwarePresetReports() {
+  return lintSamples('extends: [webPreset], rules: { ...typeAwareRules }, options: { typeAware: true }')
+}
+
+function checkEffectivePreset(vp) {
+  const output = execFileSync(process.execPath, [vp, 'lint', '--print-config', 'core.ts'], options)
+  const { categories, rules } = JSON.parse(output.slice(output.indexOf('{')))
+  assert.deepEqual(categories, { correctness: 'deny', suspicious: 'deny', perf: 'deny' })
+  assert.deepEqual(rules.complexity, ['deny', { max: 18, variant: 'classic' }])
+  assert.deepEqual(rules['pbp/cognitive-complexity'], ['deny', { max: 6 }])
+  assert.deepEqual(rules['props/max-props'], ['deny', { max: 8 }])
+  assert.deepEqual(rules['max-statements'], ['deny', { max: 10 }])
+  assert.deepEqual(rules['max-lines-per-function'], ['deny', { max: 50, IIFEs: true }])
+  assert.deepEqual(rules['max-lines'], ['deny', { max: 300, skipBlankLines: true, skipComments: true }])
+}
+
+function lintSamples(lint) {
   const config = join(cwd, 'vite.config.ts')
   writeFileSync(
     config,
     `import webPreset, { reactPreset, sveltePreset, testPreset, typeAwareRules } from '@navhur/oxlint-rules/web-preset'
 export default {
-  lint: {
-    extends: [${['webPreset', ...groups].join(', ')}],
-    rules: { ${typeAware ? '...typeAwareRules,' : ''} ${rules} },
-    options: { typeAware: ${typeAware} },
-  },
+  lint: { ${lint} },
 }
 `,
   )
@@ -146,6 +185,7 @@ export default {
   const files = Object.keys(PRESET_SAMPLES)
   for (const file of files) writeFileSync(join(cwd, file), PRESET_SAMPLES[file])
   const vp = join(cwd, 'node_modules/vite-plus/bin/vp')
+  if (lint === BASE_LINT) checkEffectivePreset(vp)
   const run = spawnSync(process.execPath, [vp, 'lint', '-f', 'json', ...files], options)
   if (run.error) throw run.error
   assert.equal(run.status, 1, `${run.stdout}${run.stderr}`)
@@ -172,9 +212,33 @@ function lintWebPreset() {
   ])
   assertReports(presetReports({ groups: ['testPreset'] }), TEST_REPORTS, REACT_REPORTS)
   assertReports(presetReports({ groups: ['sveltePreset'] }), SVELTE_REPORTS, ['eslint(no-undef)'])
-  assertReports(presetReports({ typeAware: true }), [...CORE_REPORTS, ...TYPE_REPORTS], [])
-  const overridden = presetReports({ rules: `'props/max-props': 'off', complexity: ['error', { max: 30 }]` })
-  assertReports(overridden, ['eslint(no-debugger)'], ['props(max-props)', 'eslint(complexity)'])
+  assertReports(typeAwarePresetReports(), [...CORE_REPORTS, ...TYPE_REPORTS], groupReports)
+  const overridden = presetReports({ rules: `
+    'props/max-props': 'off',
+    complexity: ['error', { max: 30 }],
+    'nested-conditional/no-nested-ternary': 'error',
+  ` })
+  assertReports(overridden, ['eslint(no-debugger)'], ['props(max-props)', 'eslint(complexity)', 'nested-conditional(no-nested-ternary)'])
+}
+
+function checkCodemodScope() {
+  const readme = readFileSync(join(cwd, installed, 'README.md'), 'utf8')
+  const section = readme.split('## Adopting')[1]
+  const config = section.split('```json')[1].split('```')[0]
+  writeFileSync(join(cwd, 'codemod.json'), config)
+  const source = 'export const f = () => 1'
+  const peer = join(scratch, 'peer')
+  mkdirSync(peer)
+  symlinkSync(peer, join(cwd, 'node_modules/peer'))
+  for (const dir of ['src', 'src/generated', 'src/vendor', 'node_modules/peer']) {
+    mkdirSync(join(cwd, dir), { recursive: true })
+    writeFileSync(join(cwd, dir, 'index.js'), source)
+  }
+  const command = section.match(/`vp (lint -c codemod.json --fix [^`]+)`/)[1]
+  execFileSync(process.execPath, [join(cwd, 'node_modules/vite-plus/bin/vp'), ...command.split(' ')], options)
+  assert.match(readFileSync(join(cwd, 'src/index.js'), 'utf8'), /function f/)
+  for (const dir of ['src/generated', 'src/vendor', 'node_modules/peer'])
+    assert.equal(readFileSync(join(cwd, dir, 'index.js'), 'utf8'), source)
 }
 
 function typecheckWebPreset() {
@@ -366,6 +430,7 @@ try {
   await checkTemplateComplexity()
   checkInstalledFixtures()
   installVitePlus(store)
+  checkCodemodScope()
   lintWebPreset()
   typecheckWebPreset()
   console.log('packed oxlint rules consumer checks passed')
