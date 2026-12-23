@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -84,6 +84,11 @@ const WEB_PRESET = './web-preset'
 
 const nineProps = [...'abcdefghi'].map((name) => `${name}: string`).join('; ')
 
+const BROWSER_SAMPLE = `declare const items: string[]
+export const next = [items.toSorted(), [...items].sort(), [...items].reverse()]
+export const first = items.sort()
+`
+
 // One file per framework, and what each group reports in it.
 const PRESET_SAMPLES = {
   'core.ts': `export const pick = (a: boolean, b: boolean) => (a ? () => (b ? 1 : 2) : null)
@@ -133,6 +138,12 @@ it('Adds', () => expect(1).toBe(1))
   // No import or export, so it is a script rather than a module.
   'script.ts': 'function local() {}\nlocal()\n',
   'runes.svelte.ts': 'export const count = $state(0)\n',
+  // The same code where it ships to a browser, and where it does not.
+  'src/list.ts': BROWSER_SAMPLE,
+  'src/list.test.ts': BROWSER_SAMPLE,
+  'src/list.bench.ts': BROWSER_SAMPLE,
+  'src/server/list.ts': BROWSER_SAMPLE,
+  'scripts/list.ts': BROWSER_SAMPLE,
   // Names Effect dictates, and a dangling underscore it does not.
   'effect.ts': `import { Config } from 'effect'
 declare const failure: { _tag: string }
@@ -192,7 +203,7 @@ function lintSamples(lint, checkConfig) {
   const config = join(cwd, 'vite.config.ts')
   writeFileSync(
     config,
-    `import webPreset, { reactPreset, sveltePreset, testPreset, typeAwareRules } from '@navhur/oxlint-rules/web-preset'
+    `import webPreset, { browserPreset, reactPreset, sveltePreset, testPreset, typeAwareRules } from '@navhur/oxlint-rules/web-preset'
 export default {
   lint: { ${lint} },
 }
@@ -200,7 +211,10 @@ export default {
   )
   writeFileSync(join(cwd, 'tsconfig.json'), JSON.stringify({ include: ['core.ts'] }))
   const files = Object.keys(PRESET_SAMPLES)
-  for (const file of files) writeFileSync(join(cwd, file), PRESET_SAMPLES[file])
+  for (const file of files) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true })
+    writeFileSync(join(cwd, file), PRESET_SAMPLES[file])
+  }
   const vp = join(cwd, 'node_modules/vite-plus/bin/vp')
   checkConfig?.(vp)
   const run = spawnSync(process.execPath, [vp, 'lint', '-f', 'json', ...files], options)
@@ -242,12 +256,27 @@ function lintWebPreset() {
     'effect.ts eslint(no-underscore-dangle)',
     'effect.ts eslint(new-cap)',
   ])
+  checkBrowserPreset(core)
   const overridden = presetReports({ rules: `
     'props/max-props': 'off',
     complexity: ['error', { max: 30 }],
     'nested-conditional/no-nested-ternary': 'error',
   ` })
   assertReports(overridden, ['eslint(no-debugger)'], ['props(max-props)', 'eslint(complexity)', 'nested-conditional(no-nested-ternary)'])
+}
+
+// Every diagnostic in the browser samples, so a rule reporting the safe form fails too.
+function checkBrowserPreset(core) {
+  const scope = `browserPreset({ files: ['src/**'], excludeFiles: ['src/server/**'] })`
+  const browser = presetReports({ groups: [scope] })
+  const reports = (codes, file) => [...codes].filter((code) => code.startsWith(`${file} `)).sort()
+  const expected = (file, rules) => rules.map((rule) => `${file} ${rule}`)
+  const unicorn = ['unicorn(no-array-reverse)', 'unicorn(no-array-sort)']
+  const ownRules = ['browser(no-es2023-array-methods)', 'browser(no-shared-array-mutation)']
+  assert.deepEqual(reports(browser, 'src/list.ts'), expected('src/list.ts', ownRules))
+  for (const file of ['src/list.test.ts', 'src/list.bench.ts', 'src/server/list.ts', 'scripts/list.ts'])
+    assert.deepEqual(reports(browser, file), expected(file, unicorn))
+  assert.deepEqual(reports(core, 'src/list.ts'), expected('src/list.ts', unicorn))
 }
 
 function checkCodemodScope() {
@@ -273,10 +302,10 @@ function checkCodemodScope() {
 function typecheckWebPreset() {
   writeFileSync(
     join(cwd, 'consumer.mts'),
-    `import webPreset, { reactPreset, sveltePreset, testPreset, typeAwareRules } from '@navhur/oxlint-rules/web-preset'
+    `import webPreset, { browserPreset, reactPreset, sveltePreset, testPreset, typeAwareRules } from '@navhur/oxlint-rules/web-preset'
 import type { OxlintConfig } from 'vite-plus/lint'
 export const lint: OxlintConfig = {
-  extends: [webPreset, reactPreset, testPreset, sveltePreset],
+  extends: [webPreset, reactPreset, testPreset, sveltePreset, browserPreset({ files: ['src/**'] })],
   rules: { ...typeAwareRules },
 }
 // @ts-expect-error the preset is typed, not any
@@ -296,6 +325,12 @@ const SAMPLES = {
     rule: 'no-reflect-get',
     file: 'read.ts',
     source: 'export const read = (record: object) => Reflect.get(record, "key")\n',
+  },
+  './browser': {
+    plugin: 'browser',
+    rule: 'no-es2023-array-methods',
+    file: 'sorted.ts',
+    source: 'export const sorted = (items: string[]) => items.toSorted()\n',
   },
   './design': {
     plugin: 'design',

@@ -178,6 +178,28 @@ export const reactPreset = {
   },
 }
 
+const testFiles = ['**/*.{test,spec,bench}.*', '**/__tests__/**']
+
+// For code that ships to a browser. Only the repo knows which files those are.
+export function browserPreset({ files, excludeFiles = [] }) {
+  return {
+    jsPlugins: [{ name: 'browser', specifier: '@navhur/oxlint-rules/browser' }],
+    overrides: [
+      {
+        files,
+        excludeFiles: [...testFiles, ...excludeFiles],
+        rules: {
+          'browser/no-es2023-array-methods': 'error',
+          'browser/no-shared-array-mutation': 'error',
+          // Both suggest `toSorted` and `toReversed`. The rule above replaces them.
+          'unicorn/no-array-reverse': 'off',
+          'unicorn/no-array-sort': 'off',
+        },
+      },
+    ],
+  }
+}
+
 export const testPreset = {
   plugins: ['vitest'],
   rules: {

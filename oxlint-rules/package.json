@@ -1,6 +1,6 @@
 {
   "name": "@navhur/oxlint-rules",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Shared Oxlint JS plugin rules: cognitive complexity, max props per component, nested ternaries, comments, type aliases, design, guards and the vendored anti-slop rules, with a shared Vite+ web lint preset",
   "type": "module",
   "repository": {
@@ -14,6 +14,7 @@
   },
   "exports": {
     "./anti-slop": "./anti-slop/index.mjs",
+    "./browser": "./browser/index.mjs",
     "./cognitive-complexity": "./pbp.mjs",
     "./design": "./design/index.mjs",
     "./func-style-codemod": "./func-style-codemod.mjs",
@@ -46,6 +47,7 @@
     "anti-slop/*.mjs",
     "anti-slop/rules/*.mjs",
     "anti-slop/shared/*.mjs",
+    "browser/*.mjs",
     "design/*.mjs",
     "guards/*.mjs",
     "max-props/README.md",

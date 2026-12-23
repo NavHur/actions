@@ -2,6 +2,14 @@
 
 ## 0.6.0
 
+New exports:
+
+- `browserPreset({ files, excludeFiles })` from the web preset, for code that
+  ships to a browser. In those files it reports `toSorted`, `toReversed` and
+  `toSpliced`, which Firefox 114 and Chrome 107 to 109 lack, and accepts
+  sorting or reversing a spread copy. Nothing changes until a repo loads it.
+- `@navhur/oxlint-rules/browser`, the plugin behind it.
+
 Changed rules:
 
 - `no-underscore-dangle` allows `_tag`, and `new-cap` allows `Config.`
