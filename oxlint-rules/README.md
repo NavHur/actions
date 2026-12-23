@@ -135,30 +135,6 @@ export default defineConfig({
 });
 ```
 
-### Browser code
-
-Vite transpiles syntax and adds no polyfills. Firefox 114 and Chrome 107 to
-109 are in its default build target and lack `toSorted`, `toReversed`,
-`toSpliced` and `with`, so a call throws there although typecheck and tests
-pass. `browserPreset` reports the first three in the files that ship to a
-browser:
-
-```ts
-extends: [
-  webPreset,
-  browserPreset({ files: ['src/**'], excludeFiles: ['src/server/**'] }),
-],
-```
-
-`files` and `excludeFiles` are globs from the config file's directory.
-`*.test.*`, `*.spec.*`, `*.bench.*` and `__tests__/` are always left out. In the files it
-covers, `browser/no-shared-array-mutation` replaces `unicorn/no-array-sort`
-and `unicorn/no-array-reverse`, which suggest the missing methods and reject
-`[...items].reverse()`.
-
-A repo whose `build.target` requires Firefox 115 and Chrome 110 or later
-leaves `browserPreset` out.
-
 The React preset carries over the shared React overrides' `img: ['Image']`
 setting for `jsx-a11y/alt-text`. It checks image components named `Image`
 as well as native images.
@@ -211,6 +187,30 @@ With [`--native-lint`](./max-props/README.md), the companion uses the same
 config for scripts and templates. Before excluding framework files from
 `vp lint`, supply a complete standalone Oxlint config via `--native-config`
 that reproduces the preset and your local plugins, rules and overrides.
+
+### Browser code
+
+Vite transpiles syntax and adds no polyfills. Firefox 114 and Chrome 107 to
+109 are in its default build target and lack `toSorted`, `toReversed`,
+`toSpliced` and `with`, so a call throws there although typecheck and tests
+pass. `browserPreset` reports the first three in the files that ship to a
+browser:
+
+```ts
+extends: [
+  webPreset,
+  browserPreset({ files: ['src/**'], excludeFiles: ['src/server/**'] }),
+],
+```
+
+`files` and `excludeFiles` are globs from the config file's directory.
+`*.test.*`, `*.spec.*`, `*.bench.*` and `__tests__/` are always left out. In the files it
+covers, `browser/no-shared-array-mutation` replaces `unicorn/no-array-sort`
+and `unicorn/no-array-reverse`, which suggest the missing methods and reject
+`[...items].reverse()`.
+
+A repo whose `build.target` requires Firefox 115 and Chrome 110 or later
+leaves `browserPreset` out.
 
 ## Adopting `func-style`
 

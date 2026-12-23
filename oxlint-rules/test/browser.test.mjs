@@ -26,6 +26,9 @@ test('reports each ES2023 copying method, however it is reached', { timeout: fix
     'export const d = Array.prototype.toSorted.call(xs)',
     'export const { toReversed } = xs',
     'export const e = xs[`toSorted`]()',
+    "export const { 'toReversed': rev } = xs",
+    "export const f = xs['toSorted' as const]()",
+    "export const { ['toSpliced' as const]: splice } = xs",
   ]
   assert.deepEqual(reportedLines(missing), missing.toSorted())
 })
@@ -37,12 +40,19 @@ test('leaves lookalikes alone', { timeout: fixtureTestTimeoutMs }, () => {
     'export const b = xs.with(0, 1)',
     'export const toSorted = 1',
     'export const c = { toSorted: 1 }',
+    'export class List { #sort() {} #toSorted() {} read() { return [this.#sort(), this.#toSorted()] } }',
+    'Array.prototype.toSorted = () => []',
   ]
   assert.deepEqual(reportedLines(allowed), [])
 })
 
 test('accepts a sorted or reversed spread copy', { timeout: fixtureTestTimeoutMs }, () => {
   const copies = [
+    "export const copied = [...xs]['sort']()",
+    'export const merged = [...xs, ...xs].sort()',
+    'export const appended = [...xs, 1].reverse()',
+    'export const typed = ([...xs] satisfies number[]).sort()',
+    'export const chained = ([...xs].sort!)().reverse()',
     'export const a = [...xs].sort()',
     'export const b = [...xs].sort((p, q) => p - q)',
     'export const c = [...xs].reverse()',
@@ -55,6 +65,10 @@ test('accepts a sorted or reversed spread copy', { timeout: fixtureTestTimeoutMs
 // Cases where the replaced unicorn rules and this one must agree.
 test('reports what the unicorn rules report on an array it did not copy', { timeout: fixtureTestTimeoutMs }, () => {
   const shared = [
+    "export const sorted = xs['sort']()",
+    "export const reversed = xs['reverse']()",
+    'export const template = xs[`reverse`]()',
+    'export const asserted = (xs.sort!)()',
     'export const a = xs.sort()',
     'export const b = xs.reverse()',
     'export const c = xs?.sort((p, q) => p - q)',
@@ -67,4 +81,15 @@ test('reports what the unicorn rules report on an array it did not copy', { time
   const inPlace = ['xs.sort()', 'xs.reverse()', 'xs?.sort()']
   assert.deepEqual(reportedLines(inPlace), [])
   assert.deepEqual(reportedLines(inPlace, unicorn), [])
+})
+
+test('suggests the matching operation on a copy', { timeout: fixtureTestTimeoutMs }, () => {
+  const source = 'xs.toSorted()\nxs.toReversed()\nxs.toSpliced(0, 1)\n'
+  const { diagnostics } = lintFixture('sample.ts', config, { source })
+  const hints = ['[...items].sort()', '[...items].reverse()', 'copy.splice(']
+  assert.equal(diagnostics.length, hints.length)
+  for (const { line, message } of diagnostics) {
+    assert.match(message, /Chrome 107 to 109/)
+    assert.ok(message.includes(hints[line - 1]), message)
+  }
 })

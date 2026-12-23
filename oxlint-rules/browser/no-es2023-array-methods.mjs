@@ -1,13 +1,13 @@
 // Rejects the ES2023 methods that copy an array, which Firefox 114 and Chrome 107 to 109 lack.
 // `with` stays out: without types, the name also matches unrelated APIs such as Temporal's.
 
-const METHODS = new Set(['toReversed', 'toSorted', 'toSpliced']);
+import { staticName } from './static-name.mjs';
 
-function staticName(key, computed) {
-  if (!computed) return key.name;
-  if (key.type === 'TemplateLiteral' && key.expressions.length === 0) return key.quasis[0].value.cooked;
-  return key.value;
-}
+const HINTS = new Map([
+  ['toSorted', 'Use `[...items].sort()`.'],
+  ['toReversed', 'Use `[...items].reverse()`.'],
+  ['toSpliced', 'Copy with `const copy = [...items]`, call `copy.splice(...)`, then use `copy`.'],
+]);
 
 export const noEs2023ArrayMethods = {
   meta: {
@@ -18,14 +18,17 @@ export const noEs2023ArrayMethods = {
   create(context) {
     function check(node, key, computed) {
       const name = staticName(key, computed);
-      if (!METHODS.has(name)) return;
+      const hint = HINTS.get(name);
+      if (!hint) return;
       context.report({
         node,
-        message: `\`${name}\` is missing from Firefox 114 and Chrome 109, and no polyfill is added. Copy the array first, as in \`[...items].sort()\`.`,
+        message: `\`${name}\` is missing from Firefox 114 and Chrome 107 to 109, and no polyfill is added. ${hint}`,
       });
     }
     return {
       MemberExpression(node) {
+        const { parent } = node;
+        if (parent.type === 'AssignmentExpression' && parent.left === node && parent.operator === '=') return;
         check(node, node.property, node.computed);
       },
       'ObjectPattern > Property'(node) {
