@@ -148,10 +148,8 @@ const typeRuleNames = [
 ]
 const TYPE_REPORTS = typeRuleNames.map((rule) => `typescript(${rule})`)
 
-const BASE_LINT = 'extends: [webPreset]'
-
 function presetReports({ groups = [], rules = '' } = {}) {
-  if (!groups.length && !rules) return lintSamples(BASE_LINT)
+  if (!groups.length && !rules) return lintSamples('extends: [webPreset]', checkEffectivePreset)
   return lintSamples(`extends: [${['webPreset', ...groups].join(', ')}], rules: { ${rules} }`)
 }
 
@@ -171,7 +169,7 @@ function checkEffectivePreset(vp) {
   assert.deepEqual(rules['max-lines'], ['deny', { max: 300, skipBlankLines: true, skipComments: true }])
 }
 
-function lintSamples(lint) {
+function lintSamples(lint, checkConfig) {
   const config = join(cwd, 'vite.config.ts')
   writeFileSync(
     config,
@@ -185,7 +183,7 @@ export default {
   const files = Object.keys(PRESET_SAMPLES)
   for (const file of files) writeFileSync(join(cwd, file), PRESET_SAMPLES[file])
   const vp = join(cwd, 'node_modules/vite-plus/bin/vp')
-  if (lint === BASE_LINT) checkEffectivePreset(vp)
+  checkConfig?.(vp)
   const run = spawnSync(process.execPath, [vp, 'lint', '-f', 'json', ...files], options)
   if (run.error) throw run.error
   assert.equal(run.status, 1, `${run.stdout}${run.stderr}`)

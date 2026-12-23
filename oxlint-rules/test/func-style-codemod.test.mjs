@@ -85,6 +85,7 @@ const BY_HAND = [
   ['const f = async function* named<T>(a: T) { yield a }', 'another name'],
   ['function g() { const f = () => class { [this.key] = 1 } }', '`this`'],
   ['function g() { const f = () => new.target }', 'new.target'],
+  ['const f = () => new (class { static { throw new Error() } })()', 'inferred'],
   ['const f = async () => { throw Error() }', 'inferred'],
   ['const f = () => { if (true) return 1; throw Error() }', 'inferred'],
   ['const f = () => { while (true) { throw Error() } }', 'inferred'],

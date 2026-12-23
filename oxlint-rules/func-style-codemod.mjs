@@ -73,6 +73,7 @@ function reassigned(sourceCode, declarator) {
 
 function throwReason(init, throwing) {
   if (init.returnType || !throwing.has(init)) return
+  if (init.body.type !== 'BlockStatement') return 'inferred'
   const statements = init.body.body
   if (!init.async && !init.generator && statements.length === 1 && statements[0].type === 'ThrowStatement')
     return 'throws'
