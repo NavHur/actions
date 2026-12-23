@@ -62,7 +62,6 @@ const webPreset = {
     'no-self-compare': 'error',
     'no-sequences': 'error',
     'no-unassigned-vars': 'error',
-    // Also reports Svelte's `$:` names until the script declares them.
     'no-undef': 'error',
     'no-unused-expressions': 'error',
     'no-unused-vars': 'error',
@@ -232,6 +231,11 @@ export const sveltePreset = {
     {
       files: ['**/*.svelte', '**/*.svelte.{js,ts}'],
       globals: Object.fromEntries(runes.map((name) => [name, 'readonly'])),
+    },
+    {
+      // Rejects `$store` and `$$props`. svelte-check reports undefined names in TS and `checkJs` files.
+      files: ['**/*.svelte'],
+      rules: { 'no-undef': 'off' },
     },
   ],
 }

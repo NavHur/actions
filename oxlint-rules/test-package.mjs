@@ -122,6 +122,14 @@ it('Adds', () => expect(1).toBe(1))
 </script>
 <p>{name}</p>
 `,
+  'Legacy.svelte': `<script>
+  import { writable } from 'svelte/store'
+  const count = writable(0)
+  $count += 1
+  export const seen = [$$props, $$restProps, $$slots]
+</script>
+`,
+  'state.svelte.js': 'export const read = () => missing\n',
 }
 
 const CORE_REPORTS = [
@@ -191,7 +199,8 @@ export default {
   assert.equal(run.status, 1, `${run.stdout}${run.stderr}`)
   rmSync(config)
   const report = JSON.parse(run.stdout.slice(run.stdout.indexOf('{')))
-  return new Set(report.diagnostics.map(({ code }) => code))
+  // Each code alone, and again after its file name for the checks that depend on the file.
+  return new Set(report.diagnostics.flatMap(({ code, filename }) => [code, `${filename} ${code}`]))
 }
 
 function assertReports(codes, expected, absent) {
@@ -211,7 +220,12 @@ function lintWebPreset() {
     'jsx-a11y(prefer-tag-over-role)',
   ])
   assertReports(presetReports({ groups: ['testPreset'] }), TEST_REPORTS, REACT_REPORTS)
-  assertReports(presetReports({ groups: ['sveltePreset'] }), SVELTE_REPORTS, ['eslint(no-undef)'])
+  assertReports(core, ['Legacy.svelte eslint(no-undef)'], [])
+  assertReports(
+    presetReports({ groups: ['sveltePreset'] }),
+    [...SVELTE_REPORTS, 'state.svelte.js eslint(no-undef)'],
+    ['core.ts eslint(no-undef)', 'View.svelte eslint(no-undef)', 'Legacy.svelte eslint(no-undef)'],
+  )
   assertReports(typeAwarePresetReports(), [...CORE_REPORTS, ...TYPE_REPORTS], groupReports)
   const overridden = presetReports({ rules: `
     'props/max-props': 'off',

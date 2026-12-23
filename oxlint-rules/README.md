@@ -91,7 +91,7 @@ config for `extends`, so a repo loads only the groups it needs.
 | default | every repo | `correctness`, `suspicious` and `perf` at `error`, the shared rules, size limits, browser and Node globals |
 | `reactPreset` | React repos | the `react`, `jsx-a11y` and `design` rules |
 | `testPreset` | repos with Vitest tests | the `vitest` rules |
-| `sveltePreset` | Svelte repos | the `eslint-plugin-svelte` rules and the runes globals |
+| `sveltePreset` | Svelte repos | the `eslint-plugin-svelte` rules and the runes globals; `no-undef` off in `.svelte` files |
 | `typeAwareRules` | the type-aware run | the `typescript/` rules that need type information |
 
 [`web-preset.mjs`](./web-preset.mjs) lists every rule and its setting. The
@@ -134,6 +134,12 @@ The repo needs `vite-plus`, and a Svelte repo needs `eslint-plugin-svelte`. It
 keeps its ignores, its framework plugins such as `nextjs`, and the settings of
 its own local rules. Its own entry for a preset rule replaces the preset's
 whole entry, options included.
+
+`sveltePreset` turns `no-undef` off in `.svelte` files because it rejects store
+subscriptions such as `$count`, and `$$props`, `$$restProps` and `$$slots`.
+`svelte-check` still reports undefined names in TypeScript components. A
+JavaScript component gets that check only with `checkJs`. `.svelte.js` and
+`.svelte.ts` files keep the rule.
 
 The preset turns on `guards/no-hand-rolled-sql-escape` without options. To
 name your helper in its report, restate the rule with the `helper` option.
