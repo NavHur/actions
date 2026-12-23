@@ -81,48 +81,64 @@ published to npm from this directory of NavHur/actions. It also holds the
 
 ## Web preset
 
-`@navhur/oxlint-rules/web-preset` holds the settings the Vite+ web
-repositories share. We test it with `vite-plus` 1.11.1. Its default export
-is a lint config for `extends`.
+`@navhur/oxlint-rules/web-preset` holds the lint settings the Vite+ web
+repositories share. We test it with `vite-plus` 1.11.1. Each export is a
+config for `extends`, so a repo loads only the groups it needs.
+
+| Export | Load it in | It sets |
+|---|---|---|
+| default | every repo | `correctness`, `suspicious` and `perf` at `error`, the shared rules, size limits, browser and Node globals |
+| `reactPreset` | React repos | the `react`, `jsx-a11y` and `design` rules |
+| `testPreset` | repos with Vitest tests | the `vitest` rules |
+| `sveltePreset` | Svelte repos | the `eslint-plugin-svelte` rules and the runes globals |
+| `typeAwareRules` | the type-aware run | the `typescript/` rules that need type information |
+
+[`web-preset.mjs`](./web-preset.mjs) lists every rule and its setting. The
+limits that decide how code is split:
 
 | Rule | Setting |
 |---|---|
-| `complexity` | `error`, max 18, classic |
-| `pbp/cognitive-complexity` | `error`, max 6 |
-| `props/max-props` | `error`, max 8 |
-| `nested-conditional/no-nested-ternary` | `error`, `acrossFunctions: true` |
-| `vite-plus/prefer-vite-plus-imports` | `error` |
+| `complexity` | max 18, classic |
+| `pbp/cognitive-complexity` | max 6 |
+| `max-lines` | max 300, without blanks and comments |
+| `max-lines-per-function` | max 50 |
+| `max-statements` | max 10 |
+| `react/jsx-max-depth` | max 2 |
+| `props/max-props` | max 8 |
 
-`typeAwareRules` is apart so that a fast lint run can leave it out. It sets
-`await-thenable`, `no-base-to-string`, `no-floating-promises`,
-`no-for-in-array`, `no-misused-promises`, `no-unnecessary-type-assertion`,
-`only-throw-error`, `require-await`, `restrict-template-expressions` and
-`switch-exhaustiveness-check`, all `typescript/` and `error`.
+`suspicious` and `perf` are whole categories at `error`. An Oxlint upgrade can
+add rules to them, and so add errors to code that passed before.
 
 ```ts
 // vite.config.ts
-import webPreset, { typeAwareRules } from '@navhur/oxlint-rules/web-preset';
+import webPreset, { reactPreset, testPreset, typeAwareRules } from '@navhur/oxlint-rules/web-preset';
 import { defineConfig } from 'vite-plus';
 
 const fastLint = process.env.VP_FAST_LINT === '1';
 
 export default defineConfig({
   lint: {
-    extends: [webPreset],
-    rules: {
-      ...(fastLint ? {} : typeAwareRules),
-      // The repo's own settings go after, such as options for a preset rule.
-    },
+    extends: [webPreset, reactPreset, testPreset],
+    rules: fastLint ? {} : typeAwareRules,
     options: { typeAware: !fastLint },
   },
 });
 ```
 
-The repo needs `vite-plus`, and keeps its plugins, categories, ignores,
-overrides and framework rules. Its own entry for a preset rule replaces the
-preset's whole entry: `'nested-conditional/no-nested-ternary': 'error'` drops
-`acrossFunctions`, so restate the options you keep. Remove
-`eslint/no-nested-ternary`, which the preset's rule covers.
+The repo needs `vite-plus`, and a Svelte repo needs `eslint-plugin-svelte`. It
+keeps its ignores, its framework plugins such as `nextjs`, and the settings of
+its own local rules. Its own entry for a preset rule replaces the preset's
+whole entry, options included.
+
+Turn a preset rule off or loosen it only where the rule is wrong about your
+framework, and say why in a comment. Two known cases are
+`react/no-unknown-property` for react-three-fiber elements and
+`typescript/only-throw-error` for TanStack Router's `redirect()` and
+`notFound()`. Fix everything else in the code, without inline suppressions,
+baselines or `warn`.
+
+`extends` drops a config's top-level `env` and `globals`. The preset carries
+its globals in an override, and yours can stay at the top level.
 
 `extends` here takes config objects, so `vite.config.ts` and
 `oxlint.config.ts` can use the preset. `.oxlintrc.json` cannot: it extends
@@ -146,6 +162,32 @@ With [`--native-lint`](./max-props/README.md), the companion uses the same
 config for scripts and templates. Before excluding framework files from
 `vp lint`, supply a complete standalone Oxlint config via `--native-config`
 that reproduces the preset and your local plugins, rules and overrides.
+
+## Adopting `func-style`
+
+The preset requires function declarations, and `func-style` has no autofix.
+`codemod/func-style` is a one-time rule that rewrites
+`const f = () => {}` and `const f = function () {}` for it. Save this as
+`codemod.json` in the repo's root:
+
+```json
+{
+  "categories": { "correctness": "off" },
+  "jsPlugins": [{ "name": "codemod", "specifier": "@navhur/oxlint-rules/func-style-codemod" }],
+  "rules": { "codemod/func-style": "error" }
+}
+```
+
+Run `vp lint -c codemod.json --fix` until the files stop changing, because a
+run converts only the outer one of two nested functions. Then delete the file,
+and run the formatter, the typecheck and the tests.
+
+The codemod leaves a function alone and says why when a rewrite could change
+it: a type annotation on the constant, `let` or `var`, a shared declaration, a
+`switch` case, a body that only throws with no return type, a borrowed `this`, `arguments`, `super` or `new.target`, or a
+comment that would be lost. Two effects need the typecheck and tests. A
+declaration is hoisted, and TypeScript does not carry an outer variable's
+narrowing into it.
 
 ## Use
 
