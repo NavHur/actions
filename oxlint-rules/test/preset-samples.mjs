@@ -54,10 +54,10 @@ it('Adds', () => expect(1).toBe(1))
   // No import or export, so it is a script rather than a module.
   'script.ts': 'function local() {}\nlocal()\n',
   'runes.svelte.ts': 'export const count = $state(0)\n',
-  // The same code where it ships to a browser, and where it does not.
   'src/copies.ts': `declare const items: string[]
 export const copies = [[...items].sort(), [...items].reverse()]
 `,
+  // The same code where it ships to a browser, and where it does not.
   'src/list.ts': BROWSER_SAMPLE,
   'src/list.test.ts': BROWSER_SAMPLE,
   'src/list.bench.ts': BROWSER_SAMPLE,

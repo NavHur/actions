@@ -9,6 +9,23 @@ const HINTS = new Map([
   ['toSpliced', 'Copy with `const copy = [...items]`, call `copy.splice(...)`, then use `copy`.'],
 ]);
 
+function isAssignmentTarget(node) {
+  const { parent } = node;
+  switch (parent.type) {
+    case 'AssignmentExpression':
+      return parent.left === node && ['=', '??=', '||=', '&&='].includes(parent.operator);
+    case 'AssignmentPattern':
+      return parent.left === node;
+    case 'Property':
+      return parent.parent.type === 'ObjectPattern' && parent.value === node;
+    case 'ArrayPattern':
+    case 'RestElement':
+      return true;
+    default:
+      return false;
+  }
+}
+
 export const noEs2023ArrayMethods = {
   meta: {
     type: 'problem',
@@ -27,8 +44,7 @@ export const noEs2023ArrayMethods = {
     }
     return {
       MemberExpression(node) {
-        const { parent } = node;
-        if (parent.type === 'AssignmentExpression' && parent.left === node && parent.operator === '=') return;
+        if (isAssignmentTarget(node)) return;
         check(node, node.property, node.computed);
       },
       'ObjectPattern > Property'(node) {

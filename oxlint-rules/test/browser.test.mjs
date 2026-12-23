@@ -29,6 +29,8 @@ test('reports each ES2023 copying method, however it is reached', { timeout: fix
     "export const { 'toReversed': rev } = xs",
     "export const f = xs['toSorted' as const]()",
     "export const { ['toSpliced' as const]: splice } = xs",
+    'const [fallback = Array.prototype.toSorted] = []',
+    'Array.prototype.toSorted ??= xs.toReversed',
   ]
   assert.deepEqual(reportedLines(missing), missing.toSorted())
 })
@@ -42,6 +44,11 @@ test('leaves lookalikes alone', { timeout: fixtureTestTimeoutMs }, () => {
     'export const c = { toSorted: 1 }',
     'export class List { #sort() {} #toSorted() {} read() { return [this.#sort(), this.#toSorted()] } }',
     'Array.prototype.toSorted = () => []',
+    'Array.prototype.toReversed ??= () => []',
+    'Array.prototype.toSorted ||= () => []',
+    'Array.prototype.toSpliced &&= () => []',
+    ';[Array.prototype.toSpliced] = [() => []]',
+    ';[{ fn: Array.prototype.toSorted = () => [] }, ...Array.prototype.toReversed] = values',
   ]
   assert.deepEqual(reportedLines(allowed), [])
 })
