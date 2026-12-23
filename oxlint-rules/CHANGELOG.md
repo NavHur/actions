@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0
+
+`@navhur/oxlint-rules/web-preset` is now strict, and code that passes 0.4.0
+fails it. A repository that takes this version must fix its code in the same
+change, so a Dependabot bump from 0.4.0 fails until it does.
+
+- The default export turns on the `correctness`, `suspicious` and `perf`
+  categories at `error`, every rule a NavHur web repository had turned on by
+  name, and size limits such as `max-statements: 10` and
+  `max-lines-per-function: 50`.
+- The default export also turns on `guards/no-hand-rolled-sql-escape`.
+- New exports: `reactPreset`, `testPreset` and `sveltePreset`. Load
+  `reactPreset` to get the React and JSX accessibility rules.
+- `typeAwareRules` grows from ten rules to 34.
+- `eslint-plugin-svelte` is a new optional peer dependency.
+- New rule `codemod/func-style` in `@navhur/oxlint-rules/func-style-codemod`
+  rewrites arrow function constants as declarations.
+
 ## 0.4.0
 
 New export:

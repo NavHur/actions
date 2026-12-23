@@ -1,6 +1,6 @@
 {
   "name": "@navhur/oxlint-rules",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Shared Oxlint JS plugin rules: cognitive complexity, max props per component, nested ternaries, comments, type aliases, design, guards and the vendored anti-slop rules, with a shared Vite+ web lint preset",
   "type": "module",
   "repository": {
@@ -16,6 +16,7 @@
     "./anti-slop": "./anti-slop/index.mjs",
     "./cognitive-complexity": "./pbp.mjs",
     "./design": "./design/index.mjs",
+    "./func-style-codemod": "./func-style-codemod.mjs",
     "./guards": "./guards/index.mjs",
     "./max-props": "./max-props/max-props.mjs",
     "./nested-ternary": "./nested-ternary.mjs",
@@ -31,6 +32,7 @@
   "files": [
     "README.md",
     "CHANGELOG.md",
+    "func-style-codemod.mjs",
     "pbp.mjs",
     "function-identity.mjs",
     "nested-ternary.mjs",
@@ -52,9 +54,13 @@
     "max-props/*.ts"
   ],
   "peerDependencies": {
+    "eslint-plugin-svelte": ">=3.24.1",
     "vite-plus": ">=1.11.1"
   },
   "peerDependenciesMeta": {
+    "eslint-plugin-svelte": {
+      "optional": true
+    },
     "vite-plus": {
       "optional": true
     }
