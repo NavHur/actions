@@ -90,6 +90,7 @@ const PRESET_SAMPLES = {
 export function branches(n: number) {
   ${'if (n) {} '.repeat(19)}
 }
+export const quote = (value: string) => value.replace(/'/g, "''")
 debugger
 export const here = [window, Bun, Astro]
 export async function immediate() { return 1 }
@@ -127,6 +128,7 @@ const CORE_REPORTS = [
   'eslint(complexity)',
   'eslint(func-style)',
   'eslint(no-debugger)',
+  'guards(no-hand-rolled-sql-escape)',
   'nested-conditional(no-nested-ternary)',
   'pbp(cognitive-complexity)',
   'props(max-props)',

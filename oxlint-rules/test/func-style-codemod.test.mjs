@@ -54,6 +54,12 @@ for (const [source, expected] of CONVERTED)
     assert.deepEqual(convert(source), { output: expected, left: [] })
   })
 
+test('converts an arrow with a JSX attribute named this', () => {
+  const { output, left } = convert('const f = () => <X this={y} />', 'sample.tsx')
+  assert.deepEqual(left, [])
+  assert.match(output, /^function f\(\)/)
+})
+
 // Fixes of nested arrows overlap, so one `--fix` run takes only the outer one.
 test('converts nested arrows in a second run', () => {
   const source = 'const outer = () => {\n  const inner = () => 1\n  return inner\n}'
@@ -95,6 +101,11 @@ const BY_HAND = [
   ['let f = () => 1\nf = () => 2', 'reassigned'],
   ['const f = () => 1, g = 2', 'shares a statement'],
   ['switch (1) { case 1: const f = () => 1; f() }', 'not directly in'],
+  ['if (x) { const g = () => 1 }', 'not directly in'],
+  ['{ const g = () => 1 }', 'not directly in'],
+  ['for (;;) { const g = () => 1 }', 'not directly in'],
+  ['function g() { const f = () => <this.Comp /> }', '`this`', 'sample.tsx'],
+  ['function g() { const f = () => <this.a.Comp></this.a.Comp> }', '`this`', 'sample.tsx'],
   ['const f = function other() { return other }', 'another name'],
   ['function g() { const f = () => this\n return f }', '`this`'],
   ['function g() { const f = () => arguments\n return f }', '`arguments`'],
@@ -103,9 +114,9 @@ const BY_HAND = [
   ['const f = () => { throw new Error() }', 'never'],
 ]
 
-for (const [source, reason] of BY_HAND)
+for (const [source, reason, file] of BY_HAND)
   test(`leaves ${JSON.stringify(source)} and says why`, () => {
-    const { output, left } = convert(source)
+    const { output, left } = convert(source, file)
     assert.equal(output, source)
     assert.equal(left.length, 1, String(left))
     assert.ok(left[0].includes(reason), left[0])

@@ -10,6 +10,7 @@ change, so a Dependabot bump from 0.4.0 fails until it does.
   categories at `error`, every rule a NavHur web repository had turned on by
   name, and size limits such as `max-statements: 10` and
   `max-lines-per-function: 50`.
+- The default export also turns on `guards/no-hand-rolled-sql-escape`.
 - New exports: `reactPreset`, `testPreset` and `sveltePreset`. Load
   `reactPreset` to get the React and JSX accessibility rules.
 - `typeAwareRules` grows from ten rules to 34.

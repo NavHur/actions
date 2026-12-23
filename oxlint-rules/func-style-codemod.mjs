@@ -4,7 +4,7 @@ const BLOCKERS = {
   annotated: 'its type annotation would be lost. Type the parameters and return value instead',
   mutable: '`let` or `var` can be reassigned',
   grouped: 'it shares a statement with other declarations',
-  nested: 'it is not directly in a module, function or block',
+  nested: 'it is not directly in a module or function body. Move the function to the function or module root',
   selfName: 'the function expression has another name',
   written: 'the binding is reassigned',
   inferred: 'preserve the inferred return type when converting this body with a throw',
@@ -13,9 +13,8 @@ const BLOCKERS = {
   throws: 'it only throws, so a declaration would return `void`, not `never`. Add `: never`',
 }
 
-const BLOCK_PARENTS = new Set([
+const DECLARATION_PARENTS = new Set([
   'Program',
-  'BlockStatement',
   'StaticBlock',
   'TSModuleBlock',
   'ExportNamedDeclaration',
@@ -27,6 +26,12 @@ const OWN_THIS = new Set(['FunctionExpression', 'FunctionDeclaration', 'StaticBl
 
 function ownsThis(parent, child) {
   return OWN_THIS.has(parent.type) || (parent.type === 'PropertyDefinition' && parent.value === child)
+}
+
+// A block that is not a function body would hold an inner declaration.
+function isNested({ type, parent }) {
+  if (type === 'BlockStatement') return !/Function/.test(parent.type)
+  return !DECLARATION_PARENTS.has(type)
 }
 
 function markArrows(node, borrowing) {
@@ -96,7 +101,7 @@ function blocker(sourceCode, declaration, declarator, { borrowing, throwing }) {
     annotated: () => Boolean(id.typeAnnotation),
     mutable: () => declaration.kind !== 'const',
     grouped: () => declaration.declarations.length > 1,
-    nested: () => !BLOCK_PARENTS.has(declaration.parent.type),
+    nested: () => isNested(declaration.parent),
     selfName: () => init.id && init.id.name !== id.name,
     written: () => reassigned(sourceCode, declarator),
     lexical: () => borrowing.has(init),
@@ -154,6 +159,7 @@ const funcStyleRule = {
     return {
       ThisExpression: (node) => markArrows(node, borrowing),
       Super: (node) => markArrows(node, borrowing),
+      'JSXMemberExpression > JSXIdentifier.object[name="this"]': (node) => markArrows(node, borrowing),
       ThrowStatement: (node) => markThrow(node, throwing),
       'MetaProperty[meta.name="new"]': (node) => markArrows(node, borrowing),
       'Identifier[name="arguments"]'(node) {

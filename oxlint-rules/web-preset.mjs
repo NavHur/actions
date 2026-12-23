@@ -7,6 +7,7 @@ const webPreset = {
   jsPlugins: [
     { name: 'anti-slop', specifier: '@navhur/oxlint-rules/anti-slop' },
     { name: 'comments', specifier: '@navhur/oxlint-rules/no-long-comment' },
+    { name: 'guards', specifier: '@navhur/oxlint-rules/guards' },
     { name: 'nested-conditional', specifier: '@navhur/oxlint-rules/nested-ternary' },
     { name: 'pbp', specifier: '@navhur/oxlint-rules/cognitive-complexity' },
     { name: 'props', specifier: '@navhur/oxlint-rules/max-props' },
@@ -34,6 +35,7 @@ const webPreset = {
     'default-case': 'error',
     eqeqeq: 'error',
     'func-style': ['error', 'declaration'],
+    'guards/no-hand-rolled-sql-escape': 'error',
     'import/no-anonymous-default-export': 'error',
     'import/no-cycle': 'error',
     'import/no-unassigned-import': ['error', { allow: ['**/*.css', '@testing-library/jest-dom/vitest'] }],

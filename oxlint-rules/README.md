@@ -14,6 +14,7 @@ published to npm from this directory of NavHur/actions. It also holds the
 | `@navhur/oxlint-rules/prefer-type-alias` | `types` | `prefer-type-alias` | none |
 | `@navhur/oxlint-rules/design` | `design` | `native-semantics`, `no-arbitrary-text-size`, `no-nested-dialog`, `prefer-radio-for-few-static-options` | none |
 | `@navhur/oxlint-rules/guards` | `guards` | `no-hand-rolled-sql-escape`, `no-hand-written-fixture` | `{ helper }`, optional; `{ fields, factory, minFields, name }`, `fields` and `factory` required, `minFields` default 8 |
+| `@navhur/oxlint-rules/func-style-codemod` | `codemod` | [`func-style`](#adopting-func-style) | none |
 | `@navhur/oxlint-rules/anti-slop` | `anti-slop` | Rules from [dmmulroy/anti-slop](https://github.com/dmmulroy/anti-slop), listed in [`anti-slop/index.mjs`](anti-slop/index.mjs); MIT, see [`anti-slop/UPSTREAM.md`](anti-slop/UPSTREAM.md) | `no-runtime-typeof`: `{ allowInTypeGuards }`, default false |
 | `@navhur/oxlint-rules/svelte-template-complexity` | none, a command | Scores Svelte markup with `pbp/cognitive-complexity` and `complexity` | `--cognitive`, `--cyclomatic`, defaults 15 and 20 |
 
@@ -134,6 +135,11 @@ keeps its ignores, its framework plugins such as `nextjs`, and the settings of
 its own local rules. Its own entry for a preset rule replaces the preset's
 whole entry, options included.
 
+The preset turns on `guards/no-hand-rolled-sql-escape` without options. To
+name your helper in its report, restate the rule with the `helper` option.
+`guards/no-hand-written-fixture` stays out of the preset because it requires
+your repo's own `fields` and `factory`.
+
 Turn a preset rule off or loosen it only where the rule is wrong about your
 framework, and say why in a comment. Two known cases are
 `react/no-unknown-property` for react-three-fiber elements and
@@ -191,7 +197,7 @@ and run the formatter, the typecheck and the tests.
 
 The codemod leaves a function alone and says why when a rewrite could change
 it: a type annotation on the constant, `let` or `var`, a reassignment, a shared declaration,
-a different function name, a `switch` case, a body containing a throw without
+a different function name, a place in a `switch` case or in an `if`, loop or bare block, a body containing a throw without
 an explicit return type, a borrowed `this`, `arguments`, `super` or `new.target`, or a
 comment that would be lost. Two effects need the typecheck and tests. A
 declaration is hoisted, and TypeScript does not carry an outer variable's
