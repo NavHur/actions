@@ -12,6 +12,7 @@ published to npm from this directory of NavHur/actions. It also holds the
 | `@navhur/oxlint-rules/nested-ternary` | `nested-conditional` | `no-nested-ternary` | `{ acrossFunctions }`, default false |
 | `@navhur/oxlint-rules/no-long-comment` | `comments` | `no-long-comment` | `{ maxLines, docsPath }`, default 2 lines and no path |
 | `@navhur/oxlint-rules/prefer-type-alias` | `types` | `prefer-type-alias` | none |
+| `@navhur/oxlint-rules/browser` | `browser` | `no-es2023-array-methods`, `no-shared-array-mutation` | none |
 | `@navhur/oxlint-rules/design` | `design` | `native-semantics`, `no-arbitrary-text-size`, `no-nested-dialog`, `prefer-radio-for-few-static-options` | none |
 | `@navhur/oxlint-rules/guards` | `guards` | `no-hand-rolled-sql-escape`, `no-hand-written-fixture` | `{ helper }`, optional; `{ fields, factory, minFields, name }`, `fields` and `factory` required, `minFields` default 8 |
 | `@navhur/oxlint-rules/func-style-codemod` | `codemod` | [`func-style`](#adopting-func-style) | none |
@@ -56,6 +57,13 @@ published to npm from this directory of NavHur/actions. It also holds the
   Base UI `Dialog`/`AlertDialog`, or a component named `*Dialog`);
   `prefer-radio-for-few-static-options` reports a `<select>` with 2 or 3
   static options.
+- `browser` is for code that ships to a browser.
+  `no-es2023-array-methods` reports `toSorted`, `toReversed` and `toSpliced`
+  by name, on any object. It leaves out `with`, whose name unrelated APIs
+  such as Temporal also use, so check for it by hand.
+  `no-shared-array-mutation` reports `sort()` and `reverse()` where the result
+  is used, unless the array is a spread copy such as `[...items]`. A call
+  used as a statement passes.
 - `guards` sends code to a shared helper: `no-hand-rolled-sql-escape` reports
   `.replace`/`.replaceAll` calls that double single quotes (`"'"` or `/'/` to
   `"''"`); `helper` names the helper the report points to. Exempt the
@@ -91,6 +99,7 @@ config for `extends`, so a repo loads only the groups it needs.
 | default | every repo | `correctness`, `suspicious` and `perf` at `error`, the shared rules, size limits, browser and Node globals |
 | `reactPreset` | React repos | the `react`, `jsx-a11y` and `design` rules |
 | `testPreset` | repos with Vitest tests | the `vitest` rules |
+| `browserPreset(scope)` | repos that ship code to a browser | the `browser` rules, on the files the repo names |
 | `sveltePreset` | Svelte repos | the `eslint-plugin-svelte` rules and the runes globals; `no-undef` off in `.svelte` files |
 | `typeAwareRules` | the type-aware run | the `typescript/` rules that need type information |
 
@@ -178,6 +187,31 @@ With [`--native-lint`](./max-props/README.md), the companion uses the same
 config for scripts and templates. Before excluding framework files from
 `vp lint`, supply a complete standalone Oxlint config via `--native-config`
 that reproduces the preset and your local plugins, rules and overrides.
+
+### Browser code
+
+Vite transpiles syntax and adds no polyfills. Firefox 114, in Vite 8's default
+build target, and Chrome 107 to 109, in Vite 7's, lack `toSorted`,
+`toReversed`, `toSpliced` and `with`, so a call throws there although typecheck
+and tests pass. `browserPreset` reports the first three in the files that ship to a
+browser:
+
+```ts
+extends: [
+  webPreset,
+  browserPreset({ files: ['src/**'], excludeFiles: ['src/server/**'] }),
+],
+```
+
+`files` and `excludeFiles` are globs from the config file's directory.
+`*.test.*`, `*.spec.*`, `*.bench.*` and `__tests__/` are always left out. In `.svelte`
+files only script blocks are checked, so check markup expressions by hand. In
+the files it covers, `browser/no-shared-array-mutation` replaces `unicorn/no-array-sort`
+and `unicorn/no-array-reverse`, which suggest the missing methods and reject
+`[...items].reverse()`.
+
+A repo whose `build.target` requires Firefox 115, Chrome 110, Edge 110
+and Safari 16 or later leaves `browserPreset` out.
 
 ## Adopting `func-style`
 

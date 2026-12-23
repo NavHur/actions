@@ -43,7 +43,8 @@ const webPreset = {
     'max-lines-per-function': ['error', { max: 50, IIFEs: true }],
     'max-statements': ['error', { max: 10 }],
     'nested-conditional/no-nested-ternary': ['error', { acrossFunctions: true }],
-    'new-cap': ['error', { capIsNewExceptionPattern: '^(Context|Data|Schema)\\.' }],
+    // Effect names these constructors, and its `_tag` discriminant below.
+    'new-cap': ['error', { capIsNewExceptionPattern: '^(Config|Context|Data|Schema)\\.' }],
     'no-alert': 'error',
     'no-array-constructor': 'error',
     'no-case-declarations': 'error',
@@ -63,6 +64,7 @@ const webPreset = {
     'no-sequences': 'error',
     'no-unassigned-vars': 'error',
     'no-undef': 'error',
+    'no-underscore-dangle': ['error', { allow: ['_tag'] }],
     'no-unused-expressions': 'error',
     'no-unused-vars': 'error',
     'no-useless-assignment': 'error',
@@ -174,6 +176,28 @@ export const reactPreset = {
     'react/use-memo': 'error',
     'react/void-use-memo': 'error',
   },
+}
+
+const testFiles = ['**/*.{test,spec,bench}.*', '**/__tests__/**']
+
+// For code that ships to a browser. Only the repo knows which files those are.
+export function browserPreset({ files, excludeFiles = [] }) {
+  return {
+    jsPlugins: [{ name: 'browser', specifier: '@navhur/oxlint-rules/browser' }],
+    overrides: [
+      {
+        files,
+        excludeFiles: [...testFiles, ...excludeFiles],
+        rules: {
+          'browser/no-es2023-array-methods': 'error',
+          'browser/no-shared-array-mutation': 'error',
+          // Both suggest `toSorted` and `toReversed`. The rule above replaces them.
+          'unicorn/no-array-reverse': 'off',
+          'unicorn/no-array-sort': 'off',
+        },
+      },
+    ],
+  }
 }
 
 export const testPreset = {

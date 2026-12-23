@@ -4,7 +4,7 @@ const WRAPPERS = new Set([
   'TSTypeAssertion', 'TSInstantiationExpression', 'ParenthesizedExpression', 'ChainExpression',
 ]);
 
-function unwrap(node) {
+export function unwrap(node) {
   while (WRAPPERS.has(node?.type)) node = node.expression;
   return node;
 }
