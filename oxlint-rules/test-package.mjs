@@ -130,6 +130,7 @@ it('Adds', () => expect(1).toBe(1))
 </script>
 `,
   'state.svelte.js': 'export const read = () => missing\n',
+  'runes.svelte.ts': 'export const count = $state(0)\n',
 }
 
 const CORE_REPORTS = [
@@ -224,7 +225,7 @@ function lintWebPreset() {
   assertReports(
     presetReports({ groups: ['sveltePreset'] }),
     [...SVELTE_REPORTS, 'state.svelte.js eslint(no-undef)'],
-    ['core.ts eslint(no-undef)', 'View.svelte eslint(no-undef)', 'Legacy.svelte eslint(no-undef)'],
+    ['core.ts', 'View.svelte', 'Legacy.svelte', 'runes.svelte.ts'].map((file) => `${file} eslint(no-undef)`),
   )
   assertReports(typeAwarePresetReports(), [...CORE_REPORTS, ...TYPE_REPORTS], groupReports)
   const overridden = presetReports({ rules: `
