@@ -130,6 +130,8 @@ it('Adds', () => expect(1).toBe(1))
 </script>
 `,
   'state.svelte.js': 'export const read = () => missing\n',
+  // No import or export, so it is a script rather than a module.
+  'script.ts': 'function local() {}\nlocal()\n',
   'runes.svelte.ts': 'export const count = $state(0)\n',
 }
 
@@ -200,6 +202,8 @@ export default {
   assert.equal(run.status, 1, `${run.stdout}${run.stderr}`)
   rmSync(config)
   const report = JSON.parse(run.stdout.slice(run.stdout.indexOf('{')))
+  const crashes = report.diagnostics.filter(({ message }) => message.startsWith('Error running JS plugin'))
+  assert.deepEqual(crashes, [])
   // Each code alone, and again after its file name for the checks that depend on the file.
   return new Set(report.diagnostics.flatMap(({ code, filename }) => [code, `${filename} ${code}`]))
 }
