@@ -133,6 +133,12 @@ it('Adds', () => expect(1).toBe(1))
   // No import or export, so it is a script rather than a module.
   'script.ts': 'function local() {}\nlocal()\n',
   'runes.svelte.ts': 'export const count = $state(0)\n',
+  // Names Effect dictates, and a dangling underscore it does not.
+  'effect.ts': `import { Config } from 'effect'
+declare const failure: { _tag: string }
+export const read = [Config.NonEmptyString('X'), failure._tag]
+`,
+  'dangling.ts': 'declare const failure: { _other: string }\nexport const read = failure._other\n',
 }
 
 const CORE_REPORTS = [
@@ -232,6 +238,10 @@ function lintWebPreset() {
     ['core.ts', 'View.svelte', 'Legacy.svelte', 'runes.svelte.ts'].map((file) => `${file} eslint(no-undef)`),
   )
   assertReports(typeAwarePresetReports(), [...CORE_REPORTS, ...TYPE_REPORTS], groupReports)
+  assertReports(core, ['dangling.ts eslint(no-underscore-dangle)'], [
+    'effect.ts eslint(no-underscore-dangle)',
+    'effect.ts eslint(new-cap)',
+  ])
   const overridden = presetReports({ rules: `
     'props/max-props': 'off',
     complexity: ['error', { max: 30 }],

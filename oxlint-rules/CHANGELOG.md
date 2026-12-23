@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+Changed rules:
+
+- `no-underscore-dangle` allows `_tag`, and `new-cap` allows `Config.`
+  constructors. Effect dictates both names.
+
 ## 0.5.1
 
 Changed rules:
