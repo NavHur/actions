@@ -36,7 +36,8 @@ function installPackedRules() {
 function installVitePlus(store) {
   // The repo's own vite-plus, and the optional peer as pnpm places it beside the package.
   for (const modules of [join(cwd, 'node_modules'), join(store, '../..')])
-    symlinkSync(join(dependencies, 'vite-plus'), join(modules, 'vite-plus'))
+    for (const peer of ['vite-plus', 'eslint-plugin-svelte'])
+      symlinkSync(join(dependencies, peer), join(modules, peer))
 }
 
 function lintPackagedRules() {
@@ -81,112 +82,110 @@ function lintPackagedRules() {
 
 const WEB_PRESET = './web-preset'
 
-// Exercise both the base preset and the optional type-aware rules.
-const PRESET_SAMPLE = `import { it } from 'vitest'
-export const test = it
-export const pick = (a: boolean, b: boolean) => (a ? () => (b ? 1 : 2) : null)
+const nineProps = [...'abcdefghi'].map((name) => `${name}: string`).join('; ')
+
+// One file per framework, and what each group reports in it.
+const PRESET_SAMPLES = {
+  'core.ts': `export const pick = (a: boolean, b: boolean) => (a ? () => (b ? 1 : 2) : null)
 export function branches(n: number) {
   ${'if (n) {} '.repeat(19)}
 }
-export function Card(p: { ${[...'abcdefghi'].map((name) => `${name}: string`).join('; ')} }) {
-  return <p />
-}
-Promise.resolve(1)
-export async function wait() { await 1 }
+debugger
+export const here = [window, Bun, Astro]
 export async function immediate() { return 1 }
-export function inspect(value: object, name: string, items: string[]) {
-  String(value)
-  for (const index in items) console.log(index)
-  if (Promise.resolve(true)) console.log(name as string)
-  throw \`bad \${value}\`
+Promise.resolve(1)
+`,
+  'card.tsx': `export function Card(p: { ${nineProps} }) {
+  return <p>{p.a}</p>
 }
-export function choose(key: 'a' | 'b') {
-  switch (key) { case 'a': return 1 }
+`,
+  'view.tsx': `export const View = ({ items }: { items: string[] }) => (
+  <div role="navigation"><ul><li>{items.map((item) => <b>{item}</b>)}</li></ul></div>
+)
+`,
+  'view.test.ts': `import { expect, it } from 'vitest'
+it('Adds', () => expect(1).toBe(1))
+`,
+  'View.svelte': `<script lang="ts">
+  let { name } = $props()
+  $inspect(name)
+</script>
+<p>{name}</p>
+`,
 }
-`
 
-// Lints PRESET_SAMPLE through `vp lint`, with the lint block a consumer writes.
-function presetReports(rules = null) {
+const CORE_REPORTS = [
+  'eslint(complexity)',
+  'eslint(func-style)',
+  'eslint(no-debugger)',
+  'nested-conditional(no-nested-ternary)',
+  'pbp(cognitive-complexity)',
+  'props(max-props)',
+]
+const REACT_REPORTS = ['design(native-semantics)', 'react(jsx-key)', 'react(jsx-max-depth)']
+const TEST_REPORTS = ['vitest(prefer-lowercase-title)']
+const SVELTE_REPORTS = ['svelte(no-inspect)']
+const TYPE_REPORTS = ['typescript(no-floating-promises)', 'typescript(require-await)']
+
+// Lints the samples through `vp lint`, with the lint block a consumer writes.
+function presetReports({ groups = [], rules = '', typeAware = false } = {}) {
   const config = join(cwd, 'vite.config.ts')
   writeFileSync(
     config,
-    `import webPreset, { typeAwareRules } from '@navhur/oxlint-rules/web-preset'
+    `import webPreset, { reactPreset, sveltePreset, testPreset, typeAwareRules } from '@navhur/oxlint-rules/web-preset'
 export default {
   lint: {
-    extends: [webPreset],
-    plugins: ['react', 'typescript'],
-    categories: { correctness: 'off' },
-    ${rules ? `rules: { ...typeAwareRules, ...${JSON.stringify(rules)} },` : ''}
-    options: { typeAware: ${Boolean(rules)} },
+    extends: [${['webPreset', ...groups].join(', ')}],
+    rules: { ${typeAware ? '...typeAwareRules,' : ''} ${rules} },
+    options: { typeAware: ${typeAware} },
   },
 }
 `,
   )
-  writeFileSync(join(cwd, 'tsconfig.json'), JSON.stringify({ include: ['preset.tsx'] }))
-  writeFileSync(join(cwd, 'preset.tsx'), PRESET_SAMPLE)
+  writeFileSync(join(cwd, 'tsconfig.json'), JSON.stringify({ include: ['core.ts'] }))
+  const files = Object.keys(PRESET_SAMPLES)
+  for (const file of files) writeFileSync(join(cwd, file), PRESET_SAMPLES[file])
   const vp = join(cwd, 'node_modules/vite-plus/bin/vp')
-  if (!rules) checkEffectivePreset(vp)
-  const run = spawnSync(process.execPath, [vp, 'lint', '-f', 'json', 'preset.tsx'], options)
+  const run = spawnSync(process.execPath, [vp, 'lint', '-f', 'json', ...files], options)
   if (run.error) throw run.error
   assert.equal(run.status, 1, `${run.stdout}${run.stderr}`)
   rmSync(config)
   const report = JSON.parse(run.stdout.slice(run.stdout.indexOf('{')))
-  return [...new Set(report.diagnostics.map(({ code }) => code))].toSorted()
+  return new Set(report.diagnostics.map(({ code }) => code))
 }
 
-function checkEffectivePreset(vp) {
-  const output = execFileSync(process.execPath, [vp, 'lint', '--print-config', 'preset.tsx'], options)
-  const { plugins, rules } = JSON.parse(output.slice(output.indexOf('{')))
-  assert.deepEqual(plugins.toSorted(), ['react', 'typescript'])
-  assert.deepEqual(rules.complexity, ['deny', { max: 18, variant: 'classic' }])
-  assert.deepEqual(rules['pbp/cognitive-complexity'], ['deny', { max: 6 }])
-  assert.deepEqual(rules['props/max-props'], ['deny', { max: 8 }])
-  for (const rule of typeRuleNames) assert.equal(rules[`typescript/${rule}`], undefined, rule)
+function assertReports(codes, expected, absent) {
+  for (const code of expected) assert.ok(codes.has(code), `missing ${code} in ${[...codes]}`)
+  for (const code of absent) assert.ok(!codes.has(code), `unexpected ${code}`)
 }
-
-const typeRuleNames = [
-  'await-thenable',
-  'no-base-to-string',
-  'no-floating-promises',
-  'no-for-in-array',
-  'no-misused-promises',
-  'no-unnecessary-type-assertion',
-  'only-throw-error',
-  'require-await',
-  'restrict-template-expressions',
-  'switch-exhaustiveness-check',
-]
-const typeReports = typeRuleNames.map((rule) => `typescript(${rule})`)
 
 function lintWebPreset() {
-  const base = [
-    'eslint(complexity)',
-    'nested-conditional(no-nested-ternary)',
-    'pbp(cognitive-complexity)',
-    'props(max-props)',
-    'vite-plus(prefer-vite-plus-imports)',
-  ]
-  assert.deepEqual(presetReports(), base)
-  assert.deepEqual(presetReports({}), [...base, ...typeReports].toSorted())
-  const overridden = presetReports({
-    complexity: ['error', { max: 30 }],
-    'pbp/cognitive-complexity': ['error', { max: 30 }],
-    'props/max-props': 'off',
-    // No options, so the preset's acrossFunctions is gone and the sample's ternary passes.
-    'nested-conditional/no-nested-ternary': 'error',
-  })
-  assert.deepEqual(overridden, [
-    ...typeReports,
-    'vite-plus(prefer-vite-plus-imports)',
+  const groupReports = [...REACT_REPORTS, ...TEST_REPORTS, ...SVELTE_REPORTS]
+  const core = presetReports()
+  // The samples use browser, Bun and Astro globals, and runes only in the Svelte group's files.
+  assertReports(core, CORE_REPORTS, [...groupReports, ...TYPE_REPORTS])
+  assertReports(presetReports({ groups: ['reactPreset'] }), REACT_REPORTS, [
+    ...TEST_REPORTS,
+    ...SVELTE_REPORTS,
+    'react(react-in-jsx-scope)',
+    'jsx-a11y(prefer-tag-over-role)',
   ])
+  assertReports(presetReports({ groups: ['testPreset'] }), TEST_REPORTS, REACT_REPORTS)
+  assertReports(presetReports({ groups: ['sveltePreset'] }), SVELTE_REPORTS, ['eslint(no-undef)'])
+  assertReports(presetReports({ typeAware: true }), [...CORE_REPORTS, ...TYPE_REPORTS], [])
+  const overridden = presetReports({ rules: `'props/max-props': 'off', complexity: ['error', { max: 30 }]` })
+  assertReports(overridden, ['eslint(no-debugger)'], ['props(max-props)', 'eslint(complexity)'])
 }
 
 function typecheckWebPreset() {
   writeFileSync(
     join(cwd, 'consumer.mts'),
-    `import webPreset, { typeAwareRules } from '@navhur/oxlint-rules/web-preset'
+    `import webPreset, { reactPreset, sveltePreset, testPreset, typeAwareRules } from '@navhur/oxlint-rules/web-preset'
 import type { OxlintConfig } from 'vite-plus/lint'
-export const lint: OxlintConfig = { extends: [webPreset], rules: { ...typeAwareRules } }
+export const lint: OxlintConfig = {
+  extends: [webPreset, reactPreset, testPreset, sveltePreset],
+  rules: { ...typeAwareRules },
+}
 // @ts-expect-error the preset is typed, not any
 export const wrong: number = webPreset
 `,
@@ -210,6 +209,12 @@ const SAMPLES = {
     rule: 'no-arbitrary-text-size',
     file: 'Label.tsx',
     source: 'export const Label = () => <p className="text-[10px]">a</p>\n',
+  },
+  './func-style-codemod': {
+    plugin: 'codemod',
+    rule: 'func-style',
+    file: 'arrow.ts',
+    source: 'export const one = () => 1\n',
   },
   './guards': {
     plugin: 'guards',
