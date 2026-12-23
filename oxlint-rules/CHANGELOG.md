@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1
+
+Changed rules:
+
+- `sveltePreset` no longer sets `svelte/no-inner-declarations`, which crashed
+  lint on a script with no `import` or `export`. `no-inner-declarations` from
+  the default export still applies.
+
 ## 0.5.0
 
 `@navhur/oxlint-rules/web-preset` is now strict, and code that passes 0.4.0

@@ -185,7 +185,8 @@ export const testPreset = {
 
 const runes = ['$bindable', '$derived', '$effect', '$host', '$inspect', '$props', '$state']
 
-// Needs `eslint-plugin-svelte` in the repo. Oxlint runs these on script blocks only.
+// Oxlint runs eslint-plugin-svelte only on script blocks. The default preset covers
+// no-inner-declarations because the Svelte rule crashes without imports or exports.
 export const sveltePreset = {
   jsPlugins: ['eslint-plugin-svelte'],
   rules: {
@@ -200,7 +201,6 @@ export const sveltePreset = {
     'svelte/no-dupe-use-directives': 'error',
     'svelte/no-export-load-in-svelte-module-in-kit-pages': 'error',
     'svelte/no-immutable-reactive-statements': 'error',
-    'svelte/no-inner-declarations': 'error',
     'svelte/no-inspect': 'error',
     'svelte/no-navigation-without-resolve': 'error',
     'svelte/no-not-function-handler': 'error',
