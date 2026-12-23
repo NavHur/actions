@@ -190,10 +190,10 @@ that reproduces the preset and your local plugins, rules and overrides.
 
 ### Browser code
 
-Vite transpiles syntax and adds no polyfills. Firefox 114 and Chrome 107 to
-109 are in its default build target and lack `toSorted`, `toReversed`,
-`toSpliced` and `with`, so a call throws there although typecheck and tests
-pass. `browserPreset` reports the first three in the files that ship to a
+Vite transpiles syntax and adds no polyfills. Firefox 114, in Vite 8's default
+build target, and Chrome 107 to 109, in Vite 7's, lack `toSorted`,
+`toReversed`, `toSpliced` and `with`, so a call throws there although typecheck
+and tests pass. `browserPreset` reports the first three in the files that ship to a
 browser:
 
 ```ts
@@ -204,13 +204,14 @@ extends: [
 ```
 
 `files` and `excludeFiles` are globs from the config file's directory.
-`*.test.*`, `*.spec.*`, `*.bench.*` and `__tests__/` are always left out. In the files it
-covers, `browser/no-shared-array-mutation` replaces `unicorn/no-array-sort`
+`*.test.*`, `*.spec.*`, `*.bench.*` and `__tests__/` are always left out. In `.svelte`
+files only script blocks are checked, so check markup expressions by hand. In
+the files it covers, `browser/no-shared-array-mutation` replaces `unicorn/no-array-sort`
 and `unicorn/no-array-reverse`, which suggest the missing methods and reject
 `[...items].reverse()`.
 
-A repo whose `build.target` requires Firefox 115 and Chrome 110 or later
-leaves `browserPreset` out.
+A repo whose `build.target` requires Firefox 115, Chrome 110, Edge 110
+and Safari 16 or later leaves `browserPreset` out.
 
 ## Adopting `func-style`
 
