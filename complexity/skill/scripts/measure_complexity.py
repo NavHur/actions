@@ -36,9 +36,10 @@ Languages and how each is measured:
   or `[lint passes]`, and reports functions the repository's stricter max
   catches. A committed plugin is read from the measured revision, submodules
   at their recorded commits. A .oxlintrc.json that loads jsPlugins from
-  node_modules needs those packages installed first. Missing entrypoints, unavailable
-  submodule imports and reported JS plugin load failures leave that group
-  unmeasured and fail --check. Other oxlint errors can stop the run.
+  node_modules needs those packages installed first. A committed plugin needs
+  every submodule checked out, even unused ones. Otherwise, or on missing
+  entrypoints or plugin load failures, the group is unmeasured and fails
+  --check. Other oxlint errors can stop the run.
 - Python, PHP, Rust: NavHur/actions' pbp-complexity (PBP_COMPLEXITY, PATH, or
   an actions checkout's target/release); GDScript: godot-guard's `complexity --json`
   (0.6+; PBP_GODOT_GUARD, the repository's .venv, or PATH). See the NavHur/actions

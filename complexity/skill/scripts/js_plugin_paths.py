@@ -67,20 +67,22 @@ class PluginPathError(GroupUnmeasurable):
     pass
 
 
-def uninitialized(path: Path) -> PluginPathError:
+def uninitialized_error(path: Path) -> PluginPathError:
     return PluginPathError(f"submodule {path} is not initialized (a committed plugin can load files from any "
                            "submodule: run `git submodule update --init --recursive`)")
 
 
 def verify_submodule_checkout(checkout: Path, path: Path) -> None:
+    if os.path.lexists(checkout) and not checkout.is_dir():
+        raise PluginPathError(f"submodule {path} is not a directory: move what is there aside and check it out")
     if not checkout.is_dir():
-        raise uninitialized(path)
+        raise uninitialized_error(path)
     result = subprocess.run(["git", "-C", str(checkout), "rev-parse", "--show-toplevel"],
                             capture_output=True, text=True, check=False)
     if result.returncode:
         raise PluginPathError(f"submodule {path}: {result.stderr.strip()}")
     if result.stdout.rstrip("\n") != str(checkout.resolve()):
-        raise uninitialized(path)
+        raise uninitialized_error(path)
 
 
 class TreeEntry(NamedTuple):
@@ -100,16 +102,16 @@ def recorded_entries(checkout: Path, commit: str) -> list[TreeEntry]:
     return [parse_tree_entry(record) for record in listing.stdout.split(b"\0") if record]
 
 
-def read_blob(entry: TreeEntry, requests: BinaryIO, responses: BinaryIO) -> bytes:
+def read_blob(entry: TreeEntry, shown: Path, requests: BinaryIO, responses: BinaryIO) -> bytes:
     requests.write(entry.oid + b"\n")
     requests.flush()
     header = responses.readline().split()
     if len(header) != 3:
-        raise PluginPathError(f"could not read recorded blob for {entry.path}: {b' '.join(header).decode()}")
+        raise PluginPathError(f"could not read recorded blob for {shown}: {b' '.join(header).decode()}")
     size = int(header[2])
     content = responses.read(size)
     if len(content) != size or responses.read(1) != b"\n":
-        raise PluginPathError(f"truncated recorded blob for {entry.path}")
+        raise PluginPathError(f"truncated recorded blob for {shown}")
     return content
 
 
@@ -123,12 +125,13 @@ def write_blob(target: Path, mode: bytes, content: bytes) -> None:
         target.chmod(0o755)
 
 
-def materialize_blobs(checkout: Path, tree: Path, entries: list[TreeEntry]) -> None:
-    with subprocess.Popen(["git", "-C", str(checkout), "cat-file", "--batch"],
+def materialize_blobs(root: Path, tree: Path, path: Path, entries: list[TreeEntry]) -> None:
+    with subprocess.Popen(["git", "-C", str(root / path), "cat-file", "--batch"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as blobs:
         assert blobs.stdin is not None and blobs.stdout is not None
         for entry in entries:
-            write_blob(tree / entry.path, entry.mode, read_blob(entry, blobs.stdin, blobs.stdout))
+            content = read_blob(entry, path / entry.path, blobs.stdin, blobs.stdout)
+            write_blob(tree / path / entry.path, entry.mode, content)
 
 
 def materialize_recorded_tree(root: Path, commit: str, tree: Path, path: Path) -> None:
@@ -136,7 +139,7 @@ def materialize_recorded_tree(root: Path, commit: str, tree: Path, path: Path) -
     (tree / path).mkdir(parents=True, exist_ok=True)
     # oxlint would skip the files a tracked .eslintignore lists, hiding their scores, so none is written.
     blobs = [e for e in entries if e.mode != b"160000" and PurePosixPath(e.path).name != ".eslintignore"]
-    materialize_blobs(root / path, tree / path, blobs)
+    materialize_blobs(root, tree, path, blobs)
     for entry in entries:
         if entry.mode == b"160000":
             materialize_submodule(root, tree, path / entry.path, entry.oid.decode())
@@ -225,7 +228,7 @@ def verify_recorded_entrypoints(tree: Path, paths: set[str]) -> None:
 
 def materialize_plugin_tree(root: Path, head: str | None, tree: Path, paths: set[str], installed: set[str],
                             group: list[str]) -> None:
-    if head and paths:
+    if head and paths - installed:
         materialize_recorded_tree(root, head, tree.resolve(), Path("."))
         verify_recorded_entrypoints(tree, paths - installed)
     else:

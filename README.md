@@ -39,8 +39,9 @@ older code.
   `pnpm install --frozen-lockfile`); otherwise its files are reported as not
   measured and the check fails. A committed plugin is read from the measured
   commit, submodules at their recorded commits. It can import from any of
-  them, so check out every submodule, nested ones included; otherwise its
-  files are reported as not measured and the check fails. Use Git 2.40 or later and check out with `fetch-depth: 0` first.
+  them, so check out every submodule, nested ones included; otherwise that
+  config's files are reported as not measured and the check fails. Use Git 2.40
+  or later and check out with `fetch-depth: 0` first.
 
   ```yaml
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

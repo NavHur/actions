@@ -5,6 +5,8 @@ Run from the repository root: python3 -m unittest discover -s complexity -p "tes
 
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import test_check_js
@@ -157,6 +159,32 @@ class CheckJavaScriptSubmodules(JavaScriptSubmoduleFixture):
         result = self.check("HEAD^", "HEAD")
         self.assertIn("f: cognitive 3", result.stdout, result.stdout + result.stderr)
         self.assertNotIn("INCOMPLETE", result.stdout)
+
+    def test_unavailable_submodule_does_not_affect_a_config_with_only_installed_plugins(self):
+        self.add_rules_submodule()
+        self.plugin.write_bytes(test_check_js.standalone_plugin())
+        self.git("commit", "-qm", "add submodule")
+        (self.repo / "a.js").write_text("function f(a, b) { if (a) { if (b) return 1; } return 0; }\n")
+        self.git("add", "a.js")
+        self.git("commit", "-qm", "change function")
+        self.git("submodule", "deinit", "-f", "--", "packages/rules")
+        self.assert_recorded_plugin_rejects_change()
+
+    def test_missing_recorded_blob_names_its_submodule(self):
+        checkout = self.make_nested_plugin_submodule().parent
+        oid = subprocess.check_output(
+            ["git", "-C", str(checkout), "rev-parse", "HEAD:implementation.mjs"], text=True
+        ).strip()
+        git_dir = self.repo / ".git/modules/packages/rules/modules/nested"
+        (git_dir / "objects" / oid[:2] / oid[2:]).unlink()
+        self.assert_submodule_incomplete("could not read recorded blob for packages/rules/nested/implementation.mjs")
+
+    def test_file_at_a_submodule_path_is_not_reported_as_uninitialized(self):
+        checkout = self.make_plugin_submodule().parent
+        shutil.rmtree(checkout)
+        checkout.write_text("in the way\n")
+        output = self.assert_submodule_incomplete("submodule packages/rules is not a directory")
+        self.assertNotIn("git submodule update", output)
 
     def test_committed_plugin_prefers_submodule_installed_dependencies(self):
         checkout = self.add_rules_submodule()
