@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 
@@ -22,7 +23,9 @@ pub fn run(path: &Path) -> Value {
 
 /// Write `source` to a scratch file named for the test (`src/x` for a module of a crate), and report on it.
 pub fn analyze(test: &str, source: &str) -> Value {
-    let directory = std::env::temp_dir().join(format!("pbp-rust-{}", std::process::id()));
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let directory = std::env::temp_dir().join(format!("pbp-rust-{}-{call}", std::process::id()));
     let path = directory.join(format!("{test}.rs"));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, source).unwrap();

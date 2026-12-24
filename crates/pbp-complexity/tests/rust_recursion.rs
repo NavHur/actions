@@ -320,6 +320,15 @@ fn a_bare_reimport_finds_the_nearest_block_item() {
         0,
         &["fn f(){{use f as g; g()} const f: fn() = drop_it;}"],
     );
+    // The outer `f` is scored: the block's `fn f` takes the call.
+    assert_eq!(
+        scores(&analyze(
+            "block_fn",
+            "fn f(){\n fn f(){}\n {use f as g; g()} }"
+        ))[&("f".to_owned(), 1)]
+            .0,
+        Some(0)
+    );
     // A `let` is no import target, so the import reaches past it.
     assert_last_scores(
         "block_let",
