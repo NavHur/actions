@@ -6,18 +6,20 @@
 //! carrying its error instead of its functions. See scorer.rs for the metrics and each language module for
 //! its mappings.
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use serde_json::{Map, Value, json};
 
 use pbp_complexity::{php, python, rust, scorer::Function};
 
-type Analyze = fn(&str) -> Result<Vec<Function>, String>;
+/// Score the source read from a path.
+type Analyze = fn(&str, &Path) -> Result<Vec<Function>, String>;
 
 fn analyzer(language: &str) -> Option<Analyze> {
     match language {
-        "python" => Some(python::analyze),
-        "php" => Some(php::analyze),
+        "python" => Some(|source, _| python::analyze(source)),
+        "php" => Some(|source, _| php::analyze(source)),
         "rust" => Some(rust::analyze),
         _ => None,
     }
@@ -29,7 +31,7 @@ fn measure(analyze: Analyze, path: &str) -> Value {
         .and_then(|bytes| {
             String::from_utf8(bytes).map_err(|error| format!("UnicodeDecodeError: {error}"))
         })
-        .and_then(|source| analyze(&source));
+        .and_then(|source| analyze(&source, Path::new(path)));
     match scored {
         Ok(functions) => json!(functions),
         Err(message) => json!({ "error": message }),
