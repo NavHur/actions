@@ -103,7 +103,9 @@ class MeasureConfig(unittest.TestCase):
         crash = {"severity": "error", "filename": "a.js", "message": "Error running JS plugin: boom"}
         into = measure_js.Measurement({})
         with self.assertRaises(measure_js.GroupUnmeasurable):
-            js_diagnostics.note_parse_failures([crash, {"severity": "error", "message": "mystery"}], Path("."), "c", into)
+            js_diagnostics.note_parse_failures(
+                [crash, {"severity": "error", "message": "mystery"}], Path("."), "c", into
+            )
         self.assertEqual((into.unmeasured, into.notes), ([], []))
 
     def test_every_crash_on_a_file_is_noted_once(self):
