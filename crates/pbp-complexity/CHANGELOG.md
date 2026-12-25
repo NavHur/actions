@@ -33,6 +33,10 @@ property with hooks no longer hides the class member after it, which went
 unscored. Each hook with a body is scored as a function, `Class::$name::get`.
 That includes the hooks on a constructor's promoted parameters.
 
+Known PHP limit: a `final &get` hook, which is valid PHP 8.4, makes the whole
+file fail with a `ParseError`, so none of its functions are scored. The syntax
+check's parser, mago-syntax 1.58.2, rejects it.
+
 Known Rust limits: glob imports are not followed. In an `impl From<A> for B`
 where the file defines `B`, `B::from(x)` counts even when it calls another
 `From` impl.
