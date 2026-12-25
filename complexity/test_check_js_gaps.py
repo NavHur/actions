@@ -221,6 +221,15 @@ class CheckJavaScriptGaps(JavaScriptCheckFixture):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("UNSCORED: 2 changed file(s) got no scores (constants.js, constants.py);", result.stdout)
 
+    def test_files_that_ignore_patterns_hide_are_unmeasured(self):
+        self.configure({"ignorePatterns": ["hidden*"]})
+        for name in ("a.js", "b.js", "hidden1.js", "c.js", "hidden2.js"):
+            (self.repo / name).write_text("function f(a) { return a; }\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("INCOMPLETE: 2 changed file(s) not measured (hidden1.js, hidden2.js)", result.stdout)
+        self.assertIn("`ignorePatterns` hides hidden1.js, hidden2.js from oxlint", result.stdout)
+
     def test_a_crashing_rule_leaves_its_file_unmeasured(self):
         (self.repo / "plugin.mjs").write_text(CRASHING_PLUGIN)
         rules = {"local/cognitive-complexity": "error"}

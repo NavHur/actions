@@ -7,7 +7,7 @@ import os
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from js_diagnostics import collect, failures, run_oxlint, scoring_failure, tag_with_oxlint
+from js_diagnostics import collect, failures, ignored_files, run_oxlint, scoring_failure, tag_with_oxlint
 from jsonc import strip_jsonc
 from js_plugin_paths import (
     GroupUnmeasurable,
@@ -311,9 +311,12 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
         temp_config = Path(config_file.name)
     print(f"Config: {label} -> {len(group)} JS-family file(s); rules: "
           + ", ".join(sorted(set(measured["rules"]) | {n for o in measured["overrides"] for n in o["rules"]})))
-    diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in group])
-    failed = [scoring_failure(path, messages, label) for path, messages in failures(diagnostics, tree).items()]
-    found = collect(diagnostics, tree)
+    paths = [tree / p for p in group]
+    report = run_oxlint(oxlint, temp_config, paths)
+    failed = [scoring_failure(path, messages, label) for path, messages in failures(report.diagnostics, tree).items()]
+    ignored = [str(path.relative_to(tree)) for path in ignored_files(oxlint, temp_config, paths, report.files_read)]
+    failed += unmeasured_outcomes(ignored, f"{label}: `ignorePatterns` hides {', '.join(ignored)} from oxlint")
+    found = collect(report.diagnostics, tree)
     unchecked = tag_with_oxlint(found, enforced, oxlint, temp_config, tree, label)
     # A file that fails both runs keeps the scoring run's outcome.
     failures_by_path = {outcome.path: outcome for outcome in [*unchecked, *failed]}

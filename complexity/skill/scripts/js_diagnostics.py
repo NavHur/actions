@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import NoReturn
+from typing import NamedTuple, NoReturn
 
 from js_plugin_paths import GroupUnmeasurable, PluginPathError, plain_report
 from measured_function import FileOutcome, Function, Outcome, unmeasured_outcomes
@@ -29,20 +29,39 @@ def report_oxlint_failure(result: subprocess.CompletedProcess, config: Path) -> 
     sys.exit(f"oxlint did not return JSON (exit {result.returncode}) for config {config}")
 
 
-def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> list[dict]:
+class Report(NamedTuple):
+    diagnostics: list[dict]
+    files_read: int  # includes files oxlint cannot parse, and leaves out those the config ignores
+
+
+def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> Report:
     # From the materialized tree: oxlint 1.64 panics on files outside its working directory
     # when the config has ignorePatterns.
     result = run([str(oxlint), "-c", str(config), "--format", "json", *map(str, files)], config.parent)
     try:
-        diagnostics = json.loads(result.stdout[result.stdout.find("{"):])["diagnostics"]
+        output = json.loads(result.stdout[result.stdout.find("{"):])
+        report = Report(output["diagnostics"], output["number_of_files"])
     except (json.JSONDecodeError, KeyError):
         report_oxlint_failure(result, config)
     # oxlint names files relative to its working directory, the config's directory, which is
     # not the tree root when the config sits in a subdirectory (apps/web): make them absolute.
-    for diagnostic in diagnostics:
+    for diagnostic in report.diagnostics:
         if diagnostic.get("filename"):
             diagnostic["filename"] = os.path.normpath(config.parent / diagnostic["filename"])
-    return diagnostics
+    return report
+
+
+def ignored_files(oxlint: Path, config: Path, files: list[Path], files_read: int) -> list[Path]:
+    """The `files` a run that read `files_read` of them left out. Oxlint only counts them, so rerun it on halves."""
+    if files_read == len(files):
+        return []
+    if files_read == 0:
+        return files
+    middle = len(files) // 2
+    first, second = files[:middle], files[middle:]
+    first_read = run_oxlint(oxlint, config, first).files_read
+    return (ignored_files(oxlint, config, first, first_read)
+            + ignored_files(oxlint, config, second, files_read - first_read))
 
 
 def collect(diagnostics: list[dict], tree: Path) -> dict[tuple[str, int, int], Function]:
@@ -133,7 +152,7 @@ def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict 
         return []
     temp_config.write_text(json.dumps(enforced, indent=2))
     try:
-        diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in scored])
+        diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in scored]).diagnostics
         failed = failures(diagnostics, tree)
     except GroupUnmeasurable as error:
         return unmeasured_outcomes(scored, f"{label}: the repository's own lint failed after scoring: {error}")

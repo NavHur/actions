@@ -28,24 +28,25 @@ older code.
 
 - `complexity`: fail when a change leaves a function it touches over Pedro's
   complexity limits (NavHur repositories: cognitive 6, cyclomatic 18; other
-  owners: 8 and 16), or when an analyzer is missing or fails. Excesses in
-  untouched functions never fail it, and files that don't parse are listed
-  without failing it. Files marked `complexity-exempt`, such as deliberately
-  complex test fixtures, are listed and skipped. Git reads `.gitattributes`
-  from the measured commit. Local `.git/info/attributes` can override its
-  rules, and `core.attributesFile` can supply defaults for unspecified paths.
-  A `.oxlintrc.json` that loads `jsPlugins` from `node_modules` needs those
-  packages installed before this step (for example
-  `pnpm install --frozen-lockfile`). The run loads string `jsPlugins` entries,
-  and named ones that supply a configured complexity rule. A config with a
-  plugin it loads needs every submodule checked out, nested ones included,
-  because a plugin can load files from any of them. Otherwise that config's
-  files are reported as not measured and the check fails. A committed plugin
-  named by a relative path, or by an absolute path into the repository, is read
-  from the measured commit, submodules at their recorded commits. One named by
-  package, and an uncommitted one under `node_modules`, run from the
-  checked-out files. Use Git 2.40 or later and check out with `fetch-depth: 0`
-  first.
+  owners: 8 and 16), or when an analyzer is missing, fails, or leaves out a
+  file. Excesses in untouched functions never fail it. Files that don't parse
+  (`UNPARSED`) and files where no function got a score (`UNSCORED`) are listed
+  without failing it. A file hidden by a config's `ignorePatterns` counts as
+  left out. Files marked `complexity-exempt`, such as deliberately complex
+  test fixtures, are listed and skipped. Git reads `.gitattributes` from the
+  measured commit. Local `.git/info/attributes` can override its rules, and
+  `core.attributesFile` can supply defaults for unspecified paths. A
+  `.oxlintrc.json` that loads `jsPlugins` from `node_modules` needs those
+  packages installed before this step (for example `pnpm install
+  --frozen-lockfile`). The run loads string `jsPlugins` entries, and named
+  ones that supply a configured complexity rule. A config with a plugin it
+  loads needs every submodule checked out, nested ones included, because a
+  plugin can load files from any of them. Otherwise that config's files are
+  reported as not measured and the check fails. A committed plugin named by a
+  relative path, or by an absolute path into the repository, is read from the
+  measured commit, submodules at their recorded commits. One named by package,
+  and an uncommitted one under `node_modules`, run from the checked-out files.
+  Use Git 2.40 or later and check out with `fetch-depth: 0` first.
 
   ```yaml
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
