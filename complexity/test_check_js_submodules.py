@@ -194,6 +194,14 @@ class CheckJavaScriptSubmodules(JavaScriptSubmoduleFixture):
         self.commit_fixture(str(vendor), "unrelated history")
         self.assert_submodule_incomplete("submodule packages/rules/vendor at ", ("HEAD^",))
 
+    def test_working_tree_run_without_a_head_commit_reports_incomplete_coverage(self):
+        self.make_owned_plugin()
+        self.git("symbolic-ref", "HEAD", "refs/heads/unborn")
+        result = self.check("EMPTY")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("cannot list the submodules recorded at HEAD: fatal:", result.stdout, result.stderr)
+        self.assertIn("INCOMPLETE:", result.stdout)
+
     def test_unavailable_submodule_does_not_affect_a_config_without_committed_plugins(self):
         self.add_rules_submodule()
         self.git("commit", "-qm", "add submodule")

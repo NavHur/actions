@@ -253,7 +253,11 @@ def materialize_plugin_tree(root: Path, head: str | None, tree: Path, paths: set
         verify_recorded_entrypoints(tree, owned)
         return
     if owned:  # A working-tree plugin loads live files, so HEAD says which submodules it may need.
-        verify_recorded_submodules(root, "HEAD", Path("."))
+        try:
+            verify_recorded_submodules(root, "HEAD", Path("."))
+        except subprocess.CalledProcessError as error:
+            reason = error.stderr.decode(errors="replace").strip()
+            raise PluginPathError(f"cannot list the submodules recorded at HEAD: {reason}") from error
     plugin_dirs = sorted({str(PurePosixPath(path).parent) for path in owned})
     materialize(root, head, group + plugin_dirs, tree)
 
