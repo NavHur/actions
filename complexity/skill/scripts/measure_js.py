@@ -122,13 +122,10 @@ def measure_config(config: dict, limits: dict[str, int]) -> tuple[dict, dict | N
     notes += rule_notes(lint_top, limits, "top-level", "there")
     overrides, lint_overrides = override_configs(config.get("overrides", []), limits, notes)
     names = set(top) | {name for o in overrides for name in o["rules"]}
-    # Overrides that only turn `complexity` off, for tests say, leave the other files on the default.
-    names -= {name for name in CYCLOMATIC_RULES
-              if name not in top and all(is_off(o["rules"].get(name, "off")) for o in overrides)}
-    plugins = add_default_rules(top, names, notes)
+    repo_plugins, plugin_paths = configured_plugins(config.get("jsPlugins", []), names)
+    plugins = add_default_rules(top, overrides, has_pbp_plugin(repo_plugins, names), notes)
     if "extends" in config:
         notes.append("config uses `extends`; complexity rules defined in extended files were not copied")
-    repo_plugins, plugin_paths = configured_plugins(config.get("jsPlugins", []), names)
     plugins += repo_plugins
     measured = {
         "categories": {category: "off" for category in CATEGORIES},
@@ -164,17 +161,35 @@ def override_configs(configs: list[dict], limits: dict[str, int], notes: list[st
     return overrides, lint_overrides
 
 
-def add_default_rules(top: dict, names: set[str], notes: list[str]) -> list:
-    """Add the default complexity rules `names` lacks to `top`; return the plugin specifiers to load."""
-    plugins = []
-    if not names & CYCLOMATIC_RULES:
+def add_default_rules(top: dict, overrides: list[dict], repo_has_pbp: bool, notes: list[str]) -> list:
+    """Add the default complexity rules `top` lacks to it; return the plugin specifiers to load.
+
+    Only top-level rules count: an override covers its own files and leaves the rest to the top level.
+    """
+    if not top.keys() & CYCLOMATIC_RULES:
         top["complexity"] = ["warn", {"max": 0, "variant": "classic"}]
-        notes.append("config has no cyclomatic `complexity` rule; measured with oxlint classic `complexity`")
-    if not any(name.endswith("cognitive-complexity") for name in names):
-        top["pbp/cognitive-complexity"] = ["warn", {"max": 0}]
-        plugins.append(str(PLUGIN))
-        notes.append("config has no cognitive-complexity rule; measured with @navhur/oxlint-rules' pbp plugin (whitepaper v1.7)")
-    return plugins
+        notes.append("config has no top-level cyclomatic `complexity` rule; measured with oxlint classic `complexity`")
+    if any(name.endswith("cognitive-complexity") for name in top):
+        return []
+    top["pbp/cognitive-complexity"] = ["warn", {"max": 0}]
+    replace_default_cognitive(overrides)
+    source = "the repository's `pbp` plugin" if repo_has_pbp else "@navhur/oxlint-rules' pbp plugin (whitepaper v1.7)"
+    notes.append(f"config has no top-level cognitive-complexity rule; measured with {source}")
+    return [] if repo_has_pbp else [str(PLUGIN)]
+
+
+def replace_default_cognitive(overrides: list[dict]) -> None:
+    """Turn the default off where an override turns another cognitive rule on, so one rule scores each file."""
+    for override in overrides:
+        rules = override["rules"]
+        if any(name.endswith("cognitive-complexity") and value != "off" for name, value in rules.items()):
+            rules.setdefault("pbp/cognitive-complexity", "off")
+
+
+def has_pbp_plugin(repo_plugins: list, names: set[str]) -> bool:
+    """Whether a repository plugin already takes the `pbp` name; oxlint refuses to register it twice."""
+    referenced = any(name.startswith("pbp/") for name in names)
+    return any(p.get("name") == "pbp" if isinstance(p, dict) else referenced for p in repo_plugins)
 
 
 def configured_plugins(configured: list, names: set[str]) -> tuple[list, list[str]]:
@@ -282,13 +297,19 @@ def diagnostic_metric(code: str) -> str | None:
     return None
 
 
-def note_parse_failures(diagnostics: list[dict], tree: Path, label: str, into: Measurement) -> None:
+def codeless_errors(diagnostics: list[dict]) -> list[dict]:
     """A codeless error means its file was not measured: a rule crashed on it, or oxlint cannot parse it."""
-    errors = [d for d in diagnostics if d.get("severity") == "error" and not d.get("code")]
-    crashes = {failed_path(d, tree): d["message"] for d in errors if d["message"].startswith("Error running JS plugin")}
-    into.notes += [f"{label}: a lint rule crashed on {path}; not measured: {crashes[path]}" for path in sorted(crashes)]
-    into.unmeasured += sorted(crashes)
-    unparsed = sorted({failed_path(d, tree) for d in errors} - set(crashes))
+    return [d for d in diagnostics if d.get("severity") == "error" and not d.get("code")]
+
+
+def note_parse_failures(diagnostics: list[dict], tree: Path, label: str, into: Measurement) -> None:
+    # Every path resolves before `into` changes: failed_path can give up on the whole group.
+    failures = {(failed_path(d, tree), d["message"]) for d in codeless_errors(diagnostics)}
+    crashes = sorted(f for f in failures if f[1].startswith("Error running JS plugin"))
+    crashed = {path for path, _ in crashes}
+    into.notes += [f"{label}: a lint rule crashed on {path}; not measured: {message}" for path, message in crashes]
+    into.unmeasured += sorted(crashed)
+    unparsed = sorted({path for path, _ in failures} - crashed)
     if unparsed:
         into.notes.append(f"{label}: oxlint could not parse {', '.join(unparsed)}; not measured")
         into.unparsed += unparsed
@@ -380,24 +401,34 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
           + ", ".join(sorted(set(measured["rules"]) | {n for o in measured["overrides"] for n in o["rules"]})))
     diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in group])
     found = collect(diagnostics, tree)
-    tag_with_oxlint(found, enforced, oxlint, temp_config, tree)
-    note_parse_failures(diagnostics, tree, label, into)
+    enforced_diagnostics = tag_with_oxlint(found, enforced, oxlint, temp_config, tree)
+    note_parse_failures(diagnostics + enforced_diagnostics, tree, label, into)
     note_unscored(group, found, label, into.notes)
     # oxlint lints files on parallel threads, so its diagnostics arrive in no fixed order: return source order.
     return [found[key] for key in sorted(found)]
 
 
 def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict | None, oxlint: Path,
-                    temp_config: Path, tree: Path) -> None:
+                    temp_config: Path, tree: Path) -> list[dict]:
+    """Tag each function with the repository's own verdict; return that pass's diagnostics."""
     for function in found.values():
         function.lint = None
-    if enforced is None:
-        return
-    temp_config.write_text(json.dumps(enforced, indent=2))
     scored = sorted({f.path for f in found.values()})
-    real = collect(run_oxlint(oxlint, temp_config, [tree / p for p in scored]), tree) if scored else {}
+    if enforced is None or not scored:
+        return []
+    temp_config.write_text(json.dumps(enforced, indent=2))
+    diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in scored])
+    real = collect(diagnostics, tree)
+    failed = {failed_path(d, tree) for d in codeless_errors(diagnostics)}
+    apply_verdicts(found, real, failed)
+    return diagnostics
+
+
+def apply_verdicts(found: dict[tuple[str, int, int], Function], real: dict, failed: set[str]) -> None:
+    """A file in `failed` stays unchecked; elsewhere a function lint did not report passes it."""
     for key, function in found.items():
-        function.lint = real[key].lint if key in real else {}
+        if function.path not in failed:
+            function.lint = real[key].lint if key in real else {}
 
 
 def note_unscored(group: list[str], found: dict[tuple[str, int, int], Function], label: str,

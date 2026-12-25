@@ -52,7 +52,10 @@ class MeasureConfig(unittest.TestCase):
         }
         measured, enforced, _, notes = measure_js.measure_config(config, {"cognitive": 6, "cyclomatic": 18})
         assert enforced is not None
-        self.assertEqual(measured["overrides"][0]["rules"], {"sonarjs/cognitive-complexity": ["warn", 0]})
+        self.assertEqual(
+            measured["overrides"][0]["rules"],
+            {"sonarjs/cognitive-complexity": ["warn", 0], "pbp/cognitive-complexity": "off"},
+        )
         self.assertEqual(enforced["overrides"][0]["rules"], {"sonarjs/cognitive-complexity": ["error", 15]})
         self.assertIn(
             "override ['src/**'] `sonarjs/cognitive-complexity` max 15 > 6; "
@@ -74,7 +77,13 @@ class MeasureConfig(unittest.TestCase):
         }
         measured, enforced, paths, notes = measure_js.measure_config(config, {"cognitive": 6, "cyclomatic": 18})
         assert enforced is not None
-        self.assertEqual(measured["rules"], {"local/cognitive-complexity": ["warn", {"max": 0}]})
+        self.assertEqual(
+            measured["rules"],
+            {
+                "local/cognitive-complexity": ["warn", {"max": 0}],
+                "complexity": ["warn", {"max": 0, "variant": "classic"}],
+            },
+        )
         self.assertEqual(measured["overrides"][0]["rules"], {"complexity": ["warn", {"max": 0}]})
         self.assertEqual(enforced["rules"], config["rules"])
         self.assertEqual(enforced["jsPlugins"], config["jsPlugins"][1:])
@@ -84,9 +93,27 @@ class MeasureConfig(unittest.TestCase):
             [
                 "override ['*.js'] `complexity` level 'warn', max 20 > 18; "
                 "lint does not enforce Pedro's limit for those files",
+                "config has no top-level cyclomatic `complexity` rule; measured with oxlint classic `complexity`",
                 "config uses `extends`; complexity rules defined in extended files were not copied",
             ],
         )
+
+    def test_a_crash_is_not_listed_twice_when_the_group_gives_up(self):
+        crash = {"severity": "error", "filename": "a.js", "message": "Error running JS plugin: boom"}
+        into = measure_js.Measurement({})
+        with self.assertRaises(measure_js.GroupUnmeasurable):
+            measure_js.note_parse_failures([crash, {"severity": "error", "message": "mystery"}], Path("."), "c", into)
+        self.assertEqual((into.unmeasured, into.notes), ([], []))
+
+    def test_every_crash_on_a_file_is_noted_once(self):
+        first, second = (
+            {"severity": "error", "filename": "a.js", "message": f"Error running JS plugin: {name}"}
+            for name in ("one", "two")
+        )
+        into = measure_js.Measurement({})
+        measure_js.note_parse_failures([first, second, first], Path("."), "c", into)
+        self.assertEqual(into.unmeasured, ["a.js"])
+        self.assertEqual(len(into.notes), 2)
 
     def test_collect_merges_metrics_at_the_same_span(self):
         with tempfile.TemporaryDirectory() as tmp:
