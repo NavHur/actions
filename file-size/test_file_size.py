@@ -14,6 +14,11 @@ BIG = "x" * (LIMIT_BYTES + 1)
 SMALL = "small\n"
 
 
+def lines(word, size):
+    """`size` bytes of text that shares no line with another word's."""
+    return "".join(f"{word} {number}\n" for number in range(size))[:size]
+
+
 class Repo:
     def __init__(self, path):
         self.path = path
@@ -217,6 +222,40 @@ class FileSizeTest(unittest.TestCase):
         link.unlink()
         real.rename(link)
         self.assert_moved_in_every_mode()
+
+    def test_a_copy_of_a_rewritten_file_is_new(self):
+        self.repo.commit(**{"a.py": BIG})
+        self.repo.write("a.py", lines("other", LIMIT_BYTES + 1))
+        self.repo.write("copy.py", BIG)
+        self.repo.git("add", "-N", "copy.py")
+        self.assert_new_in_every_mode("copy.py")
+
+    def test_a_copy_of_a_rewritten_file_over_a_symlink_is_new(self):
+        real, link = self.commit_big_file_and_link()
+        real.write_text(lines("other", LIMIT_BYTES + 1))
+        link.unlink()
+        link.write_text(BIG)
+        self.assert_new_in_every_mode("CLAUDE.md")
+
+    def test_an_over_cap_file_moved_away_from_a_new_symlink_is_not_new(self):
+        self.repo.commit(**{"AGENTS.md": BIG})
+        real = self.repo.path / "AGENTS.md"
+        real.rename(self.repo.path / "CLAUDE.md")
+        real.symlink_to("CLAUDE.md")
+        self.repo.git("add", "-N", "CLAUDE.md")
+        self.assert_moved_in_every_mode()
+
+    def test_a_shrunk_file_is_compared_with_itself_not_with_a_deleted_file(self):
+        v2 = lines("new", 18_000)
+        self.repo.commit(**{"big.py": lines("old", 30_000), "v2.py": v2})
+        (self.repo.path / "v2.py").unlink()
+        self.repo.write("big.py", v2 + lines("more", 3_000))
+        expected = "big.py: 21,000 bytes, was 30,000"
+        self.assertIn(expected, self.repo.run("check", "--tracked").stdout)
+        self.repo.git("add", "-A")
+        self.assertIn(expected, self.repo.run("check", "--staged").stdout)
+        self.repo.git("commit", "-q", "-m", "shrink")
+        self.assertIn(expected, self.repo.run("check", "--base", "HEAD~1").stdout)
 
     def commit_big_file_and_link(self):
         self.repo.commit(**{"AGENTS.md": BIG})

@@ -55,6 +55,7 @@ file may carry an @generated or `Code generated ... DO NOT EDIT.` line at its to
 NOT_A_REPOSITORY = "not a git repository"
 NEW_REVISION = "HEAD"
 GITLINK_MODE = "160000"  # a submodule's entry, which is a commit and not a file
+FILE_MODE_PREFIX = "100"  # a regular file's mode, executable or not
 
 
 class GitError(Exception):
@@ -157,12 +158,28 @@ def base_sides(ref, root):
 
 
 def changes(comparison, root):
-    """The added, modified, moved, and type-changed files, without submodules. A type change (T) is new
-    unless -B lets Git pair its content with the file it moved from."""
-    raw = git("diff", "--raw", "-z", "-B", "-M", "--diff-filter=ABCMRT", "--ignore-submodules=dirty",
+    """The added, modified, moved, and type-changed files, without submodules. An added or type-changed (T)
+    file is new unless its content moved from a path that no longer holds a file."""
+    entries = diff_entries(comparison, root, "-M")
+    moved_from = moves_from_vacated_paths(comparison, root, entries)
+    return [Change(path, moved_from.get(path) if status[0] in "AT" else old_path)
+            for status, new_mode, old_path, path in entries if status != "D" and new_mode != GITLINK_MODE]
+
+
+def moves_from_vacated_paths(comparison, root, entries):
+    """{new path: source path} for content moved from a path that was deleted or stopped being a file."""
+    vacated = {old_path for status, new_mode, old_path, _ in entries
+               if status == "D" or (status == "T" and not new_mode.startswith(FILE_MODE_PREFIX))}
+    # Only -B pairs a type change with its source. It also re-pairs modified files, so it decides nothing else.
+    return {path: old_path for _, _, old_path, path in diff_entries(comparison, root, "-B", "-M")
+            if old_path in vacated}
+
+
+def diff_entries(comparison, root, *pairing):
+    """The raw entries of the comparison's diff, paired into moves as the `pairing` flags say."""
+    raw = git("diff", "--raw", "-z", *pairing, "--diff-filter=ABCDMRT", "--ignore-submodules=dirty",
               *comparison.diff_args, cwd=root, env=comparison.env)
-    return [Change(path, None if status[0] in "AT" else old_path)
-            for status, new_mode, old_path, path in raw_entries(decode(raw)) if new_mode != GITLINK_MODE]
+    return list(raw_entries(decode(raw)))
 
 
 def raw_entries(raw):
