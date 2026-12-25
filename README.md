@@ -34,16 +34,18 @@ older code.
   complex test fixtures, are listed and skipped. Git reads `.gitattributes`
   from the measured commit. Local `.git/info/attributes` can override its
   rules, and `core.attributesFile` can supply defaults for unspecified paths.
-  A `.oxlintrc.json` that loads `jsPlugins` from
-  `node_modules` needs those packages installed before this step (for example
-  `pnpm install --frozen-lockfile`); otherwise its files are reported as not
-  measured and the check fails. A `node_modules` link to a package in the
-  repository loads its checked-out files and needs every submodule too. A
-  committed plugin is read from the measured commit, submodules at their
-  recorded commits. It can import from any of them, so check out every
-  submodule, nested ones included; otherwise that config's files are reported
-  as not measured and the check fails. Use Git 2.40 or later and check out
-  with `fetch-depth: 0` first.
+  A `.oxlintrc.json` that loads `jsPlugins` from `node_modules` needs those
+  packages installed before this step (for example
+  `pnpm install --frozen-lockfile`). The run loads string `jsPlugins` entries,
+  and named ones that supply a configured complexity rule. A config with a
+  plugin it loads needs every submodule checked out, nested ones included,
+  because a plugin can load files from any of them. Otherwise that config's
+  files are reported as not measured and the check fails. A committed plugin
+  named by a relative path, or by an absolute path into the repository, is read
+  from the measured commit, submodules at their recorded commits. One named by
+  package, and an uncommitted one under `node_modules`, run from the
+  checked-out files. Use Git 2.40 or later and check out with `fetch-depth: 0`
+  first.
 
   ```yaml
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

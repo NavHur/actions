@@ -35,15 +35,10 @@ def link_installed_sibling(root: Path, tree: Path, path: Path) -> None:
         link_dependency(root, tree, path)
 
 
-def config_ancestors(config_dir: str) -> tuple[PurePosixPath, ...]:
-    """The config's directory and each one above it up to the repository root, nearest first."""
-    directory = PurePosixPath(config_dir)
-    return (directory, *directory.parents)
-
-
 def link_node_modules(root: Path, tree: Path, config_dir: str) -> None:
     tree = tree.resolve()
-    for directory in config_ancestors(config_dir):
+    directory = PurePosixPath(config_dir)
+    for directory in (directory, *directory.parents):
         link_dependency(root, tree, Path(directory) / "node_modules")
 
 
@@ -182,6 +177,8 @@ def verify_submodules(root: Path, path: Path, entries: list[TreeEntry]) -> None:
 
 
 def verify_superproject_submodules(root: Path, head: str | None) -> None:
+    """Any plugin can reach a submodule's files, an installed one through a link. Without them it may score by
+    other rules, so no plugin runs until every submodule can be read."""
     try:
         entries = recorded_entries(root, head) if head else staged_entries(root)
     except subprocess.CalledProcessError as error:
@@ -190,9 +187,7 @@ def verify_superproject_submodules(root: Path, head: str | None) -> None:
 
 
 def materialize_submodule(root: Path, tree: Path, path: Path, commit: str) -> None:
-    """Write the submodule's recorded files, or fail the group: a plugin can reach any recorded path through
-    imports, symlinks and directory reads, so without them its scores may come from other rules."""
-    verify_submodule_checkout(root / path, path)
+    """`prepare_plugins` has already verified every submodule checkout, so none is verified here."""
     with submodule_git_failures(path, commit):
         materialize_recorded_tree(root, commit, tree, path)
     link_dependency(root, tree, path / "node_modules")
@@ -250,16 +245,16 @@ def plugin_installation(root: Path, head: str | None, path: str) -> PurePosixPat
     return None
 
 
-def installed_specifier(plugin: str | dict, installed: dict[str, str]) -> str | dict:
+def replaced_specifier(plugin: str | dict, replacements: dict[str, str]) -> str | dict:
     if isinstance(plugin, str):
-        return installed.get(plugin, plugin)
+        return replacements.get(plugin, plugin)
     specifier = plugin.get("specifier", "")
-    return {**plugin, "specifier": installed[specifier]} if specifier in installed else plugin
+    return {**plugin, "specifier": replacements[specifier]} if specifier in replacements else plugin
 
 
-def use_installed_plugins(config: dict | None, installed: dict[str, str]) -> None:
+def use_plugin_paths(config: dict | None, replacements: dict[str, str]) -> None:
     if config and "jsPlugins" in config:
-        config["jsPlugins"] = [installed_specifier(plugin, installed) for plugin in config["jsPlugins"]]
+        config["jsPlugins"] = [replaced_specifier(plugin, replacements) for plugin in config["jsPlugins"]]
 
 
 def verify_recorded_entrypoints(tree: Path, paths: set[str]) -> None:
@@ -268,33 +263,12 @@ def verify_recorded_entrypoints(tree: Path, paths: set[str]) -> None:
             raise PluginPathError(f"missing committed plugin entrypoint: {path}")
 
 
-def installed_package(root: Path, config_dir: str, specifier: str) -> PurePosixPath | None:
-    """The node_modules directory a package specifier names, searched where `link_node_modules` links."""
-    name_parts = 2 if specifier.startswith("@") else 1
-    name = PurePosixPath(*PurePosixPath(specifier).parts[:name_parts])
-    for directory in config_ancestors(config_dir):
-        package = directory / "node_modules" / name
-        if os.path.lexists(root / package):
-            return package
-    return None
-
-
-def links_into_repository(root: Path, installed: PurePosixPath) -> bool:
-    """Whether node_modules only links to this plugin, as package managers do for a workspace package."""
-    # realpath, unlike Path.resolve before Python 3.13, does not raise on a symlink loop.
-    target, repository = Path(os.path.realpath(root / installed)), root.resolve()
-    return target.is_relative_to(repository) and "node_modules" not in target.relative_to(repository).parts
-
-
 def materialize_plugin_tree(root: Path, head: str | None, tree: Path, owned: set[str],
-                            installed: list[PurePosixPath], group: list[str]) -> None:
+                            group: list[str]) -> None:
     if head and owned:
         materialize_recorded_tree(root, head, tree.resolve(), Path("."))
         verify_recorded_entrypoints(tree, owned)
         return
-    if owned or any(links_into_repository(root, path) for path in installed):
-        # These plugins load live files, which can come from any submodule.
-        verify_superproject_submodules(root, head)
     plugin_dirs = sorted({str(PurePosixPath(path).parent) for path in owned})
     materialize(root, head, group + plugin_dirs, tree)
 
@@ -305,14 +279,36 @@ def installed_entrypoints(root: Path, head: str | None, paths: set[str]) -> dict
             if (entry := plugin_installation(root, head, path)) is not None}
 
 
+def path_in_repository(root: Path, specifier: str) -> str | None:
+    """An absolute specifier's path from the repository root, or None for any other specifier."""
+    path = Path(os.path.normpath(specifier))
+    if not path.is_absolute():
+        return None
+    # `root` is resolved and the specifier may not be, as with macOS's /var; links below the root stay unresolved.
+    for ancestor in reversed(path.parents):
+        if ancestor.is_dir() and ancestor.samefile(root):
+            return str(path.relative_to(ancestor))
+    return None
+
+
+def recorded_absolute_paths(root: Path, head: str | None, specifiers: list[str]) -> dict[str, str]:
+    """A recorded run must not load an absolute path's live file when the repository holds it."""
+    if not head:
+        return {}
+    return {s: path for s in specifiers if (path := path_in_repository(root, s))}
+
+
 def prepare_plugins(root: Path, head: str | None, tree: Path, config_dir: str,
                     specifiers: list[str], group: list[str]) -> dict[str, str]:
+    """Return the specifiers oxlint must load from somewhere else, each with that path."""
     paths = {s: os.path.normpath(str(PurePosixPath(config_dir, s))) for s in specifiers if s.startswith(".")}
-    packages = [installed_package(root, config_dir, s) for s in specifiers if not s.startswith(".")]
+    absolute = recorded_absolute_paths(root, head, specifiers)
+    paths |= absolute
     try:
         installed = installed_entrypoints(root, head, set(paths.values()))
-        materialize_plugin_tree(root, head, tree, set(paths.values()) - set(installed),
-                                [*installed.values(), *filter(None, packages)], group)
+        if specifiers:
+            verify_superproject_submodules(root, head)
+        materialize_plugin_tree(root, head, tree, set(paths.values()) - set(installed), group)
     except PluginPathError as error:
         raise PluginPathError(f"cannot load a plugin: {error}") from error
     link_node_modules(root, tree, config_dir)
@@ -320,4 +316,5 @@ def prepare_plugins(root: Path, head: str | None, tree: Path, config_dir: str,
     missing = {str(p) for p in installed.values() if not (root / p).is_file()}
     if missing:
         raise PluginPathError(f"missing installed plugin entrypoints: {', '.join(sorted(missing))} (run the package manager's install)")
-    return {spec: str(root / installed[path]) for spec, path in paths.items() if path in installed}
+    recorded = {spec: str(tree.resolve() / path) for spec, path in absolute.items()}
+    return recorded | {spec: str(root / installed[path]) for spec, path in paths.items() if path in installed}
