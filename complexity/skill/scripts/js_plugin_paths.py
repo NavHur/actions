@@ -35,9 +35,15 @@ def link_installed_sibling(root: Path, tree: Path, path: Path) -> None:
         link_dependency(root, tree, path)
 
 
+def config_ancestors(config_dir: str) -> tuple[PurePosixPath, ...]:
+    """The config's directory and each one above it up to the repository root, nearest first."""
+    directory = PurePosixPath(config_dir)
+    return (directory, *directory.parents)
+
+
 def link_node_modules(root: Path, tree: Path, config_dir: str) -> None:
     tree = tree.resolve()
-    for directory in {".", config_dir}:
+    for directory in config_ancestors(config_dir):
         link_dependency(root, tree, Path(directory) / "node_modules")
 
 
@@ -266,8 +272,8 @@ def installed_package(root: Path, config_dir: str, specifier: str) -> PurePosixP
     """The node_modules directory a package specifier names, searched where `link_node_modules` links."""
     name_parts = 2 if specifier.startswith("@") else 1
     name = PurePosixPath(*PurePosixPath(specifier).parts[:name_parts])
-    for directory in (config_dir, "."):
-        package = PurePosixPath(directory, "node_modules", name)
+    for directory in config_ancestors(config_dir):
+        package = directory / "node_modules" / name
         if os.path.lexists(root / package):
             return package
     return None

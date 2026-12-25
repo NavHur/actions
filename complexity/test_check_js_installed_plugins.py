@@ -18,8 +18,8 @@ from js_plugin_paths import PluginPathError, prepare_plugins  # noqa: E402
 
 
 class CheckJavaScriptInstalledPlugins(test_check_js_submodules.JavaScriptSubmoduleFixture):
-    def link_package(self, package: Path):
-        link = self.repo / "node_modules/@me/plugin"
+    def link_package(self, package: Path, directory: str = "."):
+        link = self.repo / directory / "node_modules/@me/plugin"
         link.parent.mkdir(parents=True)
         link.symlink_to(package, target_is_directory=True)
         with (self.repo / ".gitignore").open("a") as ignored:
@@ -42,6 +42,16 @@ class CheckJavaScriptInstalledPlugins(test_check_js_submodules.JavaScriptSubmodu
         for revisions in (("HEAD^", "HEAD"), ("HEAD^",)):
             with self.subTest(revisions=revisions):
                 self.assert_submodule_incomplete("submodule packages/rules is not initialized", revisions)
+
+    def test_package_linked_above_the_config_directory_is_checked_and_linked(self):
+        self.link_package(self.make_workspace_plugin(), "a")
+        tree = Path(tempfile.mkdtemp(prefix="pbp-plugin-tree-"))
+        self.addCleanup(shutil.rmtree, tree)
+        prepare_plugins(self.repo, None, tree, "a/b/c", ["@me/plugin"], [])
+        self.assertTrue((tree / "a/node_modules/@me/plugin/pbp.mjs").is_file())
+        self.git("submodule", "deinit", "-f", "--", "packages/rules")
+        with self.assertRaisesRegex(PluginPathError, "submodule packages/rules is not initialized"):
+            prepare_plugins(self.repo, None, tree, "a/b/c", ["@me/plugin"], [])
 
     def test_plugin_linked_outside_the_repository_does_not_need_the_submodules(self):
         self.add_rules_submodule()
