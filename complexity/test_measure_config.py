@@ -55,8 +55,10 @@ class MeasureConfig(unittest.TestCase):
         assert enforced is not None
         self.assertEqual(
             measured["overrides"][0]["rules"],
-            {"sonarjs/cognitive-complexity": ["warn", 0], "pbp/cognitive-complexity": "off"},
+            {"sonarjs/cognitive-complexity": ["warn", 0]},
         )
+        self.assertEqual(measured["rules"]["sonarjs/cognitive-complexity"], ["warn", 0])
+        self.assertEqual(measured["jsPlugins"], ["eslint-plugin-sonarjs"])
         self.assertEqual(enforced["overrides"][0]["rules"], {"sonarjs/cognitive-complexity": ["error", 15]})
         self.assertIn(
             "override ['src/**'] `sonarjs/cognitive-complexity` max 15 > 6; "

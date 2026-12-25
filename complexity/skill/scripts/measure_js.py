@@ -45,8 +45,12 @@ def owning_config(path: str, configs: list[str]) -> str | None:
     return max(owners, key=lambda config: len(PurePosixPath(config).parent.parts), default=None)
 
 
+def is_cognitive_rule(name: str) -> bool:
+    return name.endswith("cognitive-complexity")
+
+
 def is_complexity_rule(name: str) -> bool:
-    return name in CYCLOMATIC_RULES or name.endswith("cognitive-complexity")
+    return name in CYCLOMATIC_RULES or is_cognitive_rule(name)
 
 
 def is_off(value: object) -> bool:
@@ -115,7 +119,7 @@ def measure_config(config: dict, limits: dict[str, int]) -> tuple[dict, dict | N
     overrides, lint_overrides = override_configs(config.get("overrides", []), limits, notes)
     names = set(top) | {name for o in overrides for name in o["rules"]}
     repo_plugins, specifiers = configured_plugins(config.get("jsPlugins", []), names)
-    plugins = add_default_rules(top, overrides, has_pbp_plugin(repo_plugins, names), notes)
+    plugins = add_default_rules(top, overrides, notes)
     if "extends" in config:
         notes.append("config uses `extends`; complexity rules defined in extended files were not copied")
     plugins += repo_plugins
@@ -145,6 +149,8 @@ def override_configs(configs: list[dict], limits: dict[str, int], notes: list[st
         rules = complexity_rules(override.get("rules", {}))
         if not rules:
             continue
+        if "files" not in override:
+            raise GroupUnmeasurable("an override has no `files`")
         scope = {key: override[key] for key in ("files", "excludeFiles") if key in override}
         overrides.append({**scope, "rules": rules})
         lint_rules = complexity_rules(override["rules"], transform=lambda value: value)
@@ -153,35 +159,37 @@ def override_configs(configs: list[dict], limits: dict[str, int], notes: list[st
     return overrides, lint_overrides
 
 
-def add_default_rules(top: dict, overrides: list[dict], repo_has_pbp: bool, notes: list[str]) -> list:
-    """Add the default complexity rules `top` lacks to it; return the plugin specifiers to load.
+def add_default_rules(top: dict, overrides: list[dict], notes: list[str]) -> list:
+    """Add the complexity rules `top` lacks to it; return the plugin specifiers to load.
 
     Only top-level rules count: an override covers its own files and leaves the rest to the top level.
     """
     if not top.keys() & CYCLOMATIC_RULES:
         top["complexity"] = ["warn", {"max": 0, "variant": "classic"}]
         notes.append("config has no top-level cyclomatic `complexity` rule; measured with oxlint classic `complexity`")
-    if any(name.endswith("cognitive-complexity") for name in top):
+    if any(is_cognitive_rule(name) for name in top):
+        return []
+    scoped = [(name, value) for o in overrides for name, value in o["rules"].items() if is_cognitive_rule(name)]
+    if scoped:
+        extend_scoped_rule(top, overrides, scoped, notes)
         return []
     top["pbp/cognitive-complexity"] = ["warn", {"max": 0}]
-    replace_default_cognitive(overrides)
-    source = "the repository's `pbp` plugin" if repo_has_pbp else "@navhur/oxlint-rules' pbp plugin (whitepaper v1.7)"
-    notes.append(f"config has no top-level cognitive-complexity rule; measured with {source}")
-    return [] if repo_has_pbp else [str(PLUGIN)]
+    notes.append("config has no cognitive-complexity rule; measured with @navhur/oxlint-rules' pbp plugin (whitepaper v1.7)")
+    return [str(PLUGIN)]
 
 
-def replace_default_cognitive(overrides: list[dict]) -> None:
-    """Turn the default off where an override turns another cognitive rule on, so one rule scores each file."""
+def extend_scoped_rule(top: dict, overrides: list[dict], scoped: list[tuple[str, object]], notes: list[str]) -> None:
+    """Measure the files outside every override with the first cognitive rule an override sets.
+
+    Its plugin is loaded already. An override that sets another cognitive rule, or turns one off, keeps its choice.
+    """
+    rule = scoped[0][0]
+    no_options = ["warn", 0] if rule.startswith("sonarjs/") else ["warn", {"max": 0}]
+    top[rule] = next((value for name, value in scoped if name == rule and value != "off"), no_options)
     for override in overrides:
-        rules = override["rules"]
-        if any(name.endswith("cognitive-complexity") and value != "off" for name, value in rules.items()):
-            rules.setdefault("pbp/cognitive-complexity", "off")
-
-
-def has_pbp_plugin(repo_plugins: list, names: set[str]) -> bool:
-    """Whether a repository plugin already takes the `pbp` name; oxlint refuses to register it twice."""
-    referenced = any(name.startswith("pbp/") for name in names)
-    return any(p.get("name") == "pbp" if isinstance(p, dict) else referenced for p in repo_plugins)
+        if any(is_cognitive_rule(name) for name in override["rules"]):
+            override["rules"].setdefault(rule, "off")
+    notes.append(f"config sets `{rule}` only in overrides; measured with it in the other files too")
 
 
 def configured_plugins(configured: list, names: set[str]) -> tuple[list, list[str]]:

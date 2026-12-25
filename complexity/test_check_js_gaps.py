@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 
-from test_check_js import JavaScriptCheckFixture
+from test_check_js import JavaScriptCheckFixture, standalone_plugin
 
 CRASHING_PLUGIN = """\
 export default {
@@ -78,6 +78,37 @@ class CheckJavaScriptGaps(JavaScriptCheckFixture):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn("b.js:1 deep: cognitive 15 > ", result.stdout)
                 self.assertNotIn("b.test.js:1 deep", result.stdout)
+
+    def test_a_cognitive_rule_set_only_in_overrides_scores_the_other_files(self):
+        plugin = (self.skill / "node_modules/@navhur/oxlint-rules/pbp.mjs").as_posix()
+        (self.repo / "src").mkdir()
+        for name in ("b.js", "b.test.js", "src/c.js"):
+            (self.repo / name).write_text(NESTED)
+        off = {"files": ["*.test.js"], "rules": {"local/cognitive-complexity": "off"}}
+        on = {"files": ["src/**"], "rules": {"local/cognitive-complexity": ["error", {"max": 6}]}}
+        named = {"name": "local", "specifier": plugin}
+        # The string entry registers its own name, `pbp`, which a default pbp plugin beside it would repeat.
+        (self.repo / "own.mjs").write_bytes(standalone_plugin())
+        for plugins in ([named], ["./own.mjs", named]):
+            for overrides in ([off], [off, on], [on, off]):
+                with self.subTest(plugins=len(plugins), overrides=overrides):
+                    self.configure({"jsPlugins": plugins, "overrides": overrides})
+                    result = self.check()
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("b.js:1 deep: cognitive 15 > ", result.stdout)
+                    self.assertIn("src/c.js:1 deep: cognitive 15 > ", result.stdout)
+                    self.assertNotIn("b.test.js:1 deep", result.stdout)
+
+    def test_an_override_without_files_leaves_only_its_group_unmeasured(self):
+        self.configure({"overrides": [{"rules": {"complexity": "off"}}]})
+        (self.repo / "app").mkdir()
+        (self.repo / "app/.oxlintrc.json").write_text("{}")
+        for name in ("b.js", "app/c.js"):
+            (self.repo / name).write_text(CYCLOMATIC_21)
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("INCOMPLETE: 1 changed file(s) not measured (b.js)", result.stdout)
+        self.assertIn("app/c.js:1 flat: cyclomatic 21 > 16", result.stdout)
 
     def test_a_complexity_rule_off_and_on_in_overrides_keeps_the_default_elsewhere(self):
         off = {"files": ["*.test.js"], "rules": {"complexity": "off"}}
