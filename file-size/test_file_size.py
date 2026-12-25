@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,11 @@ BIG = "x" * (LIMIT_BYTES + 1)
 SMALL = "small\n"
 
 
+def lines(word, size):
+    """`size` bytes of text that shares no line with another word's."""
+    return "".join(f"{word} {number}\n" for number in range(size))[:size]
+
+
 class Repo:
     def __init__(self, path):
         self.path = path
@@ -21,7 +27,7 @@ class Repo:
         self.git("config", "user.name", "Test")
 
     def git(self, *args):
-        subprocess.run(["git", *args], cwd=self.path, check=True, capture_output=True)
+        return subprocess.run(["git", *args], cwd=self.path, check=True, text=True, capture_output=True).stdout
 
     def write(self, name, text):
         (self.path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -187,6 +193,123 @@ class FileSizeTest(unittest.TestCase):
         (self.repo.path / "link").unlink()
         os.symlink(str(self.repo.path), self.repo.path / "link")
         self.assertEqual(self.repo.run("check", "--tracked").returncode, 0)
+
+    def test_a_large_file_that_replaces_a_symlink_is_new(self):
+        self.repo.commit(**{"a.py": SMALL})
+        (self.repo.path / "link.py").symlink_to("a.py")
+        self.repo.commit()
+        (self.repo.path / "link.py").unlink()
+        self.repo.write("link.py", BIG)
+        self.assert_new_in_every_mode("link.py")
+
+    def test_an_over_cap_symlink_that_replaces_a_file_is_new(self):
+        self.repo.commit(**{"big.py": lines("old", 30_000)})
+        # A filesystem caps a link's length below this, so the link goes straight into the index.
+        self.repo.write("target", BIG)
+        blob = self.repo.git("hash-object", "-w", "target").strip()
+        self.repo.git("update-index", "--cacheinfo", f"120000,{blob},big.py")
+        expected = f"big.py: {LIMIT_BYTES + 1:,} bytes, new"
+        self.assertIn(expected, self.repo.run("check", "--staged").stdout)
+        self.repo.git("commit", "-q", "-m", "link")
+        self.assertIn(expected, self.repo.run("check", "--base", "HEAD~1").stdout)
+
+    def test_a_large_file_that_replaces_a_submodule_is_new(self):
+        self.repo.commit(**{"a.py": SMALL})
+        self.add_nested_repository("sub")
+        self.repo.commit()
+        shutil.rmtree(self.repo.path / "sub")
+        self.repo.write("sub", BIG)
+        self.assert_new_in_every_mode("sub")
+
+    def test_an_over_cap_file_swapped_with_its_symlink_is_not_new(self):
+        real, link = self.commit_big_file_and_link()
+        link.unlink()
+        real.rename(link)
+        real.symlink_to(link.name)
+        self.assert_moved_in_every_mode()
+
+    def test_an_over_cap_file_moved_onto_its_symlink_is_not_new(self):
+        real, link = self.commit_big_file_and_link()
+        link.unlink()
+        real.rename(link)
+        self.assert_moved_in_every_mode()
+
+    def test_a_copy_of_a_rewritten_file_is_new(self):
+        self.repo.commit(**{"a.py": BIG})
+        self.repo.write("a.py", lines("other", LIMIT_BYTES + 1))
+        self.repo.write("copy.py", BIG)
+        self.repo.git("add", "-N", "copy.py")
+        self.assert_new_in_every_mode("copy.py")
+
+    def test_a_copy_of_a_rewritten_file_over_a_symlink_is_new(self):
+        real, link = self.commit_big_file_and_link()
+        real.write_text(lines("other", LIMIT_BYTES + 1))
+        link.unlink()
+        link.write_text(BIG)
+        self.assert_new_in_every_mode("CLAUDE.md")
+
+    def test_an_over_cap_file_moved_away_from_a_new_symlink_is_not_new(self):
+        self.repo.commit(**{"AGENTS.md": BIG})
+        real = self.repo.path / "AGENTS.md"
+        real.rename(self.repo.path / "CLAUDE.md")
+        real.symlink_to("CLAUDE.md")
+        self.repo.git("add", "-N", "CLAUDE.md")
+        self.assert_moved_in_every_mode()
+
+    def test_a_shrunk_file_is_compared_with_itself_not_with_a_deleted_file(self):
+        v2 = lines("new", 18_000)
+        self.repo.commit(**{"big.py": lines("old", 30_000), "v2.py": v2})
+        (self.repo.path / "v2.py").unlink()
+        self.repo.write("big.py", v2 + lines("more", 3_000))
+        expected = "big.py: 21,000 bytes, was 30,000"
+        self.assertIn(expected, self.repo.run("check", "--tracked").stdout)
+        self.repo.git("add", "-A")
+        self.assertIn(expected, self.repo.run("check", "--staged").stdout)
+        self.repo.git("commit", "-q", "-m", "shrink")
+        self.assertIn(expected, self.repo.run("check", "--base", "HEAD~1").stdout)
+
+    def commit_big_file_and_link(self):
+        self.repo.commit(**{"AGENTS.md": BIG})
+        link = self.repo.path / "CLAUDE.md"
+        link.symlink_to("AGENTS.md")
+        self.repo.commit()
+        return self.repo.path / "AGENTS.md", link
+
+    def assert_moved_in_every_mode(self):
+        self.assert_not_grown("--tracked")
+        self.repo.git("add", "-A")
+        self.assert_not_grown("--staged")
+        self.repo.git("commit", "-q", "-m", "move")
+        self.assert_not_grown("--base", "HEAD~1")
+
+    def assert_not_grown(self, *mode):
+        result = self.repo.run("check", *mode)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"CLAUDE.md: {LIMIT_BYTES + 1:,} bytes, was {LIMIT_BYTES + 1:,}", result.stdout)
+
+    def test_a_submodule_that_replaces_a_file_is_not_a_file(self):
+        self.repo.commit(**{"lib": BIG})
+        (self.repo.path / "lib").unlink()
+        self.add_nested_repository("lib")
+        self.assertEqual(self.repo.run("check", "--staged").returncode, 0)
+        self.repo.git("commit", "-q", "-m", "submodule")
+        result = self.repo.run("check", "--base", "HEAD~1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def add_nested_repository(self, name):
+        (self.repo.path / name).mkdir()
+        Repo(self.repo.path / name).commit(**{"lib.py": SMALL})
+        self.repo.git("add", name)
+
+    def assert_new_in_every_mode(self, name):
+        expected = f"{name}: {LIMIT_BYTES + 1:,} bytes, new"
+        self.assertIn(expected, self.repo.run("check", "--tracked").stdout)
+        self.repo.git("add", "-A")
+        self.assertIn(expected, self.repo.run("check", "--staged").stdout)
+        self.repo.git("commit", "-q", "-m", "replace")
+        result = self.repo.run("check", "--base", "HEAD~1")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(expected, result.stdout)
 
     def test_unknown_base_is_a_usage_error(self):
         self.repo.commit(**{"a.py": SMALL})
