@@ -208,14 +208,37 @@ function checkDirectoryArgument() {
       assert.ok(result.stderr.includes(`${path} is a directory; pass files`), result.stderr)
     }
   }
-  const missing = run([join(scratch, 'no-such-directory')])
-  assert.equal(missing.status, 1)
-  assert.match(missing.stderr, /ENOENT.*no-such-directory/)
+  checkMissingArgument(run)
+  checkGitFilesArguments(run)
+}
+
+function checkMissingArgument(run) {
+  for (const flags of [[], ['--git-files']]) {
+    for (const name of ['no-such-directory', 'no-such-file.txt']) {
+      const missing = run([...flags, join(scratch, name)])
+      assert.equal(missing.status, 1)
+      assert.ok(missing.stderr.includes('ENOENT') && missing.stderr.includes(name), missing.stderr)
+    }
+  }
+}
+
+function checkGitFilesArguments(run) {
   const repository = join(scratch, 'repository')
-  mkdirSync(join(repository, 'src'), { recursive: true })
+  for (const name of ['src', 'generated', 'named.svelte'])
+    mkdirSync(join(repository, name), { recursive: true })
   execFileSync('git', ['init', '--quiet'], { cwd: repository })
-  const tracked = run(['--git-files', 'src'], repository)
-  assert.equal(tracked.status, 0, tracked.stderr)
+  // The parsers and oxlint resolve from the directory the command runs in.
+  symlinkSync(join(here, 'node_modules'), join(repository, 'node_modules'))
+  writeFileSync(join(repository, '.gitignore'), 'generated/\nnode_modules\n')
+  writeFileSync(join(repository, 'generated', 'a.svelte'), '<p>{a ? (b ? 1 : 2) : 3}</p>\n')
+  for (const path of ['src', 'generated', 'named.svelte']) {
+    const result = run(['--git-files', path], repository)
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes(`${path} is a directory; pass files`), result.stderr)
+  }
+  const explicit = run(['--git-files', 'generated/a.svelte'], repository)
+  assert.equal(explicit.status, 1)
+  assert.match(explicit.stderr, /a\.svelte:1: Nested conditional/)
 }
 
 function checkNoArguments() {

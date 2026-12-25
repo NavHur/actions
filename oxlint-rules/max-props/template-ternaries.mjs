@@ -392,10 +392,10 @@ if (
   })
   const max = Number(values.max)
   if (!Number.isSafeInteger(max) || max < 0) throw new Error('max must be a nonnegative integer')
-  // --git-files finds the files itself, so only without it must there be arguments, each a readable file.
+  // --git-files adds the files Git lists to the arguments, so only without it must there be any.
   if (!values['git-files'] && !positionals.length)
     throw new Error('no files to check; pass files, or --git-files for every tracked one')
-  const directory = !values['git-files'] && positionals.find((file) => statSync(file).isDirectory())
+  const directory = positionals.find((file) => statSync(file).isDirectory())
   if (directory)
     throw new Error(`${directory} is a directory; pass files, or --git-files for every tracked one`)
   const files = values['git-files']
