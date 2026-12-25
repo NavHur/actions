@@ -17,12 +17,16 @@ const TABLES = await Promise.all(
     .map((file) => import(new URL(file, import.meta.url))),
 )
 
-// One table per kind across the fixture files; a file name may appear only once.
+// One table from entries whose file names are distinct on a case-insensitive disk too, as macOS has.
+function tableOf(entries, kind) {
+  const files = new Set(entries.map(([file]) => file.toLowerCase()))
+  if (files.size !== entries.length) throw new Error(`duplicate ${kind} fixture`)
+  return Object.fromEntries(entries)
+}
+
+// One table per kind across the fixture files.
 function merged(kind) {
-  const entries = TABLES.flatMap((table) => Object.entries(table[kind] ?? {}))
-  const table = Object.fromEntries(entries)
-  if (Object.keys(table).length !== entries.length) throw new Error(`duplicate ${kind} fixture`)
-  return table
+  return tableOf(TABLES.flatMap((table) => Object.entries(table[kind] ?? {})), kind)
 }
 
 const boundaryForms = merged('boundaryForms')
@@ -32,9 +36,7 @@ const exactForms = Object.entries(merged('exactForms')).map(([file, [render, ...
   file,
   [render(LIMIT + 1), ...reports],
 ])
-const exactReports = Object.fromEntries([...Object.entries(merged('exactReports')), ...exactForms])
-if (Object.keys(exactReports).length !== Object.keys(merged('exactReports')).length + exactForms.length)
-  throw new Error('duplicate exact fixture')
+const exactReports = tableOf([...Object.entries(merged('exactReports')), ...exactForms], 'exact')
 const boundaryLines = merged('boundaryLines')
 const [oxlint, plugin = 'max-props.mjs'] = process.argv.slice(2)
 const pluginRoot = ['max-props.mjs', 'max-props.ts'].includes(plugin) ? here : process.cwd()

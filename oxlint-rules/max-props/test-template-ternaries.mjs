@@ -1,7 +1,7 @@
 // The companion's nested template conditional check, run as a command on Svelte and Astro files.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { acrossFunctionsOption } from './template-ternaries.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-const scratch = mkdtempSync(join(tmpdir(), 'template-ternaries-'))
+// Oxlint shortens only paths under its real working directory, and macOS links its temporary directory.
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'template-ternaries-')))
 
 function checkClientScriptTernaries() {
   const file = join(scratch, 'client.astro')
@@ -80,12 +81,12 @@ function checkTemplateTernaries(extension) {
 
 const NESTED_MESSAGE = 'Nested conditional expression; use if/else or a named helper.'
 
-function checkScriptOverride(oxlint, config, glob, extension, files, inside) {
+function checkScriptOverride(oxlint, config, scope, extension, files, inside) {
   const script = extension === 'svelte' ? '<script>debugger</script>' : '---\ndebugger\n---'
   for (const path of files) writeFileSync(path, script)
   writeFileSync(config, JSON.stringify({
     rules: { 'no-debugger': 'off' },
-    overrides: [{ files: [`${glob}.${extension}`], rules: { 'no-debugger': 'error' } }],
+    overrides: [{ ...scope, rules: { 'no-debugger': 'error' } }],
   }))
   const lint = spawnSync(oxlint, ['-c', config, '-f', 'json', ...files], { encoding: 'utf8', cwd: scratch })
   assert.equal(lint.status, 1, lint.stderr)
@@ -116,7 +117,7 @@ function checkOverrideGlobs(extension, run, jsPlugins, rules) {
     const outside = join(scratch, `${excluded}.${extension}`)
     const inside = join(scratch, `${included}.${extension}`)
     const files = [outside, inside]
-    checkScriptOverride(oxlint, config, glob, extension, files, inside)
+    checkScriptOverride(oxlint, config, { files: [`${glob}.${extension}`] }, extension, files, inside)
     for (const path of files) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
     writeFileSync(config, JSON.stringify({
       jsPlugins,
@@ -154,6 +155,101 @@ function checkNestedConfig(extension, oxlint, jsPlugins, rules, configName = '.o
       return true
     },
   )
+}
+
+// An override skips the files its excludeFiles names, as in oxlint.
+function checkExcludeFiles(extension, { oxlint, config, command, options }, jsPlugins, rules) {
+  const excluded = join(scratch, `left-out.${extension}`)
+  const included = join(scratch, `kept.${extension}`)
+  const files = [excluded, included]
+  const scope = { files: [`*.${extension}`], excludeFiles: [`left-out.${extension}`] }
+  checkScriptOverride(oxlint, config, scope, extension, files, included)
+  for (const path of files) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
+  writeFileSync(config, JSON.stringify({ jsPlugins, overrides: [{ ...scope, rules }] }))
+  const result = spawnSync(process.execPath, [...command.slice(0, -1), ...files], options)
+  assert.equal(result.stderr.trim(), `${included}:1: ${NESTED_MESSAGE}`)
+  assert.equal(result.status, 1)
+}
+
+// A leading `!` inverts an override's files and excludeFiles globs, as in oxlint.
+function checkNegatedGlobs(extension, { oxlint, config, command, options }, jsPlugins, rules) {
+  mkdirSync(join(scratch, 'negated'), { recursive: true })
+  const excluded = join(scratch, `negated-out.${extension}`)
+  const included = join(scratch, 'negated', `in.${extension}`)
+  const files = [excluded, included]
+  const everywhere = `**/*.${extension}`
+  for (const scope of [
+    { files: [`!**/negated-out.${extension}`] },
+    { files: ['!!negated/**'] },
+    { files: [everywhere], excludeFiles: ['!negated/**'] },
+    { files: [everywhere], excludeFiles: [`!!**/negated-out.${extension}`] },
+  ]) {
+    checkScriptOverride(oxlint, config, scope, extension, files, included)
+    for (const path of files) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
+    writeFileSync(config, JSON.stringify({ jsPlugins, overrides: [{ ...scope, rules }] }))
+    const result = spawnSync(process.execPath, [...command.slice(0, -1), ...files], options)
+    assert.equal(result.stderr.trim(), `${included}:1: ${NESTED_MESSAGE}`, JSON.stringify(scope))
+    assert.equal(result.status, 1)
+  }
+}
+
+function checkDirectoryArgument() {
+  const directory = join(scratch, 'components')
+  mkdirSync(directory)
+  const link = join(scratch, 'linked-components')
+  symlinkSync(directory, link)
+  const script = join(here, 'template-ternaries.mjs')
+  const run = (args, cwd = here) =>
+    spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8' })
+  for (const path of [directory, link]) {
+    for (const flags of [[], ['--native-lint']]) {
+      const result = run([...flags, path])
+      assert.equal(result.status, 1)
+      assert.ok(result.stderr.includes(`${path} is a directory; pass files`), result.stderr)
+    }
+  }
+  checkMissingArgument(run)
+  checkGitFilesArguments(run)
+}
+
+function checkMissingArgument(run) {
+  for (const flags of [[], ['--git-files']]) {
+    for (const name of ['no-such-directory', 'no-such-file.txt']) {
+      const missing = run([...flags, join(scratch, name)])
+      assert.equal(missing.status, 1)
+      assert.ok(missing.stderr.includes('ENOENT') && missing.stderr.includes(name), missing.stderr)
+    }
+  }
+}
+
+function checkGitFilesArguments(run) {
+  const repository = join(scratch, 'repository')
+  for (const name of ['src', 'generated', 'named.svelte'])
+    mkdirSync(join(repository, name), { recursive: true })
+  execFileSync('git', ['init', '--quiet'], { cwd: repository })
+  // The parsers and oxlint resolve from the directory the command runs in.
+  symlinkSync(join(here, 'node_modules'), join(repository, 'node_modules'))
+  writeFileSync(join(repository, '.gitignore'), 'generated/\nnode_modules\n')
+  writeFileSync(join(repository, 'generated', 'a.svelte'), '<p>{a ? (b ? 1 : 2) : 3}</p>\n')
+  for (const path of ['src', 'generated', 'named.svelte']) {
+    const result = run(['--git-files', path], repository)
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes(`${path} is a directory; pass files`), result.stderr)
+  }
+  const explicit = run(['--git-files', 'generated/a.svelte'], repository)
+  assert.equal(explicit.status, 1)
+  assert.match(explicit.stderr, /a\.svelte:1: Nested conditional/)
+}
+
+function checkNoArguments() {
+  for (const flags of [[], ['--native-lint']]) {
+    const result = spawnSync(process.execPath, [join(here, 'template-ternaries.mjs'), ...flags], {
+      cwd: here,
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /no files to check; pass files, or --git-files/)
+  }
 }
 
 function checkTemplateTernariesAcrossFunctions(extension) {
@@ -205,6 +301,8 @@ function checkTemplateTernariesAcrossFunctions(extension) {
   writeFileSync(other, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
   const { jsPlugins, rules } = rule({ acrossFunctions: true })
   checkOverrideGlobs(extension, { oxlint, config, command, options }, jsPlugins, rules)
+  checkExcludeFiles(extension, { oxlint, config, command, options }, jsPlugins, rules)
+  checkNegatedGlobs(extension, { oxlint, config, command, options }, jsPlugins, rules)
   checkNestedConfig(extension, oxlint, jsPlugins, rules)
   checkNestedConfig(extension, oxlint, jsPlugins, rules, '.oxlintrc.jsonc')
   checkNestedConfig(extension, oxlint, jsPlugins, rules, 'oxlint.config.ts')
@@ -234,6 +332,8 @@ function checkTemplateTernariesAcrossFunctions(extension) {
 
 try {
   checkClientScriptTernaries()
+  checkDirectoryArgument()
+  checkNoArguments()
   checkTemplateTernaries('svelte')
   checkTemplateTernaries('astro')
   checkTemplateTernariesAcrossFunctions('svelte')

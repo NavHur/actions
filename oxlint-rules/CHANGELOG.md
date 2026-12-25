@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- `max-props/template-ternaries.mjs` leaves out the files an override's
+  `excludeFiles` names, as Oxlint does. Before, it applied the override to
+  them ([#76](https://github.com/NavHur/actions/issues/76)).
+- A leading `!` negates an override's `files` or `excludeFiles` glob that has a
+  `/`, as in Oxlint. Before, the command read it as part of the file name.
+- The same command fails on a missing path or a directory argument, linked or
+  not, with `--git-files` and `--native-lint` too. Before, it skipped the props
+  and template checks for a directory or missing path not ending in `.svelte`
+  or `.astro`; the others already failed. `--git-files` still checks the files
+  you name beside those Git lists.
+- Without `--git-files`, the command also fails when given no files. Before, it
+  passed without checking any.
+
 ## 0.6.0
 
 New exports:

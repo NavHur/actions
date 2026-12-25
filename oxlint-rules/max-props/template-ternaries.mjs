@@ -3,6 +3,7 @@
 import {
   readFileSync,
   lstatSync,
+  statSync,
   existsSync,
   realpathSync,
   mkdtempSync,
@@ -105,6 +106,12 @@ function overridePattern(glob) {
   return new RegExp(`^${source}$`, 'su')
 }
 
+// As in oxlint, each leading `!` inverts a glob that has a `/`; without one, `!` is literal.
+function overrideMatches(glob, path) {
+  const negations = glob.includes('/') ? glob.length - glob.replace(/^!+/, '').length : 0
+  return overridePattern(glob.slice(negations)).test(path) !== (negations % 2 === 1)
+}
+
 const OXLINT_CONFIG_NAMES = ['.oxlintrc.json', '.oxlintrc.jsonc', 'oxlint.config.ts', 'oxlint.config.mts']
 
 // Without --native-config oxlint uses the nearest config file between the file and the cwd.
@@ -119,8 +126,9 @@ function configDirectory(file, cwd) {
 
 function effectiveRules({ rules, overrides = [] }, path) {
   const effective = { ...rules }
-  for (const { files, rules: overridden } of overrides) {
-    if (files.some((glob) => overridePattern(glob).test(path))) Object.assign(effective, overridden)
+  const matches = (glob) => overrideMatches(glob, path)
+  for (const { files, excludeFiles, rules: overridden } of overrides) {
+    if (files.some(matches) && !excludeFiles?.some(matches)) Object.assign(effective, overridden)
   }
   return effective
 }
@@ -384,6 +392,12 @@ if (
   })
   const max = Number(values.max)
   if (!Number.isSafeInteger(max) || max < 0) throw new Error('max must be a nonnegative integer')
+  // --git-files adds the files Git lists to the arguments, so only without it must there be any.
+  if (!values['git-files'] && !positionals.length)
+    throw new Error('no files to check; pass files, or --git-files for every tracked one')
+  const directory = positionals.find((file) => statSync(file).isDirectory())
+  if (directory)
+    throw new Error(`${directory} is a directory; pass files, or --git-files for every tracked one`)
   const files = values['git-files']
     ? [...new Set([...positionals, ...gitFiles()].map((file) => resolve(file)))]
     : positionals
