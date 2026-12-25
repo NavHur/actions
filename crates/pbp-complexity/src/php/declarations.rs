@@ -14,7 +14,7 @@ const MODIFIERS: &[&str] = &[
     "T_VAR",
 ];
 
-impl Parser<'_> {
+impl<'s> Parser<'s> {
     /// `function name(` rather than a closure's `function (`.
     pub(super) fn named_function_follows(&self) -> bool {
         let offset = if self.text(1) == "&" { 2 } else { 1 };
@@ -70,20 +70,41 @@ impl Parser<'_> {
                     return;
                 }
                 "{" => return self.property_hooks(class_name, variable),
-                // A closure in a default value: its braces are not hooks.
-                "T_FUNCTION" => {
-                    self.skip_until(&["{", ";"]);
-                    self.skip_group();
-                }
-                "T_VARIABLE" => {
-                    variable = self.text(0);
-                    self.i += 1;
-                }
-                kind if closer_of(kind).is_some() => {
-                    self.skip_group();
-                }
-                _ => self.i += 1,
+                _ => self.declarator_token(&mut variable),
             }
+        }
+    }
+
+    /// The parameter list at the cursor, where a promoted constructor parameter can have hooks.
+    fn parameters(&mut self, class_name: &str) {
+        let closer = self.closer(self.i, self.tokens.len());
+        self.i += 1;
+        let mut variable = "";
+        while self.i < closer && !self.at_end() {
+            match self.kind(0) {
+                "{" => self.property_hooks(class_name, variable),
+                _ => self.declarator_token(&mut variable),
+            }
+        }
+        self.i = closer + 1;
+    }
+
+    /// One step through a property or parameter before its hooks, remembering its `$name`.
+    fn declarator_token(&mut self, variable: &mut &'s str) {
+        match self.kind(0) {
+            // A closure in a default value: its braces are not hooks.
+            "T_FUNCTION" => {
+                self.skip_until(&["{", ";"]);
+                self.skip_group();
+            }
+            "T_VARIABLE" => {
+                *variable = self.text(0);
+                self.i += 1;
+            }
+            kind if closer_of(kind).is_some() => {
+                self.skip_group();
+            }
+            _ => self.i += 1,
         }
     }
 
@@ -136,7 +157,12 @@ impl Parser<'_> {
         let name = self.text(0).to_owned();
         self.i += 1;
         if self.kind(0) == "(" {
-            self.skip_group(); // parameters, including nullable types
+            match class_name {
+                Some(class) => self.parameters(class),
+                None => {
+                    self.skip_group(); // parameters, including nullable types
+                }
+            }
         }
         self.skip_until(&["{", ";"]);
         if self.kind(0) == ";" {

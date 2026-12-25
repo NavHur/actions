@@ -31,7 +31,7 @@ The same table changes these Rust scores:
 PHP property hooks ([#75](https://github.com/NavHur/actions/issues/75)): a
 property with hooks no longer hides the class member after it, which went
 unscored. Each hook with a body is scored as a function, `Class::$name::get`.
-Hooks on a constructor's promoted parameters are not scored.
+That includes the hooks on a constructor's promoted parameters.
 
 Known Rust limits: glob imports are not followed. In an `impl From<A> for B`
 where the file defines `B`, `B::from(x)` counts even when it calls another

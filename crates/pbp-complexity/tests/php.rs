@@ -418,6 +418,29 @@ function nested() {
 }
 
 #[test]
+fn promoted_parameter_hooks_are_functions() {
+    let source = r#"<?php
+class A {
+    public function __construct(
+        public ?string $x = null { get => $this->x ? 1 : 2; },
+        $f = static function () { return 1; },
+        public int $y = 0 { set { if ($value) { $this->y = $value; } } },
+    ) { if ($f) {} }
+    public function after($a) { if ($a) { return 1; } }
+}
+"#;
+    assert_eq!(
+        scores(&analyze("promoted_hooks", source)),
+        expected(&[
+            ("A::$x::get", 4, Some(1), 2),
+            ("A::$y::set", 6, Some(1), 2),
+            ("A::__construct", 3, Some(1), 2),
+            ("A::after", 8, Some(1), 2),
+        ])
+    );
+}
+
+#[test]
 fn a_hook_ends_at_its_closing_brace() {
     let report = analyze(
         "hook_lines",
