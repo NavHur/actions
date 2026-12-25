@@ -32,7 +32,7 @@ def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> list[dict]:
     # when the config has ignorePatterns.
     result = run([str(oxlint), "-c", str(config), "--format", "json", *map(str, files)], config.parent)
     try:
-        diagnostics = json.loads(result.stdout[result.stdout.find("{"):])["diagnostics"]
+        diagnostics = json.loads(result.stdout[result.stdout.find("{") :])["diagnostics"]
     except (json.JSONDecodeError, KeyError):
         report_oxlint_failure(result, config)
     # oxlint names files relative to its working directory, the config's directory, which is
@@ -52,9 +52,8 @@ def collect(diagnostics: list[dict], tree: Path) -> dict[tuple[str, int, int], F
         path, span, score, name = parsed
         key = (path, span["offset"], span["length"])
         if key not in functions:
-            body = (tree / path).read_bytes()[span["offset"]: span["offset"] + span["length"]]
-            functions[key] = Function(path, name, span["line"],
-                                      span["line"] + body.count(b"\n"))
+            body = (tree / path).read_bytes()[span["offset"] : span["offset"] + span["length"]]
+            functions[key] = Function(path, name, span["line"], span["line"] + body.count(b"\n"))
         apply_diagnostic(functions[key], diagnostic, score)
     return functions
 
@@ -76,8 +75,10 @@ def apply_diagnostic(function: Function, diagnostic: dict, score: re.Match[str])
         return
     setattr(function, metric, int(score.group(1)))
     maximum = MAXIMUM.search(diagnostic.get("message", ""))
-    function.lint = {**(function.lint or {}),
-                     metric: (diagnostic.get("severity", ""), int(maximum.group(1)) if maximum else None)}
+    function.lint = {
+        **(function.lint or {}),
+        metric: (diagnostic.get("severity", ""), int(maximum.group(1)) if maximum else None),
+    }
 
 
 def diagnostic_metric(code: str) -> str | None:
@@ -116,8 +117,9 @@ def failed_path(diagnostic: dict, tree: Path) -> str:
     return os.path.relpath(tree / name, real if name.startswith(str(real)) else tree)
 
 
-def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict | None, oxlint: Path,
-                    temp_config: Path, tree: Path) -> list[dict]:
+def tag_with_oxlint(
+    found: dict[tuple[str, int, int], Function], enforced: dict | None, oxlint: Path, temp_config: Path, tree: Path
+) -> list[dict]:
     """Tag each function with the repository's own verdict; return that pass's diagnostics."""
     for function in found.values():
         function.lint = None

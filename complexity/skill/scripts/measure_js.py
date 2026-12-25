@@ -25,8 +25,10 @@ def plugin_candidates(skill: Path, override: str | None) -> list[Path]:
     the skill, then the `oxlint-rules` directory two levels above it (NavHur/actions' layout)."""
     if override is not None:
         return [Path(override).resolve()]
-    return [skill / "node_modules" / "@navhur" / "oxlint-rules" / "pbp.mjs",
-            skill.parent.parent / "oxlint-rules" / "pbp.mjs"]
+    return [
+        skill / "node_modules" / "@navhur" / "oxlint-rules" / "pbp.mjs",
+        skill.parent.parent / "oxlint-rules" / "pbp.mjs",
+    ]
 
 
 PLUGIN_OVERRIDE = os.environ.get("PBP_OXLINT_PLUGIN")
@@ -174,7 +176,9 @@ def add_default_rules(top: dict, overrides: list[dict], notes: list[str]) -> lis
         extend_scoped_rule(top, overrides, scoped, notes)
         return []
     top["pbp/cognitive-complexity"] = ["warn", {"max": 0}]
-    notes.append("config has no cognitive-complexity rule; measured with @navhur/oxlint-rules' pbp plugin (whitepaper v1.7)")
+    notes.append(
+        "config has no cognitive-complexity rule; measured with @navhur/oxlint-rules' pbp plugin (whitepaper v1.7)"
+    )
     return [str(PLUGIN)]
 
 
@@ -228,8 +232,9 @@ def find_oxlint(root: Path, config_dir: Path) -> Path | None:
     return own if own.exists() else None
 
 
-def measure_js(root: Path, head: str | None, files: list[str], tree: Path, into: Measurement,
-               limits: dict[str, int]) -> list[Function]:
+def measure_js(
+    root: Path, head: str | None, files: list[str], tree: Path, into: Measurement, limits: dict[str, int]
+) -> list[Function]:
     configs = repository_configs(root, head)
     groups: dict[str | None, list[str]] = {}
     for path in files:
@@ -271,8 +276,10 @@ def missing_plugin_reason() -> str:
     if PLUGIN_OVERRIDE is not None:
         return f"no fallback @navhur/oxlint-rules plugin: PBP_OXLINT_PLUGIN names {PLUGIN}, which is not a file"
     looked = " or ".join(map(str, PLUGIN_CANDIDATES))
-    return (f"no fallback @navhur/oxlint-rules plugin at {looked} "
-            "(install the package in this skill, or set PBP_OXLINT_PLUGIN to its pbp.mjs)")
+    return (
+        f"no fallback @navhur/oxlint-rules plugin at {looked} "
+        "(install the package in this skill, or set PBP_OXLINT_PLUGIN to its pbp.mjs)"
+    )
 
 
 def select_analyzer(root: Path, config_dir: str, measured: dict) -> tuple[Path | None, str]:
@@ -284,8 +291,15 @@ def select_analyzer(root: Path, config_dir: str, measured: dict) -> tuple[Path |
     return oxlint, ""
 
 
-def measure_group(root: Path, head: str | None, config_path: str | None, group: list[str], tree: Path,
-                  into: Measurement, limits: dict[str, int]) -> list[Function]:
+def measure_group(
+    root: Path,
+    head: str | None,
+    config_path: str | None,
+    group: list[str],
+    tree: Path,
+    into: Measurement,
+    limits: dict[str, int],
+) -> list[Function]:
     config_dir, config, label = group_config(root, head, config_path)
     measured, enforced, specifiers, config_notes = measure_config(config, limits)
     into.notes += [f"{label}: {note}" for note in config_notes]
@@ -297,11 +311,15 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
     use_installed_plugins(enforced, installed)
     config_directory = tree / config_dir
     config_directory.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=config_directory, suffix=".oxlintrc.json", delete=False) as config_file:
+    with tempfile.NamedTemporaryFile(
+        mode="w", dir=config_directory, suffix=".oxlintrc.json", delete=False
+    ) as config_file:
         config_file.write(json.dumps(measured, indent=2))
         temp_config = Path(config_file.name)
-    print(f"Config: {label} -> {len(group)} JS-family file(s); rules: "
-          + ", ".join(sorted(set(measured["rules"]) | {n for o in measured["overrides"] for n in o["rules"]})))
+    print(
+        f"Config: {label} -> {len(group)} JS-family file(s); rules: "
+        + ", ".join(sorted(set(measured["rules"]) | {n for o in measured["overrides"] for n in o["rules"]}))
+    )
     diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in group])
     found = collect(diagnostics, tree)
     enforced_diagnostics = tag_with_oxlint(found, enforced, oxlint, temp_config, tree)
@@ -311,10 +329,11 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
     return [found[key] for key in sorted(found)]
 
 
-def note_unscored(group: list[str], found: dict[tuple[str, int, int], Function], label: str,
-                  notes: list[str]) -> None:
+def note_unscored(group: list[str], found: dict[tuple[str, int, int], Function], label: str, notes: list[str]) -> None:
     scored_paths = {f.path for f in found.values()}
     unscored = [path for path in group if path not in scored_paths]
     if unscored:
-        notes.append(f"{label}: {len(unscored)} file(s) got no scores (outside the config's complexity scope, "
-                     f"e.g. ignored tests, or no functions): {', '.join(unscored)}")
+        notes.append(
+            f"{label}: {len(unscored)} file(s) got no scores (outside the config's complexity scope, "
+            f"e.g. ignored tests, or no functions): {', '.join(unscored)}"
+        )
