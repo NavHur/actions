@@ -36,7 +36,7 @@ Languages and how each is measured:
   or `[lint passes]`, and reports functions the repository's stricter max
   catches. A committed plugin is read from the measured revision, submodules
   at their recorded commits. A .oxlintrc.json that loads jsPlugins from
-  node_modules needs those packages installed first. A committed plugin needs
+  node_modules needs those packages installed first. Any jsPlugins entry needs
   every submodule checked out, even unused ones. Otherwise, or on missing
   entrypoints or plugin load failures, the group is unmeasured and fails
   --check. Other oxlint errors can stop the run.

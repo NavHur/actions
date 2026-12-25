@@ -213,7 +213,7 @@ def configured_plugins(configured: list, names: set[str]) -> tuple[list, list[st
     specifiers = []
     for plugin in plugins:
         specifier = plugin if isinstance(plugin, str) else plugin.get("specifier", "")
-        if specifier and not specifier.startswith("/"):
+        if specifier:
             specifiers.append(specifier)
     return plugins, specifiers
 

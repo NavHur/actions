@@ -246,7 +246,7 @@ class CheckJavaScriptSubmodules(JavaScriptSubmoduleFixture):
             with self.subTest(revisions=revisions):
                 self.assert_submodule_incomplete("submodule packages/rules is not initialized", revisions)
 
-    def test_unavailable_submodule_does_not_affect_a_config_without_committed_plugins(self):
+    def test_unavailable_submodule_does_not_affect_a_config_without_plugins(self):
         self.add_rules_submodule()
         self.git("commit", "-qm", "add submodule")
         (self.repo / ".oxlintrc.json").write_text('{"rules":{"complexity":"warn"}}\n')
@@ -257,16 +257,6 @@ class CheckJavaScriptSubmodules(JavaScriptSubmoduleFixture):
         result = self.check("HEAD^", "HEAD")
         self.assertIn("f: cognitive 3", result.stdout, result.stdout + result.stderr)
         self.assertNotIn("INCOMPLETE", result.stdout)
-
-    def test_unavailable_submodule_does_not_affect_a_config_with_only_installed_plugins(self):
-        self.add_rules_submodule()
-        self.plugin.write_bytes(test_check_js.standalone_plugin())
-        self.git("commit", "-qm", "add submodule")
-        (self.repo / "a.js").write_text("function f(a, b) { if (a) { if (b) return 1; } return 0; }\n")
-        self.git("add", "a.js")
-        self.git("commit", "-qm", "change function")
-        self.git("submodule", "deinit", "-f", "--", "packages/rules")
-        self.assert_recorded_plugin_rejects_change()
 
     def test_missing_recorded_blob_names_its_submodule(self):
         checkout = self.make_nested_plugin_submodule().parent

@@ -182,6 +182,8 @@ def verify_submodules(root: Path, path: Path, entries: list[TreeEntry]) -> None:
 
 
 def verify_superproject_submodules(root: Path, head: str | None) -> None:
+    """Any plugin can reach a submodule's files, an installed one through a link. Without them it may score by
+    other rules, so no plugin runs until every submodule can be read."""
     try:
         entries = recorded_entries(root, head) if head else staged_entries(root)
     except subprocess.CalledProcessError as error:
@@ -190,9 +192,6 @@ def verify_superproject_submodules(root: Path, head: str | None) -> None:
 
 
 def materialize_submodule(root: Path, tree: Path, path: Path, commit: str) -> None:
-    """Write the submodule's recorded files, or fail the group: a plugin can reach any recorded path through
-    imports, symlinks and directory reads, so without them its scores may come from other rules."""
-    verify_submodule_checkout(root / path, path)
     with submodule_git_failures(path, commit):
         materialize_recorded_tree(root, commit, tree, path)
     link_dependency(root, tree, path / "node_modules")
@@ -268,33 +267,12 @@ def verify_recorded_entrypoints(tree: Path, paths: set[str]) -> None:
             raise PluginPathError(f"missing committed plugin entrypoint: {path}")
 
 
-def installed_package(root: Path, config_dir: str, specifier: str) -> PurePosixPath | None:
-    """The node_modules directory a package specifier names, searched where `link_node_modules` links."""
-    name_parts = 2 if specifier.startswith("@") else 1
-    name = PurePosixPath(*PurePosixPath(specifier).parts[:name_parts])
-    for directory in config_ancestors(config_dir):
-        package = directory / "node_modules" / name
-        if os.path.lexists(root / package):
-            return package
-    return None
-
-
-def links_into_repository(root: Path, installed: PurePosixPath) -> bool:
-    """Whether node_modules only links to this plugin, as package managers do for a workspace package."""
-    # realpath, unlike Path.resolve before Python 3.13, does not raise on a symlink loop.
-    target, repository = Path(os.path.realpath(root / installed)), root.resolve()
-    return target.is_relative_to(repository) and "node_modules" not in target.relative_to(repository).parts
-
-
 def materialize_plugin_tree(root: Path, head: str | None, tree: Path, owned: set[str],
-                            installed: list[PurePosixPath], group: list[str]) -> None:
+                            group: list[str]) -> None:
     if head and owned:
         materialize_recorded_tree(root, head, tree.resolve(), Path("."))
         verify_recorded_entrypoints(tree, owned)
         return
-    if owned or any(links_into_repository(root, path) for path in installed):
-        # These plugins load live files, which can come from any submodule.
-        verify_superproject_submodules(root, head)
     plugin_dirs = sorted({str(PurePosixPath(path).parent) for path in owned})
     materialize(root, head, group + plugin_dirs, tree)
 
@@ -308,11 +286,11 @@ def installed_entrypoints(root: Path, head: str | None, paths: set[str]) -> dict
 def prepare_plugins(root: Path, head: str | None, tree: Path, config_dir: str,
                     specifiers: list[str], group: list[str]) -> dict[str, str]:
     paths = {s: os.path.normpath(str(PurePosixPath(config_dir, s))) for s in specifiers if s.startswith(".")}
-    packages = [installed_package(root, config_dir, s) for s in specifiers if not s.startswith(".")]
     try:
         installed = installed_entrypoints(root, head, set(paths.values()))
-        materialize_plugin_tree(root, head, tree, set(paths.values()) - set(installed),
-                                [*installed.values(), *filter(None, packages)], group)
+        if specifiers:
+            verify_superproject_submodules(root, head)
+        materialize_plugin_tree(root, head, tree, set(paths.values()) - set(installed), group)
     except PluginPathError as error:
         raise PluginPathError(f"cannot load a plugin: {error}") from error
     link_node_modules(root, tree, config_dir)

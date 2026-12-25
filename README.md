@@ -34,15 +34,13 @@ older code.
   complex test fixtures, are listed and skipped. Git reads `.gitattributes`
   from the measured commit. Local `.git/info/attributes` can override its
   rules, and `core.attributesFile` can supply defaults for unspecified paths.
-  A `.oxlintrc.json` that loads `jsPlugins` from
-  `node_modules` needs those packages installed before this step (for example
-  `pnpm install --frozen-lockfile`); otherwise its files are reported as not
-  measured and the check fails. A `node_modules` link to a package in the
-  repository loads its checked-out files and needs every submodule too. A
-  committed plugin is read from the measured commit, submodules at their
-  recorded commits. It can import from any of them, so check out every
-  submodule, nested ones included; otherwise that config's files are reported
-  as not measured and the check fails. Use Git 2.40 or later and check out
+  A `.oxlintrc.json` that loads `jsPlugins` from `node_modules` needs those
+  packages installed before this step (for example
+  `pnpm install --frozen-lockfile`). One that loads any `jsPlugins` needs every
+  submodule checked out, nested ones included, because a plugin can load files
+  from any of them. Otherwise that config's files are reported as not measured
+  and the check fails. A committed plugin is read from the measured commit,
+  submodules at their recorded commits. Use Git 2.40 or later and check out
   with `fetch-depth: 0` first.
 
   ```yaml
