@@ -27,7 +27,7 @@ class Repo:
         self.git("config", "user.name", "Test")
 
     def git(self, *args):
-        subprocess.run(["git", *args], cwd=self.path, check=True, capture_output=True)
+        return subprocess.run(["git", *args], cwd=self.path, check=True, text=True, capture_output=True).stdout
 
     def write(self, name, text):
         (self.path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -201,6 +201,17 @@ class FileSizeTest(unittest.TestCase):
         (self.repo.path / "link.py").unlink()
         self.repo.write("link.py", BIG)
         self.assert_new_in_every_mode("link.py")
+
+    def test_an_over_cap_symlink_that_replaces_a_file_is_new(self):
+        self.repo.commit(**{"big.py": lines("old", 30_000)})
+        # A filesystem caps a link's length below this, so the link goes straight into the index.
+        self.repo.write("target", BIG)
+        blob = self.repo.git("hash-object", "-w", "target").strip()
+        self.repo.git("update-index", "--cacheinfo", f"120000,{blob},big.py")
+        expected = f"big.py: {LIMIT_BYTES + 1:,} bytes, new"
+        self.assertIn(expected, self.repo.run("check", "--staged").stdout)
+        self.repo.git("commit", "-q", "-m", "link")
+        self.assertIn(expected, self.repo.run("check", "--base", "HEAD~1").stdout)
 
     def test_a_large_file_that_replaces_a_submodule_is_new(self):
         self.repo.commit(**{"a.py": SMALL})

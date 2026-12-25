@@ -170,9 +170,12 @@ def moves_from_vacated_paths(comparison, root, entries):
     """{new path: source path} for content moved from a path that was deleted or stopped being a file."""
     vacated = {old_path for status, new_mode, old_path, _ in entries
                if status == "D" or (status == "T" and not new_mode.startswith(FILE_MODE_PREFIX))}
+    if not vacated:
+        return {}
     # Only -B pairs a type change with its source. It also re-pairs modified files, so it decides nothing else.
+    # It pairs a type change with itself too, which moves no content.
     return {path: old_path for _, _, old_path, path in diff_entries(comparison, root, "-B", "-M")
-            if old_path in vacated}
+            if old_path in vacated and old_path != path}
 
 
 def diff_entries(comparison, root, *pairing):
