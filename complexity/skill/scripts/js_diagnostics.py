@@ -23,6 +23,8 @@ def report_oxlint_failure(result: subprocess.CompletedProcess, config: Path) -> 
     output = plain_report(result.stdout + result.stderr)
     if "Failed to load JS plugin:" in output:
         raise PluginPathError(output.strip()) from None
+    if "Failed to setup JS plugin options:" in output:
+        raise GroupUnmeasurable(output.strip()) from None
     sys.stderr.write(output)
     sys.exit(f"oxlint did not return JSON (exit {result.returncode}) for config {config}")
 

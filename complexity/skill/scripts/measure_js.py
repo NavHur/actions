@@ -119,7 +119,7 @@ def measure_config(config: dict, limits: dict[str, int]) -> tuple[dict, dict | N
     overrides, lint_overrides = override_configs(config.get("overrides", []), limits, notes)
     names = set(top) | {name for o in overrides for name in o["rules"]}
     repo_plugins, specifiers = configured_plugins(config.get("jsPlugins", []), names)
-    plugins = add_default_rules(top, overrides, notes)
+    plugins = add_default_rules(top, overrides, repo_plugins, notes)
     if "extends" in config:
         notes.append("config uses `extends`; complexity rules defined in extended files were not copied")
     plugins += repo_plugins
@@ -159,7 +159,7 @@ def override_configs(configs: list[dict], limits: dict[str, int], notes: list[st
     return overrides, lint_overrides
 
 
-def add_default_rules(top: dict, overrides: list[dict], notes: list[str]) -> list:
+def add_default_rules(top: dict, overrides: list[dict], repo_plugins: list, notes: list[str]) -> list:
     """Add the complexity rules `top` lacks to it; return the plugin specifiers to load.
 
     Only top-level rules count: an override covers its own files and leaves the rest to the top level.
@@ -171,25 +171,33 @@ def add_default_rules(top: dict, overrides: list[dict], notes: list[str]) -> lis
         return []
     scoped = [(name, value) for o in overrides for name, value in o["rules"].items() if is_cognitive_rule(name)]
     if scoped:
-        extend_scoped_rule(top, overrides, scoped, notes)
+        extend_scoped_rule(top, overrides, scoped, repo_plugins, notes)
         return []
     top["pbp/cognitive-complexity"] = ["warn", {"max": 0}]
     notes.append("config has no cognitive-complexity rule; measured with @navhur/oxlint-rules' pbp plugin (whitepaper v1.7)")
     return [str(PLUGIN)]
 
 
-def extend_scoped_rule(top: dict, overrides: list[dict], scoped: list[tuple[str, object]], notes: list[str]) -> None:
-    """Measure the files outside every override with the first cognitive rule an override sets.
+def extend_scoped_rule(top: dict, overrides: list[dict], scoped: list[tuple[str, object]], repo_plugins: list,
+                       notes: list[str]) -> None:
+    """Measure the files outside every override with the first cognitive rule an override turns on.
 
     Its plugin is loaded already. An override that sets another cognitive rule, or turns one off, keeps its choice.
     """
-    rule = scoped[0][0]
-    no_options = ["warn", 0] if rule.startswith("sonarjs/") else ["warn", {"max": 0}]
+    rule = next((name for name, value in scoped if value != "off"), scoped[0][0])
+    no_options = ["warn", 0] if is_sonarjs_rule(rule, repo_plugins) else ["warn", {"max": 0}]
     top[rule] = next((value for name, value in scoped if name == rule and value != "off"), no_options)
-    for override in overrides:
-        if any(is_cognitive_rule(name) for name in override["rules"]):
-            override["rules"].setdefault(rule, "off")
+    # oxlint applies overrides in order: these go first, so they never cancel one that turns `rule` on.
+    overrides[:0] = [{**override, "rules": {rule: "off"}} for override in overrides
+                     if rule not in override["rules"] and any(map(is_cognitive_rule, override["rules"]))]
     notes.append(f"config sets `{rule}` only in overrides; measured with it in the other files too")
+
+
+def is_sonarjs_rule(rule: str, plugins: list) -> bool:
+    """Whether `rule` is from eslint-plugin-sonarjs, which `jsPlugins` may load under another name."""
+    prefix = rule.split("/")[0]
+    return prefix == "sonarjs" or any(
+        isinstance(p, dict) and p.get("name") == prefix and "sonarjs" in p.get("specifier", "") for p in plugins)
 
 
 def configured_plugins(configured: list, names: set[str]) -> tuple[list, list[str]]:
