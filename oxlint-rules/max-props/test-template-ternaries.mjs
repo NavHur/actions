@@ -171,13 +171,51 @@ function checkExcludeFiles(extension, { oxlint, config, command, options }, jsPl
   assert.equal(result.status, 1)
 }
 
+// A leading `!` inverts an override's files and excludeFiles globs, as in oxlint.
+function checkNegatedGlobs(extension, { oxlint, config, command, options }, jsPlugins, rules) {
+  mkdirSync(join(scratch, 'negated'), { recursive: true })
+  const excluded = join(scratch, `negated-out.${extension}`)
+  const included = join(scratch, 'negated', `in.${extension}`)
+  const files = [excluded, included]
+  const everywhere = `**/*.${extension}`
+  for (const scope of [
+    { files: [`!**/negated-out.${extension}`] },
+    { files: ['!!negated/**'] },
+    { files: [everywhere], excludeFiles: ['!negated/**'] },
+    { files: [everywhere], excludeFiles: [`!!**/negated-out.${extension}`] },
+  ]) {
+    checkScriptOverride(oxlint, config, scope, extension, files, included)
+    for (const path of files) writeFileSync(path, '<p>{a ? () => (b ? 1 : 2) : 3}</p>')
+    writeFileSync(config, JSON.stringify({ jsPlugins, overrides: [{ ...scope, rules }] }))
+    const result = spawnSync(process.execPath, [...command.slice(0, -1), ...files], options)
+    assert.equal(result.stderr.trim(), `${included}:1: ${NESTED_MESSAGE}`, JSON.stringify(scope))
+    assert.equal(result.status, 1)
+  }
+}
+
 function checkDirectoryArgument() {
   const directory = join(scratch, 'components')
   mkdirSync(directory)
-  const command = [join(here, 'template-ternaries.mjs'), directory]
-  const result = spawnSync(process.execPath, command, { cwd: here, encoding: 'utf8' })
-  assert.equal(result.status, 1)
-  assert.match(result.stderr, /components is a directory; pass files/)
+  const link = join(scratch, 'linked-components')
+  symlinkSync(directory, link)
+  const script = join(here, 'template-ternaries.mjs')
+  const run = (args, cwd = here) =>
+    spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8' })
+  for (const path of [directory, link]) {
+    for (const flags of [[], ['--native-lint']]) {
+      const result = run([...flags, path])
+      assert.equal(result.status, 1)
+      assert.ok(result.stderr.includes(`${path} is a directory; pass files`), result.stderr)
+    }
+  }
+  const missing = run([join(scratch, 'no-such-directory')])
+  assert.equal(missing.status, 1)
+  assert.match(missing.stderr, /ENOENT.*no-such-directory/)
+  const repository = join(scratch, 'repository')
+  mkdirSync(join(repository, 'src'), { recursive: true })
+  execFileSync('git', ['init', '--quiet'], { cwd: repository })
+  const tracked = run(['--git-files', 'src'], repository)
+  assert.equal(tracked.status, 0, tracked.stderr)
 }
 
 function checkTemplateTernariesAcrossFunctions(extension) {
@@ -230,6 +268,7 @@ function checkTemplateTernariesAcrossFunctions(extension) {
   const { jsPlugins, rules } = rule({ acrossFunctions: true })
   checkOverrideGlobs(extension, { oxlint, config, command, options }, jsPlugins, rules)
   checkExcludeFiles(extension, { oxlint, config, command, options }, jsPlugins, rules)
+  checkNegatedGlobs(extension, { oxlint, config, command, options }, jsPlugins, rules)
   checkNestedConfig(extension, oxlint, jsPlugins, rules)
   checkNestedConfig(extension, oxlint, jsPlugins, rules, '.oxlintrc.jsonc')
   checkNestedConfig(extension, oxlint, jsPlugins, rules, 'oxlint.config.ts')
