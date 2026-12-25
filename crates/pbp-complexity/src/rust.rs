@@ -16,8 +16,8 @@
 //! - Recursion: a call that resolves to the function itself, counted once per function. A free function's
 //!   name reaches it unless a parameter, `let`, pattern, or block item shadows it, and so does an immutable
 //!   `let` alias of it or a path to it (`self::name`); a method reaches itself through `self.`, `Self::`, or
-//!   its `impl`'s type. Imports and type aliases resolve through the file's modules and blocks. An import
-//!   from outside the file shadows both namespaces.
+//!   its `impl`'s type (in a trait `impl`, only a type the file defines). Imports and type aliases resolve
+//!   through the file's modules and blocks. An import from outside the file shadows both namespaces.
 //! - Names: `name` for a free function, `Type::name` for an `impl` or `trait` method, `<closure>`.
 //!
 //! ceiling: a macro's arguments are scored only when they parse as comma-separated expressions (`vec!`,
@@ -43,14 +43,21 @@ mod scope;
 
 use scope::{Frame, Owner, ScopeId, Table, type_path};
 
-/// Whether `crate::` can name the items of the file at `path`. Below `src`, only `lib.rs`, `main.rs`, and the
-/// programs in `bin` are crate roots; any other file may be one (`build.rs`, `tests/it.rs`, a script).
+/// Whether `crate::` can name the items of the file at `path`. Below its package's `src`, only `lib.rs`,
+/// `main.rs`, and the programs in `bin` are crate roots; any other file may be one (`build.rs`, `tests/it.rs`,
+/// a script). The package is the nearest directory with a `Cargo.toml`; without one, any `src` counts.
 fn may_be_crate_root(path: &Path) -> bool {
-    let Some(source_root) = path.ancestors().skip(1).find(|dir| dir.ends_with("src")) else {
-        return true;
+    let absolute = std::path::absolute(path).expect("a file that was read has an absolute path");
+    let mut directories = absolute.ancestors().skip(1);
+    let below_source = match directories.find(|dir| dir.join("Cargo.toml").is_file()) {
+        Some(package) => absolute.strip_prefix(package.join("src")).ok(),
+        None => (path.ancestors().skip(1))
+            .find(|dir| dir.ends_with("src"))
+            .and_then(|source_root| path.strip_prefix(source_root).ok()),
     };
-    let below = path.strip_prefix(source_root).unwrap_or(path);
-    below.starts_with("bin") || below == Path::new("lib.rs") || below == Path::new("main.rs")
+    below_source.is_none_or(|below| {
+        below.starts_with("bin") || below == Path::new("lib.rs") || below == Path::new("main.rs")
+    })
 }
 
 /// Score the functions of `source`, the text of the file at `path`.
@@ -301,7 +308,10 @@ impl<'ast> Visit<'ast> for Walker {
 
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
         let path = type_path(&node.self_ty);
-        let owner = Owner::new(&self.names, self.scope, path.as_deref(), &node.generics);
+        let mut owner = Owner::new(&self.names, self.scope, path.as_deref(), &node.generics);
+        if node.trait_.is_some() {
+            owner.implement_trait();
+        }
         self.owners.push((type_name(&node.self_ty), owner));
         visit::visit_item_impl(self, node);
         self.owners.pop();

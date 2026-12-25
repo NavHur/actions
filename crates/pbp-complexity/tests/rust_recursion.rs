@@ -2,7 +2,10 @@
 
 mod common;
 
-use common::{analyze, expected, scores};
+use std::process::Command;
+
+use common::{analyze, expected, run, scores, scratch};
+use serde_json::Value;
 
 #[test]
 fn recursion_follows_the_binding_a_call_resolves_to() {
@@ -248,13 +251,13 @@ fn block_module_rename_shadows_file_import() {
 /// The cognitive score of each source's last function, which holds nothing but the calls under test.
 fn assert_last_scores(test: &str, cognitive: u64, sources: &[&str]) {
     for source in sources {
-        let rows = analyze(test, source);
-        assert_eq!(
-            rows.as_array().unwrap().last().unwrap()["cognitive"],
-            cognitive,
-            "{source}"
-        );
+        let report = analyze(test, source);
+        assert_eq!(last_score(&report), Some(cognitive), "{source}");
     }
+}
+
+fn last_score(report: &Value) -> Option<u64> {
+    report.as_array()?.last()?["cognitive"].as_u64()
 }
 
 #[test]
@@ -373,6 +376,47 @@ fn crate_paths_name_the_file_only_when_it_may_be_the_crate_root() {
     ] {
         assert_last_scores(test, cognitive, &[source]);
     }
+}
+
+#[test]
+fn a_src_directory_above_the_package_is_not_its_source_root() {
+    let source = "pub struct A; impl A{fn m(){crate::A::m()}}";
+    for (file, cognitive) in [("tests/it", 1), ("build", 1), ("src/guts", 0)] {
+        let path = scratch(&format!("src/package/{file}"), source);
+        let package = path.ancestors().nth(file.split('/').count()).unwrap();
+        std::fs::write(package.join("Cargo.toml"), "").unwrap();
+        assert_eq!(last_score(&run(&path)), Some(cognitive), "{file}");
+    }
+}
+
+#[test]
+fn a_relative_path_finds_the_package_above_the_working_directory() {
+    let source = "pub struct A; impl A{fn m(){crate::A::m()}}";
+    let path = scratch("src/guts", source);
+    let directory = path.parent().unwrap();
+    std::fs::write(directory.parent().unwrap().join("Cargo.toml"), "").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_pbp-complexity"))
+        .args(["rust", "guts.rs"])
+        .current_dir(directory)
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(last_score(&report["guts.rs"]), Some(0));
+}
+
+#[test]
+fn an_inherent_impl_reaches_itself_through_its_type_wherever_that_is_declared() {
+    assert_last_scores(
+        "foreign_inherent_owner",
+        1,
+        &[
+            "use other::A; impl A{fn m(){A::m()}}",
+            "use crate::types::A; impl A{fn m(){A::m()}}",
+            "use super::*; impl A{fn m(){A::m()}}",
+            "impl other::A{fn m(){other::A::m()}}",
+            "struct A; mod x { use super::*; impl A{fn m(){A::m()}} }",
+        ],
+    );
 }
 
 #[test]

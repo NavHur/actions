@@ -26,7 +26,8 @@ pub enum Root {
     /// Outside the file: another crate, the prelude, or a parent of the file's own module.
     External,
     TypeParameter,
-    /// The self type of an `impl` for a type the file doesn't define, which only `Self` names.
+    /// The self type of a trait `impl` for a type the file doesn't define, or one no path names (`&T`).
+    /// Only `Self` names it.
     ForeignSelf,
 }
 

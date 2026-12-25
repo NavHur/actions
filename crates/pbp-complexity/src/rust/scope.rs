@@ -34,16 +34,28 @@ impl Owner {
             Some(path) => names.resolve(scope, path, Namespace::Types),
             None => None,
         };
-        let def = def.filter(is_defined_here).unwrap_or(Def::Item {
-            root: Root::ForeignSelf,
-            path: Vec::new(),
-        });
+        let def = def.unwrap_or_else(foreign_self);
         Owner { def, parameters }
+    }
+
+    /// In a trait `impl` for a type the file doesn't define, only `Self` names the type: `Type::name` there
+    /// is the type's own method (`str::len`), which the `impl` forwards to. An inherent `impl` needs no such
+    /// care, since `Type::name` is the method itself wherever in the crate the type is declared.
+    pub fn implement_trait(&mut self) {
+        if !is_defined_here(&self.def) {
+            self.def = foreign_self();
+        }
     }
 }
 
-/// Whether the file shows the type's definition. An `impl` for any other type implements a trait, and there
-/// `Type::name` is the type's own method (`str::len`), which the `impl` forwards to.
+fn foreign_self() -> Def {
+    Def::Item {
+        root: Root::ForeignSelf,
+        path: Vec::new(),
+    }
+}
+
+/// Whether the paths show the type as declared in the file.
 fn is_defined_here(def: &Def) -> bool {
     matches!(def, Def::Item { root: Root::Scope(_) | Root::TypeParameter, path } if path.len() == 1)
 }
