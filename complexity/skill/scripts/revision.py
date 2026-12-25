@@ -71,11 +71,27 @@ def run(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
     return subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False)
 
 
+GITLINK_MODE = "160000"  # a submodule's entry, which is a commit and not a file
+SYMLINK_MODE = "120000"
+EXECUTABLE_MODE = "100755"
+
+
+def holds_no_code(raw_entry: str) -> bool:
+    """A submodule, or a file replaced by a symlink: diffing the link would count the target's functions as changed."""
+    # --raw prints ":<old mode> <new mode> <old id> <new id> <status>".
+    _, new_mode, _, _, status = raw_entry.split(" ")
+    return new_mode == GITLINK_MODE or (new_mode == SYMLINK_MODE and status == "T")
+
+
 def changed_paths(root: Path, base: str, head: str | None) -> list[str]:
-    """Every changed or (for the working tree) untracked path outside node_modules, whatever its language."""
-    files = git(root, "diff", "--name-only", "--diff-filter=d", "-z", base, *([head] if head else [])).split("\0")
+    """Every changed or (for the working tree) untracked file outside node_modules, whatever its language."""
+    fields = git(root, "diff", "--raw", "--no-renames", "--diff-filter=d", "-z", base,
+                 *([head] if head else [])).split("\0")
+    # -z prints each entry, then its path.
+    files = [path for entry, path in zip(fields[0::2], fields[1::2]) if not holds_no_code(entry)]
     if head is None:
-        files += git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
+        others = git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
+        files += [path for path in others if not path.endswith("/")]  # a trailing slash is a nested repository
     return sorted({f for f in files if f and "node_modules/" not in f})
 
 
@@ -130,30 +146,35 @@ HUNK = re.compile(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 
 
 def sources(root: Path, base: str, head: str | None) -> dict[str, str | None]:
-    """Each changed path with the base path its content came from (itself unless renamed or copied; None if added)."""
-    fields = git(root, "diff", "-M", "--name-status", "-z", base, *([head] if head else [])).split("\0")
+    """Each changed path with the base path its content came from (itself unless renamed or copied; None if
+    added, or if it replaces a symlink or submodule)."""
+    # No deletions: one still on disk is untracked, and its base entry may be a submodule.
+    fields = git(root, "diff", "-M", "--name-status", "--diff-filter=d", "-z", base,
+                 *([head] if head else [])).split("\0")
     found: dict[str, str | None] = {}
     index = 0
     while index + 1 < len(fields):
         status = fields[index][0]
         width = 2 if status in "RC" else 1
         paths = fields[index + 1:index + 1 + width]
-        found[paths[-1]] = None if status == "A" else paths[0]
+        found[paths[-1]] = None if status in "AT" else paths[0]
         index += 1 + width
     return found
 
 
-DIFF_FLAGS = ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv"]
+# --text: without it a path marked `-diff` or `binary` has no hunks, so no function in it counts as changed.
+DIFF_FLAGS = ["diff", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv"]
 
 
-def hunk_rows(diff: str) -> list[str]:
-    return [row for row in diff.split("\n") if row.startswith("@@")]
+def hunk_rows(diff: bytes) -> list[str]:
+    # Only the ASCII hunk header is read, so a file in another encoding still diffs.
+    return [row.decode(errors="replace") for row in diff.split(b"\n") if row.startswith(b"@@")]
 
 
 def file_hunks(root: Path, base: str, head: str | None, source: str, path: str) -> list[str]:
     """The `@@` rows of the diff between exactly two files: `source` at base and `path` at head or on disk."""
     if head:
-        return hunk_rows(git(root, *DIFF_FLAGS, f"{base}:{source}", f"{head}:{path}"))
+        return hunk_rows(git_bytes(root, *DIFF_FLAGS, f"{base}:{source}", f"{head}:{path}"))
     old = git_bytes(root, "show", f"{base}:{source}")
     with tempfile.TemporaryDirectory(prefix="revision-old-") as tmp:
         before = Path(tmp) / "before"
@@ -163,7 +184,7 @@ def file_hunks(root: Path, base: str, head: str | None, source: str, path: str) 
                                 capture_output=True, check=False)
     if result.returncode not in (0, 1):  # git diff --no-index exits 1 when the files differ
         sys.exit(f"git diff --no-index failed for {path}: {result.stderr.decode().strip()}")
-    return hunk_rows(result.stdout.decode())
+    return hunk_rows(result.stdout)
 
 
 def read_changes(root: Path, base: str, head: str | None, change: FileChanges, path: str, source: str | None) -> None:
@@ -192,13 +213,50 @@ def diff_changes(root: Path, base: str, head: str | None, files: list[str]) -> d
     return changes
 
 
+def tree_entries(root: Path, head: str) -> dict[str, tuple[str, bytes]]:
+    """Each path at head with its mode and object id."""
+    found = {}
+    for record in git_bytes(root, "ls-tree", "-r", "-z", "--full-tree", head).split(b"\0")[:-1]:
+        metadata, path = record.split(b"\t", 1)
+        mode, _, oid = metadata.split()
+        found[os.fsdecode(path)] = (mode.decode(), oid)
+    return found
+
+
+def read_blobs(root: Path, oids: list[bytes]) -> list[bytes]:
+    output = git_bytes(root, "cat-file", "--batch", stdin=b"".join(oid + b"\n" for oid in oids))
+    blobs, start = [], 0
+    for _ in oids:
+        end = output.index(b"\n", start)
+        header = output[start:end].split()
+        if len(header) != 3:  # "<id> missing", with exit status 0
+            sys.exit(f"git cat-file --batch failed: {output[start:end].decode()}")
+        start, size = end + 1, int(header[2])
+        blobs.append(output[start:start + size])
+        start += size + 1
+    return blobs
+
+
+def extract(root: Path, head: str, files: list[str], tree: Path) -> None:
+    """Write the files' committed bytes at head into tree. A checkout or `git archive` would apply attributes
+    (`working-tree-encoding`, `export-ignore`) that can hide a function from the analyzers."""
+    entries = tree_entries(root, head)
+    for path, content in zip(files, read_blobs(root, [entries[path][1] for path in files])):
+        target, mode = tree / path, entries[path][0]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if mode == SYMLINK_MODE:
+            target.symlink_to(os.fsdecode(content))
+            continue
+        target.write_bytes(content)
+        if mode == EXECUTABLE_MODE:
+            target.chmod(0o755)
+
+
 def materialize(root: Path, head: str | None, paths: list[str], tree: Path) -> None:
     if not paths:
         return
     if head:
-        archive = subprocess.run(["git", "-C", str(root), "archive", "--format=tar", head, "--", *paths],
-                                 capture_output=True, check=True)
-        subprocess.run(["tar", "-x", "-C", str(tree)], input=archive.stdout, check=True)
+        extract(root, head, paths, tree)
         return
     for path in paths:
         source, target = root / path, tree / path

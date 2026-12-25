@@ -40,6 +40,8 @@ CATEGORIES = ("correctness", "suspicious", "pedantic", "perf", "style", "restric
 SCORE = re.compile(r"[Cc]omplexity (?:of |from )?(\d+)")
 MAXIMUM = re.compile(r"(?:Maximum allowed is|limit of|to the) (\d+)")
 NAME = re.compile(r"`([^`]*)`")
+# oxlint's diagnostic for a file that is not UTF-8 has no `filename`, only this message.
+UNREADABLE = re.compile(r"^Failed to open file (.+) with error ")
 
 
 def owning_config(path: str, configs: list[str]) -> str | None:
@@ -263,8 +265,10 @@ def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> list[dict]:
     # oxlint names files relative to its working directory, the config's directory, which is
     # not the tree root when the config sits in a subdirectory (apps/web): make them absolute.
     for diagnostic in diagnostics:
-        if diagnostic.get("filename"):
-            diagnostic["filename"] = os.path.normpath(config.parent / diagnostic["filename"])
+        unreadable = UNREADABLE.match(diagnostic.get("message", ""))
+        name = diagnostic.get("filename") or (unreadable and unreadable.group(1))
+        if name:
+            diagnostic["filename"] = os.path.normpath(config.parent / name)
     return diagnostics
 
 
