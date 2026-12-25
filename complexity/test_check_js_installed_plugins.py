@@ -34,8 +34,8 @@ class CheckJavaScriptInstalledPlugins(test_check_js_submodules.JavaScriptSubmodu
         (package / "package.json").write_text(MANIFEST)
         return package
 
-    def assert_needs_submodules(self, specifier: str):
-        """The plugin measures a change, until a submodule it never uses is not checked out."""
+    def configure_plugin(self, specifier: str):
+        """Commit a config that loads `specifier`, then a change it rejects."""
         config = {
             "jsPlugins": [{"name": "pbp", "specifier": specifier}],
             "rules": {"pbp/cognitive-complexity": ["error", {"max": 1}]},
@@ -44,6 +44,10 @@ class CheckJavaScriptInstalledPlugins(test_check_js_submodules.JavaScriptSubmodu
         self.git("add", ".oxlintrc.json")
         self.git("commit", "-qm", "configure plugin")
         self.commit_change()
+
+    def assert_needs_submodules(self, specifier: str):
+        """The plugin measures a change, until a submodule it never uses is not checked out."""
+        self.configure_plugin(specifier)
         self.assert_recorded_plugin_rejects_change()
         self.git("submodule", "deinit", "-f", "--", "packages/rules")
         for revisions in (("HEAD^", "HEAD"), ("HEAD^",)):
@@ -70,6 +74,12 @@ class CheckJavaScriptInstalledPlugins(test_check_js_submodules.JavaScriptSubmodu
     def test_absolute_plugin_path_needs_the_submodules(self):
         self.assert_needs_submodules(str(self.make_workspace_plugin() / "pbp.mjs"))
 
+    def test_absolute_plugin_path_is_read_from_the_measured_commit(self):
+        plugin = self.make_workspace_plugin() / "pbp.mjs"
+        self.configure_plugin(str(plugin))
+        self.replace_with_silent_plugin(plugin)
+        self.assert_recorded_plugin_rejects_change()
+
     def test_package_linked_above_the_config_directory_is_checked_and_linked(self):
         self.link_package(self.make_workspace_plugin(), "a")
         tree = Path(tempfile.mkdtemp(prefix="pbp-plugin-tree-"))
@@ -82,7 +92,11 @@ class CheckJavaScriptInstalledPlugins(test_check_js_submodules.JavaScriptSubmodu
 
     def test_package_from_outside_the_repository_needs_the_submodules(self):
         self.make_workspace_plugin()
-        (self.install_package() / "pbp.mjs").write_bytes(test_check_js.standalone_plugin())
+        package = Path(tempfile.mkdtemp(prefix="pbp-outside-plugin-"))
+        self.addCleanup(shutil.rmtree, package)
+        (package / "package.json").write_text(MANIFEST)
+        (package / "pbp.mjs").write_bytes(test_check_js.standalone_plugin())
+        self.link_package(package)
         self.assert_needs_submodules("@me/plugin/rules")
 
     def test_looped_installed_plugin_is_reported_as_missing(self):

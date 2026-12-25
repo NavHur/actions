@@ -35,15 +35,10 @@ def link_installed_sibling(root: Path, tree: Path, path: Path) -> None:
         link_dependency(root, tree, path)
 
 
-def config_ancestors(config_dir: str) -> tuple[PurePosixPath, ...]:
-    """The config's directory and each one above it up to the repository root, nearest first."""
-    directory = PurePosixPath(config_dir)
-    return (directory, *directory.parents)
-
-
 def link_node_modules(root: Path, tree: Path, config_dir: str) -> None:
     tree = tree.resolve()
-    for directory in config_ancestors(config_dir):
+    directory = PurePosixPath(config_dir)
+    for directory in (directory, *directory.parents):
         link_dependency(root, tree, Path(directory) / "node_modules")
 
 
@@ -192,6 +187,7 @@ def verify_superproject_submodules(root: Path, head: str | None) -> None:
 
 
 def materialize_submodule(root: Path, tree: Path, path: Path, commit: str) -> None:
+    """`prepare_plugins` has already verified every submodule checkout, so none is verified here."""
     with submodule_git_failures(path, commit):
         materialize_recorded_tree(root, commit, tree, path)
     link_dependency(root, tree, path / "node_modules")
@@ -249,16 +245,16 @@ def plugin_installation(root: Path, head: str | None, path: str) -> PurePosixPat
     return None
 
 
-def installed_specifier(plugin: str | dict, installed: dict[str, str]) -> str | dict:
+def replaced_specifier(plugin: str | dict, replacements: dict[str, str]) -> str | dict:
     if isinstance(plugin, str):
-        return installed.get(plugin, plugin)
+        return replacements.get(plugin, plugin)
     specifier = plugin.get("specifier", "")
-    return {**plugin, "specifier": installed[specifier]} if specifier in installed else plugin
+    return {**plugin, "specifier": replacements[specifier]} if specifier in replacements else plugin
 
 
-def use_installed_plugins(config: dict | None, installed: dict[str, str]) -> None:
+def use_plugin_paths(config: dict | None, replacements: dict[str, str]) -> None:
     if config and "jsPlugins" in config:
-        config["jsPlugins"] = [installed_specifier(plugin, installed) for plugin in config["jsPlugins"]]
+        config["jsPlugins"] = [replaced_specifier(plugin, replacements) for plugin in config["jsPlugins"]]
 
 
 def verify_recorded_entrypoints(tree: Path, paths: set[str]) -> None:
@@ -283,9 +279,31 @@ def installed_entrypoints(root: Path, head: str | None, paths: set[str]) -> dict
             if (entry := plugin_installation(root, head, path)) is not None}
 
 
+def path_in_repository(root: Path, specifier: str) -> str | None:
+    """An absolute specifier's path from the repository root, or None for any other specifier."""
+    path = Path(os.path.normpath(specifier))
+    if not path.is_absolute():
+        return None
+    # `root` is resolved and the specifier may not be, as with macOS's /var; links below the root stay unresolved.
+    for ancestor in reversed(path.parents):
+        if ancestor.is_dir() and ancestor.samefile(root):
+            return str(path.relative_to(ancestor))
+    return None
+
+
+def recorded_absolute_paths(root: Path, head: str | None, specifiers: list[str]) -> dict[str, str]:
+    """A recorded run must not load an absolute path's live file when the repository holds it."""
+    if not head:
+        return {}
+    return {s: path for s in specifiers if (path := path_in_repository(root, s))}
+
+
 def prepare_plugins(root: Path, head: str | None, tree: Path, config_dir: str,
                     specifiers: list[str], group: list[str]) -> dict[str, str]:
+    """Return the specifiers oxlint must load from somewhere else, each with that path."""
     paths = {s: os.path.normpath(str(PurePosixPath(config_dir, s))) for s in specifiers if s.startswith(".")}
+    absolute = recorded_absolute_paths(root, head, specifiers)
+    paths |= absolute
     try:
         installed = installed_entrypoints(root, head, set(paths.values()))
         if specifiers:
@@ -298,4 +316,5 @@ def prepare_plugins(root: Path, head: str | None, tree: Path, config_dir: str,
     missing = {str(p) for p in installed.values() if not (root / p).is_file()}
     if missing:
         raise PluginPathError(f"missing installed plugin entrypoints: {', '.join(sorted(missing))} (run the package manager's install)")
-    return {spec: str(root / installed[path]) for spec, path in paths.items() if path in installed}
+    recorded = {spec: str(tree.resolve() / path) for spec, path in absolute.items()}
+    return recorded | {spec: str(root / installed[path]) for spec, path in paths.items() if path in installed}

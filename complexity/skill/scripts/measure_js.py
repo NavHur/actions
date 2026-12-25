@@ -16,7 +16,7 @@ from js_plugin_paths import (
     PluginPathError,
     plain_report,
     prepare_plugins,
-    use_installed_plugins,
+    use_plugin_paths,
 )
 from measured_function import Function, Measurement
 from revision import git, read_file, run
@@ -386,9 +386,9 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
     oxlint, reason = select_analyzer(root, config_dir, measured)
     if oxlint is None:
         raise GroupUnmeasurable(reason)
-    installed = prepare_plugins(root, head, tree, config_dir, specifiers, group)
-    use_installed_plugins(measured, installed)
-    use_installed_plugins(enforced, installed)
+    plugin_paths = prepare_plugins(root, head, tree, config_dir, specifiers, group)
+    use_plugin_paths(measured, plugin_paths)
+    use_plugin_paths(enforced, plugin_paths)
     config_directory = tree / config_dir
     config_directory.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=config_directory, suffix=".oxlintrc.json", delete=False) as config_file:
