@@ -78,7 +78,7 @@ class MeasureConfig(unittest.TestCase):
         self.assertEqual(measured["overrides"][0]["rules"], {"complexity": ["warn", {"max": 0}]})
         self.assertEqual(enforced["rules"], config["rules"])
         self.assertEqual(enforced["jsPlugins"], config["jsPlugins"][1:])
-        self.assertEqual(paths, ["./plugin/index.mjs"])
+        self.assertEqual(paths, ["./plugin/index.mjs", "installed-plugin"])
         self.assertEqual(
             notes,
             [

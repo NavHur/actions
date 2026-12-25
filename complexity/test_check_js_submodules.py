@@ -87,6 +87,21 @@ class JavaScriptSubmoduleFixture(test_check_js.JavaScriptCheckFixture):
         self.git("commit", "-qm", "change function")
         return vendor
 
+    def make_workspace_plugin(self) -> Path:
+        """Commit a plugin package under `packages/` beside a submodule."""
+        self.add_rules_submodule()
+        package = self.repo / "packages/plugin"
+        package.mkdir()
+        (package / "pbp.mjs").write_bytes(test_check_js.standalone_plugin())
+        self.git("add", "packages/plugin")
+        self.git("commit", "-qm", "track workspace plugin")
+        return package
+
+    def commit_change(self):
+        (self.repo / "a.js").write_text("function f(a, b) { if (a) { if (b) return 1; } return 0; }\n")
+        self.git("add", "a.js")
+        self.git("commit", "-qm", "change function")
+
     def assert_working_tree_measures(self):
         result = self.check("HEAD^")
         self.assertIn("f: cognitive 3", result.stdout, result.stdout + result.stderr)
@@ -180,7 +195,9 @@ class CheckJavaScriptSubmodules(JavaScriptSubmoduleFixture):
         self.make_owned_plugin()
         self.assert_working_tree_measures()
         self.git("submodule", "deinit", "-f", "--", "packages/rules/vendor")
-        self.assert_submodule_incomplete("submodule packages/rules/vendor is not initialized", ("HEAD^",))
+        output = self.assert_submodule_incomplete("submodule packages/rules/vendor is not initialized", ("HEAD^",))
+        self.assertIn("cannot load a plugin: ", output)
+        self.assertNotIn("committed plugin", output)
 
     def test_working_tree_run_refuses_an_uninitialized_nested_submodule(self):
         vendor = self.make_owned_plugin()
@@ -194,13 +211,40 @@ class CheckJavaScriptSubmodules(JavaScriptSubmoduleFixture):
         self.commit_fixture(str(vendor), "unrelated history")
         self.assert_submodule_incomplete("submodule packages/rules/vendor at ", ("HEAD^",))
 
-    def test_working_tree_run_without_a_head_commit_reports_incomplete_coverage(self):
+    def test_working_tree_run_without_a_head_commit_reads_the_staged_submodules(self):
         self.make_owned_plugin()
         self.git("symbolic-ref", "HEAD", "refs/heads/unborn")
         result = self.check("EMPTY")
+        self.assertIn("f: cognitive 3", result.stdout, result.stdout + result.stderr)
+        self.git("submodule", "deinit", "-f", "--", "packages/rules/vendor")
+        result = self.check("EMPTY")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("cannot list the submodules recorded at HEAD: fatal:", result.stdout, result.stderr)
-        self.assertIn("INCOMPLETE:", result.stdout)
+        self.assertIn("submodule packages/rules/vendor is not initialized", result.stdout, result.stderr)
+
+    def test_working_tree_run_refuses_a_staged_submodule_that_is_not_checked_out(self):
+        vendor = self.make_owned_plugin()
+        self.git("rm", "-q", "--cached", "packages/rules/vendor")
+        self.git("commit", "-qm", "record no submodule")
+        self.git("add", "packages/rules/vendor")
+        shutil.rmtree(vendor)
+        self.assert_submodule_incomplete("submodule packages/rules/vendor is not initialized", ("HEAD~2",))
+
+    def test_working_tree_run_ignores_a_submodule_staged_for_removal(self):
+        vendor = self.make_owned_plugin()
+        self.git("rm", "-q", "--cached", "packages/rules/vendor")
+        shutil.rmtree(vendor)
+        self.assert_working_tree_measures()
+
+    def test_plugin_linked_from_node_modules_to_the_repository_needs_the_submodules(self):
+        package = self.make_workspace_plugin()
+        self.plugin.parent.rmdir()
+        self.plugin.parent.symlink_to(package)
+        self.commit_change()
+        self.assert_recorded_plugin_rejects_change()
+        self.git("submodule", "deinit", "-f", "--", "packages/rules")
+        for revisions in (("HEAD^", "HEAD"), ("HEAD^",)):
+            with self.subTest(revisions=revisions):
+                self.assert_submodule_incomplete("submodule packages/rules is not initialized", revisions)
 
     def test_unavailable_submodule_does_not_affect_a_config_without_committed_plugins(self):
         self.add_rules_submodule()

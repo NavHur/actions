@@ -35,9 +35,15 @@ def link_installed_sibling(root: Path, tree: Path, path: Path) -> None:
         link_dependency(root, tree, path)
 
 
+def config_ancestors(config_dir: str) -> tuple[PurePosixPath, ...]:
+    """The config's directory and each one above it up to the repository root, nearest first."""
+    directory = PurePosixPath(config_dir)
+    return (directory, *directory.parents)
+
+
 def link_node_modules(root: Path, tree: Path, config_dir: str) -> None:
     tree = tree.resolve()
-    for directory in {".", config_dir}:
+    for directory in config_ancestors(config_dir):
         link_dependency(root, tree, Path(directory) / "node_modules")
 
 
@@ -70,7 +76,7 @@ class PluginPathError(GroupUnmeasurable):
 
 
 def uninitialized_error(path: Path) -> PluginPathError:
-    return PluginPathError(f"submodule {path} is not initialized (a committed plugin can load files from any "
+    return PluginPathError(f"submodule {path} is not initialized (a plugin can load files from any "
                            "submodule: run `git submodule update --init --recursive`)")
 
 
@@ -99,9 +105,18 @@ def parse_tree_entry(record: bytes) -> TreeEntry:
     return TreeEntry(mode, oid, os.fsdecode(path))
 
 
-def recorded_entries(checkout: Path, commit: str) -> list[TreeEntry]:
-    listing = subprocess.run(["git", "-C", str(checkout), "ls-tree", "-rz", commit], capture_output=True, check=True)
+def listed_entries(checkout: Path, *command: str) -> list[TreeEntry]:
+    listing = subprocess.run(["git", "-C", str(checkout), *command], capture_output=True, check=True)
     return [parse_tree_entry(record) for record in listing.stdout.split(b"\0") if record]
+
+
+def recorded_entries(checkout: Path, commit: str) -> list[TreeEntry]:
+    return listed_entries(checkout, "ls-tree", "-rz", commit)
+
+
+def staged_entries(root: Path) -> list[TreeEntry]:
+    """The index's entries, listed in `ls-tree`'s record layout."""
+    return listed_entries(root, "ls-files", "-z", "--format=%(objectmode) %(objecttype) %(objectname)%x09%(path)")
 
 
 def read_blob(entry: TreeEntry, shown: Path, requests: BinaryIO, responses: BinaryIO) -> bytes:
@@ -155,15 +170,23 @@ def submodule_git_failures(path: Path, commit: str) -> Iterator[None]:
         raise PluginPathError(f"submodule {path} at {commit}: {error.stderr.decode(errors='replace').strip()}") from error
 
 
-def verify_recorded_submodules(root: Path, commit: str, path: Path) -> None:
-    """Fail unless every submodule recorded at `commit`, nested ones included, is checked out and has its commit."""
-    for entry in recorded_entries(root / path, commit):
+def verify_submodules(root: Path, path: Path, entries: list[TreeEntry]) -> None:
+    """Fail unless every submodule in `entries`, nested ones included, is checked out and has its commit."""
+    for entry in entries:
         if entry.mode != b"160000":
             continue
         submodule, recorded = path / entry.path, entry.oid.decode()
         verify_submodule_checkout(root / submodule, submodule)
         with submodule_git_failures(submodule, recorded):
-            verify_recorded_submodules(root, recorded, submodule)
+            verify_submodules(root, submodule, recorded_entries(root / submodule, recorded))
+
+
+def verify_superproject_submodules(root: Path, head: str | None) -> None:
+    try:
+        entries = recorded_entries(root, head) if head else staged_entries(root)
+    except subprocess.CalledProcessError as error:
+        raise PluginPathError(f"could not list submodules: {error.stderr.decode(errors='replace').strip()}") from error
+    verify_submodules(root, Path("."), entries)
 
 
 def materialize_submodule(root: Path, tree: Path, path: Path, commit: str) -> None:
@@ -245,32 +268,53 @@ def verify_recorded_entrypoints(tree: Path, paths: set[str]) -> None:
             raise PluginPathError(f"missing committed plugin entrypoint: {path}")
 
 
-def materialize_plugin_tree(root: Path, head: str | None, tree: Path, paths: set[str], installed: set[str],
-                            group: list[str]) -> None:
-    owned = paths - installed
+def installed_package(root: Path, config_dir: str, specifier: str) -> PurePosixPath | None:
+    """The node_modules directory a package specifier names, searched where `link_node_modules` links."""
+    name_parts = 2 if specifier.startswith("@") else 1
+    name = PurePosixPath(*PurePosixPath(specifier).parts[:name_parts])
+    for directory in config_ancestors(config_dir):
+        package = directory / "node_modules" / name
+        if os.path.lexists(root / package):
+            return package
+    return None
+
+
+def links_into_repository(root: Path, installed: PurePosixPath) -> bool:
+    """Whether node_modules only links to this plugin, as package managers do for a workspace package."""
+    # realpath, unlike Path.resolve before Python 3.13, does not raise on a symlink loop.
+    target, repository = Path(os.path.realpath(root / installed)), root.resolve()
+    return target.is_relative_to(repository) and "node_modules" not in target.relative_to(repository).parts
+
+
+def materialize_plugin_tree(root: Path, head: str | None, tree: Path, owned: set[str],
+                            installed: list[PurePosixPath], group: list[str]) -> None:
     if head and owned:
         materialize_recorded_tree(root, head, tree.resolve(), Path("."))
         verify_recorded_entrypoints(tree, owned)
         return
-    if owned:  # A working-tree plugin loads live files, so HEAD says which submodules it may need.
-        try:
-            verify_recorded_submodules(root, "HEAD", Path("."))
-        except subprocess.CalledProcessError as error:
-            reason = error.stderr.decode(errors="replace").strip()
-            raise PluginPathError(f"cannot list the submodules recorded at HEAD: {reason}") from error
+    if owned or any(links_into_repository(root, path) for path in installed):
+        # These plugins load live files, which can come from any submodule.
+        verify_superproject_submodules(root, head)
     plugin_dirs = sorted({str(PurePosixPath(path).parent) for path in owned})
     materialize(root, head, group + plugin_dirs, tree)
 
 
+def installed_entrypoints(root: Path, head: str | None, paths: set[str]) -> dict[str, PurePosixPath]:
+    """The paths that load from node_modules, each with the live path to load."""
+    return {path: entry for path in sorted(paths)
+            if (entry := plugin_installation(root, head, path)) is not None}
+
+
 def prepare_plugins(root: Path, head: str | None, tree: Path, config_dir: str,
-                    plugin_paths: list[str], group: list[str]) -> dict[str, str]:
-    paths = {p: os.path.normpath(str(PurePosixPath(config_dir, p))) for p in plugin_paths}
+                    specifiers: list[str], group: list[str]) -> dict[str, str]:
+    paths = {s: os.path.normpath(str(PurePosixPath(config_dir, s))) for s in specifiers if s.startswith(".")}
+    packages = [installed_package(root, config_dir, s) for s in specifiers if not s.startswith(".")]
     try:
-        installed = {path: entry for path in sorted(set(paths.values()))
-                     if (entry := plugin_installation(root, head, path)) is not None}
-        materialize_plugin_tree(root, head, tree, set(paths.values()), set(installed), group)
+        installed = installed_entrypoints(root, head, set(paths.values()))
+        materialize_plugin_tree(root, head, tree, set(paths.values()) - set(installed),
+                                [*installed.values(), *filter(None, packages)], group)
     except PluginPathError as error:
-        raise PluginPathError(f"invalid committed plugin path: {error}") from error
+        raise PluginPathError(f"cannot load a plugin: {error}") from error
     link_node_modules(root, tree, config_dir)
     # Load installed modules from their live paths; archived symlinks may be dangling in the snapshot.
     missing = {str(p) for p in installed.values() if not (root / p).is_file()}
