@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from complexity.skill.scripts.revision import exempt_files
+from complexity.skill.scripts.revision import exempt_files, extract
 
 MEASURE = Path(__file__).resolve().parent / "skill" / "scripts" / "measure_complexity.py"
 MARKER = "app.py complexity-exempt\n"
@@ -107,7 +107,103 @@ class ExemptFiles(unittest.TestCase):
         self.assertIn("1 changed source files", self.score("HEAD~1"))
         self.assertIn("Exempt by .gitattributes complexity-exempt: app.py", self.score("HEAD"))
 
-    def score(self, revision):
-        command = [sys.executable, str(MEASURE), "EMPTY", revision]
+    def test_attributes_do_not_hide_a_changed_function(self):
+        self.commit("app.py", "def f(a):\n    return 1\n")
+        for attribute in ("export-ignore", "-diff", "binary"):
+            with self.subTest(attribute=attribute):
+                self.commit(".gitattributes", f"app.py {attribute}\n")
+                self.commit("app.py", f"def f(a):\n    return a and '{attribute}'\n")
+                self.assertIn("among 1 changed functions in 1 changed source files", self.score("HEAD", "HEAD~1"))
+        (self.repo / "app.py").write_text("def f(a):\n    return a or 1\n")
+        self.assertIn("among 1 changed functions in 1 changed source files", self.score(base="HEAD"))
+
+    def test_a_changed_file_in_another_encoding_is_listed_as_unparsed(self):
+        self.commit("app.py", "def f():\n    return 1\n")
+        (self.repo / "app.py").write_bytes(b"# caf\xe9\ndef f():\n    return 2\n")
+        self.assertIn("UNPARSED: 1 changed file(s) do not parse (app.py)", self.score(base="HEAD"))
+        self.git("commit", "-qam", "latin-1")
+        self.assertIn("UNPARSED: 1 changed file(s) do not parse (app.py)", self.score("HEAD", "HEAD~1"))
+
+    def test_a_submodule_named_like_a_source_file_is_not_measured(self):
+        module = self.repo / "three.py"
+        module.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=module, check=True)
+        for number in (1, 2):
+            identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
+            command = ["git", *identity, "commit", "-q", "--allow-empty", "-m", str(number)]
+            subprocess.run(command, cwd=module, check=True)
+            self.git("add", "three.py")
+            self.git("commit", "-qm", f"three.py {number}")
+        self.assertIn("No changed source files", self.score("HEAD", "HEAD~1"))
+        self.assertIn("No changed source files", self.score("HEAD"))
+        shutil.rmtree(module)
+        self.git("rm", "-q", "--cached", "three.py")
+        self.commit("three.py", "def f():\n    return 1\n")
+        self.assertIn("among 1 changed functions in 1 changed source files", self.score("HEAD", "HEAD~1"))
+
+    def test_a_working_tree_encoding_does_not_convert_the_measured_commit(self):
+        self.commit("app.py", "def f():\n    return 1\n")
+        self.commit("app.py", "def f():\n    return 2\n")
+        attributes = self.repo / ".gitattributes"
+        attributes.write_text("app.py text working-tree-encoding=UTF-16\n")
+        self.assertIn("among 1 changed functions", self.score("HEAD", "HEAD~1"))
+        self.git("add", ".gitattributes")
+        self.git("commit", "-qm", "encoding")
+        self.assertIn("among 1 changed functions", self.score("HEAD", "HEAD~2"))
+
+    def test_a_missing_object_fails_with_gits_reason(self):
+        self.commit("app.py", "def f():\n    return 1\n")
+        oid = subprocess.run(
+            ["git", "rev-parse", "HEAD:app.py"], cwd=self.repo, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        (self.repo / ".git/objects" / oid[:2] / oid[2:]).unlink()
+        with self.assertRaisesRegex(SystemExit, f"cat-file --batch failed: {oid} missing"):
+            extract(self.repo, "HEAD", ["app.py"], self.repo / "tree")
+
+    def test_extraction_keeps_symlinks_and_executable_modes(self):
+        self.commit("run.py", "x = 1\n")
+        (self.repo / "run.py").chmod(0o755)
+        (self.repo / "link.py").symlink_to("run.py")
+        self.git("add", "run.py", "link.py")
+        self.git("commit", "-qm", "modes")
+        with tempfile.TemporaryDirectory() as tree:
+            extract(self.repo, "HEAD", ["run.py", "link.py"], Path(tree))
+            self.assertTrue(os.access(Path(tree) / "run.py", os.X_OK))
+            self.assertEqual(os.readlink(Path(tree) / "link.py"), "run.py")
+
+    def test_a_file_replaced_by_a_symlink_does_not_count_the_targets_functions(self):
+        self.commit("app.py", "x = 1\n")
+        self.commit("lib.py", "def g():\n    return 1\n")
+        (self.repo / "app.py").unlink()
+        (self.repo / "app.py").symlink_to("lib.py")
+        (self.repo / "lib.py").write_text("def g():\n    return 1\n\n\ndef h():\n    return 2\n")
+        expected = "among 1 changed functions in 1 changed source files"
+        self.assertIn(expected, self.score(base="HEAD"))
+        self.git("commit", "-qam", "link")
+        self.assertIn(expected, self.score("HEAD", "HEAD~1"))
+
+    def test_an_untracked_nested_repository_named_like_a_source_file_is_not_measured(self):
+        self.commit("app.py", "x = 1\n")
+        module = self.repo / "three.py"
+        module.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=module, check=True)
+        (module / "in.py").write_text("def f():\n    return 1\n")
+        self.assertIn("No changed source files", self.score(base="HEAD"))
+
+    def test_a_submodule_replaced_by_an_untracked_file_is_wholly_new(self):
+        identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
+        module = self.repo / "three.py"
+        module.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=module, check=True)
+        subprocess.run(["git", *identity, "commit", "-q", "--allow-empty", "-m", "1"], cwd=module, check=True)
+        self.git("add", "three.py")
+        self.git("commit", "-qm", "submodule")
+        shutil.rmtree(module)
+        self.git("rm", "-q", "--cached", "three.py")
+        module.write_text("def f():\n    return 1\n")
+        self.assertIn("among 1 changed functions in 1 changed source files", self.score(base="HEAD"))
+
+    def score(self, head=None, base="EMPTY"):
+        command = [sys.executable, str(MEASURE), base, *([head] if head else [])]
         result = subprocess.run(command, cwd=self.repo, capture_output=True, text=True, check=True)
         return result.stdout

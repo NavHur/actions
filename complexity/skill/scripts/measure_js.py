@@ -114,7 +114,7 @@ def measure_config(config: dict, limits: dict[str, int]) -> tuple[dict, dict | N
     notes += rule_notes(lint_top, limits, "top-level", "there")
     overrides, lint_overrides = override_configs(config.get("overrides", []), limits, notes)
     names = set(top) | {name for o in overrides for name in o["rules"]}
-    repo_plugins, plugin_paths = configured_plugins(config.get("jsPlugins", []), names)
+    repo_plugins, specifiers = configured_plugins(config.get("jsPlugins", []), names)
     plugins = add_default_rules(top, overrides, has_pbp_plugin(repo_plugins, names), notes)
     if "extends" in config:
         notes.append("config uses `extends`; complexity rules defined in extended files were not copied")
@@ -128,7 +128,7 @@ def measure_config(config: dict, limits: dict[str, int]) -> tuple[dict, dict | N
     if plugins:
         measured["jsPlugins"] = plugins
     enforced = enforced_config(measured, lint_top, lint_overrides, repo_plugins)
-    return measured, enforced, plugin_paths, notes
+    return measured, enforced, specifiers, notes
 
 
 def rule_notes(rules: dict, limits: dict[str, int], label: str, scope: str) -> list[str]:
@@ -186,12 +186,12 @@ def has_pbp_plugin(repo_plugins: list, names: set[str]) -> bool:
 
 def configured_plugins(configured: list, names: set[str]) -> tuple[list, list[str]]:
     plugins = plugins_for_rules(configured, names)
-    plugin_paths = []
+    specifiers = []
     for plugin in plugins:
         specifier = plugin if isinstance(plugin, str) else plugin.get("specifier", "")
-        if specifier.startswith("."):
-            plugin_paths.append(specifier)
-    return plugins, plugin_paths
+        if specifier and not specifier.startswith("/"):
+            specifiers.append(specifier)
+    return plugins, specifiers
 
 
 def plugins_for_rules(configured: list, names: set[str]) -> list:
@@ -279,12 +279,12 @@ def select_analyzer(root: Path, config_dir: str, measured: dict) -> tuple[Path |
 def measure_group(root: Path, head: str | None, config_path: str | None, group: list[str], tree: Path,
                   into: Measurement, limits: dict[str, int]) -> list[Function]:
     config_dir, config, label = group_config(root, head, config_path)
-    measured, enforced, plugin_paths, config_notes = measure_config(config, limits)
+    measured, enforced, specifiers, config_notes = measure_config(config, limits)
     into.notes += [f"{label}: {note}" for note in config_notes]
     oxlint, reason = select_analyzer(root, config_dir, measured)
     if oxlint is None:
         raise GroupUnmeasurable(reason)
-    installed = prepare_plugins(root, head, tree, config_dir, plugin_paths, group)
+    installed = prepare_plugins(root, head, tree, config_dir, specifiers, group)
     use_installed_plugins(measured, installed)
     use_installed_plugins(enforced, installed)
     config_directory = tree / config_dir

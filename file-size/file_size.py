@@ -54,6 +54,8 @@ file may carry an @generated or `Code generated ... DO NOT EDIT.` line at its to
 
 NOT_A_REPOSITORY = "not a git repository"
 NEW_REVISION = "HEAD"
+GITLINK_MODE = "160000"  # a submodule's entry, which is a commit and not a file
+FILE_MODE_PREFIX = "100"  # a regular file's mode, executable or not
 
 
 class GitError(Exception):
@@ -156,18 +158,40 @@ def base_sides(ref, root):
 
 
 def changes(comparison, root):
-    """The added, modified, and renamed files; a submodule pointer is not a file."""
-    raw = git("diff", "--name-status", "-z", "-M", "--diff-filter=AMR", "--ignore-submodules=all",
+    """The added, modified, moved, and type-changed files, without submodules. An added or type-changed (T)
+    file is new unless its content moved from a path that no longer holds a file."""
+    entries = diff_entries(comparison, root, "-M")
+    moved_from = moves_from_vacated_paths(comparison, root, entries)
+    return [Change(path, moved_from.get(path) if status[0] in "AT" else old_path)
+            for status, new_mode, old_path, path in entries if status != "D" and new_mode != GITLINK_MODE]
+
+
+def moves_from_vacated_paths(comparison, root, entries):
+    """{new path: source path} for content moved from a path that was deleted or stopped being a file."""
+    vacated = {old_path for status, new_mode, old_path, _ in entries
+               if status == "D" or (status == "T" and not new_mode.startswith(FILE_MODE_PREFIX))}
+    if not vacated:
+        return {}
+    # Only -B pairs a type change with its source. It also re-pairs modified files, so it decides nothing else.
+    # It pairs a type change with itself too, which moves no content.
+    return {path: old_path for _, _, old_path, path in diff_entries(comparison, root, "-B", "-M")
+            if old_path in vacated and old_path != path}
+
+
+def diff_entries(comparison, root, *pairing):
+    """The raw entries of the comparison's diff, paired into moves as the `pairing` flags say."""
+    raw = git("diff", "--raw", "-z", *pairing, "--diff-filter=ABCDMRT", "--ignore-submodules=dirty",
               *comparison.diff_args, cwd=root, env=comparison.env)
-    fields = iter(decode(raw).split("\0")[:-1])
-    found = []
-    for status in fields:
-        path = next(fields)
-        if status.startswith("R"):
-            found.append(Change(next(fields), path))
-            continue
-        found.append(Change(path, path if status == "M" else None))
-    return found
+    return list(raw_entries(decode(raw)))
+
+
+def raw_entries(raw):
+    """(status, new mode, old path, new path) of each `git diff --raw -z` entry; renames and copies have two paths."""
+    fields = iter(raw.split("\0")[:-1])
+    for entry in fields:  # ":<old mode> <new mode> <old id> <new id> <status>"
+        _, new_mode, _, _, status = entry.split(" ")
+        old_path = next(fields)
+        yield status, new_mode, old_path, next(fields) if status.startswith(("R", "C")) else old_path
 
 
 def skipped_by_name(path):

@@ -45,6 +45,12 @@ jobs:
           node-version: 24
       # file-size plus complexity (cognitive 6, cyclomatic 18 on the functions a change touches), as consumers run it.
       - uses: ./checks
+      # The complexity tests score Python fixtures, so they need the released scorer the complexity action installs.
+      - run: |
+          HOME="$RUNNER_TEMP/scorer" python3 complexity/binaries.py complexity/binaries.json "$RUNNER_TEMP/scorer-backup" --apply
+          echo "PBP_COMPLEXITY=$RUNNER_TEMP/scorer/.local/bin/pbp-complexity" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
       # complexity and checks run the actions in a scratch repository, which needs the token.
       - run: make test
         env:

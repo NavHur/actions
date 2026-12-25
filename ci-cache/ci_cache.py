@@ -124,6 +124,17 @@ def pinned_assets_key(prefix):
     return f"{prefix}-{digest.hexdigest()}"
 
 
+def restore_entry(entry, root):
+    """Copy the entry into root as save stored it, times kept.
+
+    Existing directories outside .godot keep their own mode, which a copytree of the entry would replace.
+    """
+    shutil.copytree(entry / GODOT_DIR, root / GODOT_DIR, symlinks=True, dirs_exist_ok=True)
+    for path in import_files(entry):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(entry / path, root / path)
+
+
 def godot_restore(prefix):
     """Pin the assets, then copy the entry saved under their key over the checkout, times kept.
 
@@ -140,7 +151,7 @@ def godot_restore(prefix):
         if not entry.is_dir():
             set_output("hit", "false")
             return
-        shutil.copytree(entry, Path.cwd(), symlinks=True, dirs_exist_ok=True)
+        restore_entry(entry, Path.cwd())
         os.utime(entry)
     set_output("hit", "true")
 

@@ -137,6 +137,14 @@ class RunParallelTest(unittest.TestCase):
     def test_empty_name(self) -> None:
         self.assertEqual(run("=echo nameless").returncode, 2)
 
+    def test_empty_command(self) -> None:
+        for lane in ("test=", "test=  \t"):
+            with self.subTest(lane=lane):
+                result = run(f"ok=true\n{lane}\n")
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn("lane without a command, expected name=command: test=", result.stdout)
+                self.assertNotIn("::group::", result.stdout)
+
     def test_no_commands(self) -> None:
         self.assertEqual(run("# nothing\n").returncode, 2)
 

@@ -374,3 +374,83 @@ $f = (function () use (&$f) { return $f("abc"); })->__invoke();
         ])
     );
 }
+
+#[test]
+fn property_hooks_are_functions_and_end_their_property() {
+    let source = r#"<?php
+class A {
+    public string $x { get => $this->x ? 1 : 2; }
+    public function after($a) { if ($a) { return 1; } }
+    public array $y = [1, 2] {
+        #[Pure] final get { if ($this->y) { return [1]; } return $this->y; }
+        set(array $value) {
+            if ($value && $this->y) { $this->y = $value; }
+        }
+    }
+    public $z { &get { return $this->x; } }
+    public function last($a) { if ($a) { return 1; } }
+    const F = static function () { return 1; };
+    public function afterClosure($a) { if ($a) { return 1; } }
+}
+interface I {
+    public string $x { get; set; }
+    public function f();
+}
+function nested() {
+    return new class { public int $x { get => 1; } function in($a) { if ($a) {} } };
+}
+"#;
+    assert_eq!(
+        scores(&analyze("property_hooks", source)),
+        expected(&[
+            ("A::$x::get", 3, Some(1), 2),
+            ("A::after", 4, Some(1), 2),
+            ("A::$y::get", 6, Some(1), 2),
+            ("A::$y::set", 7, Some(2), 3),
+            ("A::$z::get", 11, Some(0), 1),
+            ("A::last", 12, Some(1), 2),
+            ("A::afterClosure", 14, Some(1), 2),
+            ("nested", 20, Some(2), 1),
+            ("class@anonymous::$x::get", 21, None, 1),
+            ("class@anonymous::in", 21, None, 2),
+        ])
+    );
+}
+
+#[test]
+fn promoted_parameter_hooks_are_functions() {
+    let source = r#"<?php
+class A {
+    public function __construct(
+        public ?string $x = null { get => $this->x ? 1 : 2; },
+        $f = static function () { return 1; },
+        public int $y = 0 { set { if ($value) { $this->y = $value; } } },
+    ) { if ($f) {} }
+    public function after($a) { if ($a) { return 1; } }
+}
+"#;
+    assert_eq!(
+        scores(&analyze("promoted_hooks", source)),
+        expected(&[
+            ("A::$x::get", 4, Some(1), 2),
+            ("A::$y::set", 6, Some(1), 2),
+            ("A::__construct", 3, Some(1), 2),
+            ("A::after", 8, Some(1), 2),
+        ])
+    );
+}
+
+#[test]
+fn a_hook_ends_at_its_closing_brace() {
+    let report = analyze(
+        "hook_lines",
+        "<?php\nclass A {\n  public int $x {\n    get {\n      return 1;\n    }\n    set =>\n      $value;\n  }\n}\n",
+    );
+    let lines: Vec<_> = report
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hook| (hook["line"].as_u64(), hook["end_line"].as_u64()))
+        .collect();
+    assert_eq!(lines, [(Some(4), Some(6)), (Some(7), Some(8))]);
+}

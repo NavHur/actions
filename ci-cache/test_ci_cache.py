@@ -2,6 +2,7 @@ import fcntl
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -105,6 +106,31 @@ class CiCacheTest(unittest.TestCase):
         second = clone.run("godot-restore", "godot-4.7.1")
         self.assertEqual(second, {"hit": "true", "key": first["key"]})
         self.assertEqual((clone.path / ".godot/imported/hero.ctex").read_text(), "texture")
+
+    def test_restore_keeps_the_checkouts_own_modes(self):
+        self.repo.commit({".gitignore": "*.import\n", "icon.png": "png", "icon.png.import": "[remap]\n"})
+        key = self.repo.run("godot-restore", "godot")["key"]
+        self.repo.godot_dir()
+        self.repo.run("godot-save", key)
+        (self.repo.path / "icon.png.import").unlink()
+        self.repo.path.chmod(0o755)
+        (self.repo.path / "art").chmod(0o777)
+        self.assertEqual(self.repo.run("godot-restore", "godot")["hit"], "true")
+        self.assertEqual(self.repo.path.stat().st_mode & 0o777, 0o755)
+        self.assertEqual((self.repo.path / "art").stat().st_mode & 0o777, 0o777)
+        self.assertEqual((self.repo.path / "icon.png.import").read_text(), "[remap]\n")
+
+    def test_restore_recreates_the_missing_directory_of_an_import_file(self):
+        self.repo.commit({".gitignore": "generated/\n"})
+        generated = self.repo.path / "generated"
+        generated.mkdir()
+        (generated / "tile.png.import").write_text("[remap]\n")
+        key = self.repo.run("godot-restore", "godot")["key"]
+        self.repo.godot_dir()
+        self.repo.run("godot-save", key)
+        shutil.rmtree(generated)
+        self.assertEqual(self.repo.run("godot-restore", "godot")["hit"], "true")
+        self.assertEqual((generated / "tile.png.import").read_text(), "[remap]\n")
 
     def test_a_changed_asset_misses(self):
         self.repo.godot_dir()

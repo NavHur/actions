@@ -19,6 +19,10 @@ while IFS= read -r line || [[ -n $line ]]; do
     echo "::error title=run-parallel::malformed line, expected name=command: $trimmed"
     exit 2
   fi
+  if [[ ${trimmed#*=} != *[![:space:]]* ]]; then
+    echo "::error title=run-parallel::lane without a command, expected name=command: $trimmed"
+    exit 2
+  fi
   names+=("${trimmed%%=*}")
   commands+=("${trimmed#*=}")
 done <<<"${COMMANDS:-}"
