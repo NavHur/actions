@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -187,6 +188,48 @@ class FileSizeTest(unittest.TestCase):
         (self.repo.path / "link").unlink()
         os.symlink(str(self.repo.path), self.repo.path / "link")
         self.assertEqual(self.repo.run("check", "--tracked").returncode, 0)
+
+    def test_a_large_file_that_replaces_a_symlink_is_new(self):
+        self.repo.commit(**{"a.py": SMALL})
+        (self.repo.path / "link.py").symlink_to("a.py")
+        self.repo.commit()
+        (self.repo.path / "link.py").unlink()
+        self.repo.write("link.py", BIG)
+        self.assert_new_in_every_mode("link.py")
+
+    def test_a_large_file_that_replaces_a_submodule_is_new(self):
+        self.repo.commit(**{"a.py": SMALL})
+        self.add_nested_repository("sub")
+        self.repo.commit()
+        self.repo.git("rm", "-q", "--cached", "sub")
+        shutil.rmtree(self.repo.path / "sub")
+        self.repo.write("sub", BIG)
+        self.repo.git("add", "sub")
+        self.assert_new_in_every_mode("sub")
+
+    def test_a_submodule_that_replaces_a_file_is_not_a_file(self):
+        self.repo.commit(**{"lib": BIG})
+        (self.repo.path / "lib").unlink()
+        self.add_nested_repository("lib")
+        self.assertEqual(self.repo.run("check", "--staged").returncode, 0)
+        self.repo.git("commit", "-q", "-m", "submodule")
+        result = self.repo.run("check", "--base", "HEAD~1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def add_nested_repository(self, name):
+        (self.repo.path / name).mkdir()
+        Repo(self.repo.path / name).commit(**{"lib.py": SMALL})
+        self.repo.git("add", name)
+
+    def assert_new_in_every_mode(self, name):
+        expected = f"{name}: {LIMIT_BYTES + 1:,} bytes, new"
+        self.assertIn(expected, self.repo.run("check", "--tracked").stdout)
+        self.repo.git("add", "-A")
+        self.assertIn(expected, self.repo.run("check", "--staged").stdout)
+        self.repo.git("commit", "-q", "-m", "replace")
+        result = self.repo.run("check", "--base", "HEAD~1")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(expected, result.stdout)
 
     def test_unknown_base_is_a_usage_error(self):
         self.repo.commit(**{"a.py": SMALL})
