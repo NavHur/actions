@@ -15,13 +15,16 @@
 //!   cyclomatic is their own.
 //! - Recursion: a call that resolves to the function itself, counted once per function. A free function's
 //!   name reaches it unless a parameter, `let`, pattern, or block item shadows it, and so does an immutable
-//!   `let` alias of it or `self::name` from its module; a method reaches itself through `self.`, `Self::`,
-//!   or its `impl`'s type. Direct imports resolve against same-file items. Unknown block imports shadow both namespaces.
+//!   `let` alias of it or a path to it (`self::name`); a method reaches itself through `self.`, `Self::`, or
+//!   its `impl`'s type (in a trait `impl`, only a type the file defines). Imports and type aliases resolve
+//!   through the file's modules and blocks. An import from outside the file shadows both namespaces.
 //! - Names: `name` for a free function, `Type::name` for an `impl` or `trait` method, `<closure>`.
 //!
 //! ceiling: a macro's arguments are scored only when they parse as comma-separated expressions (`vec!`,
 //! `assert!`, `format!`); `matches!` and other pattern macros are opaque. Parsing each known macro's
 //! grammar is the upgrade.
+
+use std::path::Path;
 
 use proc_macro2::Span;
 use syn::ext::IdentExt;
@@ -38,9 +41,35 @@ use crate::scorer::{Function, Scorer, operator_runs};
 
 mod scope;
 
-use scope::{Frame, Own};
+use scope::{Frame, Owner, ScopeId, Table, type_path};
 
-pub fn analyze(source: &str) -> Result<Vec<Function>, String> {
+/// Whether `crate::` can name the items of the file at `path`. Below its package's `src`, only `lib.rs`,
+/// `main.rs`, and the programs in `bin` are crate roots; any other file may be one (`build.rs`, `tests/it.rs`,
+/// a script). The package is the nearest directory with a `Cargo.toml`; without one, any `src` counts.
+fn may_be_crate_root(path: &Path) -> bool {
+    let spelled = std::path::absolute(path).expect("a file that was read has an absolute path");
+    // Resolve the directory, so a `..` in the spelling cannot hide or fake a `src` ancestor.
+    let parent = spelled.parent().expect("a file has a parent");
+    // A caller may score source for a file that is not on disk, which leaves only the spelling.
+    let directory = parent
+        .canonicalize()
+        .unwrap_or_else(|_| parent.to_path_buf());
+    let absolute = directory.join(spelled.file_name().expect("a file has a name"));
+    let directories = || absolute.ancestors().skip(1);
+    let source_root = match directories().find(|dir| dir.join("Cargo.toml").is_file()) {
+        Some(package) => Some(package.join("src")),
+        None => directories()
+            .find(|dir| dir.ends_with("src"))
+            .map(Path::to_path_buf),
+    };
+    let below_source = source_root.and_then(|root| absolute.strip_prefix(root).ok());
+    below_source.is_none_or(|below| {
+        below.starts_with("bin") || below == Path::new("lib.rs") || below == Path::new("main.rs")
+    })
+}
+
+/// Score the functions of `source`, the text of the file at `path`.
+pub fn analyze(source: &str, path: &Path) -> Result<Vec<Function>, String> {
     let file = syn::parse_file(source).map_err(|error| {
         let start = error.span().start();
         format!(
@@ -50,20 +79,23 @@ pub fn analyze(source: &str) -> Result<Vec<Function>, String> {
         )
     })?;
     let mut walker = Walker {
-        file: scope::FileItems::new(&file.items),
-        ..Walker::default()
+        names: Table::new(&file.items, may_be_crate_root(path)),
+        scope: ScopeId::default(),
+        scorer: Scorer::default(),
+        owners: Vec::new(),
+        frames: Vec::new(),
     };
     walker.visit_file(&file);
     Ok(walker.scorer.functions)
 }
 
-#[derive(Default)]
 struct Walker {
-    file: scope::FileItems,
-    in_block: bool,
+    names: Table,
+    /// The module or block being walked.
+    scope: ScopeId,
     scorer: Scorer,
     /// The `impl` or `trait` whose methods are being walked, innermost last.
-    owners: Vec<(String, Vec<String>)>,
+    owners: Vec<(String, Owner)>,
     /// The functions being walked, innermost last, with the bindings their bodies have opened so far.
     frames: Vec<Frame>,
 }
@@ -129,11 +161,10 @@ fn peel_parens(mut expr: &Expr) -> &Expr {
 }
 
 impl Walker {
-    fn function(&mut self, signature: &Signature, block: &Block, name: String, own: Own) {
+    fn function(&mut self, signature: &Signature, block: &Block, name: String, mut frame: Frame) {
         let first = line(signature.fn_token.span);
         let last = end_line(block.brace_token.span.close());
         self.scorer.function(name, first, last);
-        let mut frame = Frame::new(own, &self.file);
         frame.bind_generics(&signature.generics);
         for input in &signature.inputs {
             if let FnArg::Typed(typed) = input {
@@ -147,14 +178,11 @@ impl Walker {
     }
 
     fn method(&mut self, signature: &Signature, block: &Block) {
-        let short = signature.ident.to_string();
-        let (owner, path) = self.owners.last().cloned().unwrap_or_default();
-        let name = format!("{owner}::{short}");
-        let own = Own::Method {
-            name: signature.ident.unraw().to_string(),
-            path,
-        };
-        self.function(signature, block, name, own);
+        let (owner_name, owner) = self.owners.last().expect("a method is in an impl or trait");
+        let name = format!("{owner_name}::{}", signature.ident);
+        let own_name = signature.ident.unraw().to_string();
+        let frame = Frame::method(&own_name, owner, &self.names, self.scope);
+        self.function(signature, block, name, frame);
     }
 
     /// Run `body` inside a block scope of the innermost function, if any.
@@ -263,7 +291,7 @@ impl Walker {
         let span = node.span();
         self.scorer
             .function("<closure>".to_owned(), line(span), end_line(span));
-        self.frames.push(Frame::new(Own::Closure, &self.file));
+        self.frames.push(Frame::closure(self.scope));
         self.visit_expr(&node.body);
         self.frames.pop();
         self.scorer.end_function();
@@ -272,38 +300,35 @@ impl Walker {
 
 impl<'ast> Visit<'ast> for Walker {
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        let outer = std::mem::take(&mut self.in_block);
-        self.file.module.push(node.ident.unraw().to_string());
+        let name = node.ident.unraw().to_string();
+        let Some(module) = self.names.module(self.scope, &name) else {
+            return; // `mod name;`: its items are in another file.
+        };
+        let outer = std::mem::replace(&mut self.scope, module);
         visit::visit_item_mod(self, node);
-        self.file.module.pop();
-        self.in_block = outer;
+        self.scope = outer;
     }
 
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
-        let name = node.sig.ident.to_string();
-        let in_module = !self.in_block;
-        let own = Own::Function {
-            name: node.sig.ident.unraw().to_string(),
-            in_module,
-        };
-        self.function(&node.sig, &node.block, name, own);
+        let frame = Frame::function(&node.sig.ident.unraw().to_string(), self.scope);
+        self.function(&node.sig, &node.block, node.sig.ident.to_string(), frame);
     }
 
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
-        let path = match &*node.self_ty {
-            Type::Path(p) => self.file.resolve(&scope::segments(&p.path)),
-            _ => Vec::new(),
-        };
-        self.owners.push((type_name(&node.self_ty), path));
+        let path = type_path(&node.self_ty);
+        let mut owner = Owner::new(&self.names, self.scope, path.as_deref(), &node.generics);
+        if node.trait_.is_some() {
+            owner.implement_trait();
+        }
+        self.owners.push((type_name(&node.self_ty), owner));
         visit::visit_item_impl(self, node);
         self.owners.pop();
     }
 
     fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
-        self.owners.push((
-            node.ident.to_string(),
-            self.file.resolve(&[node.ident.unraw().to_string()]),
-        ));
+        let path = [node.ident.unraw().to_string()];
+        let owner = Owner::new(&self.names, self.scope, Some(&path), &node.generics);
+        self.owners.push((node.ident.to_string(), owner));
         visit::visit_item_trait(self, node);
         self.owners.pop();
     }
@@ -348,7 +373,7 @@ impl<'ast> Visit<'ast> for Walker {
         if self
             .frames
             .last()
-            .is_some_and(|frame| frame.calls_itself(&node.func))
+            .is_some_and(|frame| frame.calls_itself(&self.names, &node.func))
         {
             self.scorer.recursive_call();
         }
@@ -360,7 +385,7 @@ impl<'ast> Visit<'ast> for Walker {
         if self
             .frames
             .last()
-            .is_some_and(|frame| frame.method_calls_itself(&node.receiver, &method))
+            .is_some_and(|frame| frame.method_calls_itself(&self.names, &node.receiver, &method))
         {
             self.scorer.recursive_call();
         }
@@ -375,20 +400,20 @@ impl<'ast> Visit<'ast> for Walker {
 
     /// A block's items are in scope across the whole block; each `let` from its statement on.
     fn visit_block(&mut self, node: &'ast Block) {
-        self.scoped(|walker| {
-            if let Some(frame) = walker.frames.last_mut() {
-                frame.bind_items(
-                    &walker.file,
-                    node.stmts.iter().filter_map(|stmt| match stmt {
-                        Stmt::Item(item) => Some(item),
-                        _ => None,
-                    }),
-                );
-            }
-            let outer = std::mem::replace(&mut walker.in_block, true);
-            visit::visit_block(walker, node);
-            walker.in_block = outer;
+        let items = node.stmts.iter().filter_map(|stmt| match stmt {
+            Stmt::Item(item) => Some(item),
+            _ => None,
         });
+        let outer = self.scope;
+        let block = self.names.block(outer, items);
+        self.scope = block.unwrap_or(outer);
+        self.scoped(|walker| {
+            if let Some((frame, block)) = walker.frames.last_mut().zip(block) {
+                frame.bind_items(block);
+            }
+            visit::visit_block(walker, node);
+        });
+        self.scope = outer;
     }
 
     fn visit_local(&mut self, node: &'ast Local) {
@@ -405,7 +430,7 @@ impl<'ast> Visit<'ast> for Walker {
         }
         if let Some(frame) = self.frames.last_mut() {
             let value = init.diverge.is_none().then_some(&*init.expr);
-            frame.bind_let(&node.pat, value);
+            frame.bind_let(&self.names, &node.pat, value);
         }
     }
 

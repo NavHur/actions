@@ -1,35 +1,51 @@
+//! The links a `use` declaration makes: each name it binds, and the path that name stands for.
+
 use syn::UseTree;
 use syn::ext::IdentExt;
 
-pub(super) fn imports(
-    tree: &UseTree,
-    path: &mut Vec<String>,
-    bind: &mut impl FnMut(&[String], String),
-) {
+use super::table::Link;
+
+/// Bind every name a `use` declares. A glob names nothing, so it binds nothing.
+pub(super) fn imports(item: &syn::ItemUse, bind: &mut impl FnMut(String, Link)) {
+    let mut path = Vec::new();
+    if item.leading_colon.is_some() {
+        path.push("::".to_owned());
+    }
+    walk(&item.tree, &mut path, bind);
+}
+
+fn walk(tree: &UseTree, path: &mut Vec<String>, bind: &mut impl FnMut(String, Link)) {
     match tree {
         UseTree::Path(p) => {
             path.push(p.ident.unraw().to_string());
-            imports(&p.tree, path, bind);
+            walk(&p.tree, path, bind);
             path.pop();
         }
         UseTree::Group(g) => {
             for child in &g.items {
-                imports(child, path, bind)
+                walk(child, path, bind);
             }
         }
-        UseTree::Name(n) if n.ident != "self" => bind_leaf(path, &n.ident, &n.ident, bind),
-        UseTree::Rename(r) => bind_leaf(path, &r.ident, &r.rename, bind),
-        _ => {}
+        UseTree::Name(n) => leaf(path, &n.ident, None, bind),
+        UseTree::Rename(r) => leaf(path, &r.ident, Some(&r.rename), bind),
+        UseTree::Glob(_) => {}
     }
 }
 
-fn bind_leaf(
-    path: &mut Vec<String>,
+fn leaf(
+    prefix: &[String],
     id: &syn::Ident,
-    name: &syn::Ident,
-    bind: &mut impl FnMut(&[String], String),
+    rename: Option<&syn::Ident>,
+    bind: &mut impl FnMut(String, Link),
 ) {
-    path.push(id.unraw().to_string());
-    bind(path, name.unraw().to_string());
-    path.pop();
+    // `a::b::{self}` is `a::b` in the type namespace alone.
+    let types_only = id == "self" && !prefix.is_empty();
+    let mut path = prefix.to_vec();
+    if !types_only {
+        path.push(id.unraw().to_string());
+    }
+    let name = rename.map(|name| name.unraw().to_string());
+    if let Some(name) = name.or_else(|| path.last().cloned()) {
+        bind(name, Link { path, types_only });
+    }
 }

@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+Rust names resolve through one table of the file's modules and blocks, so an
+import inside a function follows the same rules as one at the top of the file.
+This fixes the five import cases 0.3.0 listed as known limits
+([#44](https://github.com/NavHur/actions/issues/44)):
+
+- Re-importing a name whose target is outside the file shadows the function.
+- `use m::{self as n};` binds the module.
+- An import that has only a type leaves a function of the same name visible.
+- An import in an inner block can start from an outer block's module alias.
+- A bare re-import finds a `fn` that an enclosing block declares.
+
+The same table changes these Rust scores:
+
+- A call to an `extern` block's function no longer counts when that function
+  has the caller's name.
+- In a trait `impl` for a type the file doesn't define, `Type::name()` no longer
+  counts. It is the type's own method, as in
+  `fn len(&self) { str::len(self) }`. `Self::name()` and `self.name()` still
+  count, and so does `Type::name()` in an inherent `impl`.
+- `crate::` stands for the file only when the file may be a crate root. A file
+  below its package's `src` other than `lib.rs`, `main.rs`, and those in `bin`
+  is not one. The package is the nearest directory with a `Cargo.toml`; without
+  one, any `src` above the file counts.
+- A direct `crate::m::f()` or `super::m::f()` counts, as 0.3.0 said it did, and
+  so does a call through a module-level `type` alias.
+
+Known Rust limits: glob imports are not followed. In an `impl From<A> for B`
+where the file defines `B`, `B::from(x)` counts even when it calls another
+`From` impl.
+
 ## 0.3.0
 
 Recursion is detected by binding instead of by name, as `@navhur/oxlint-rules`
