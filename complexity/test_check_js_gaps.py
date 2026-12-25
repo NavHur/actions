@@ -36,6 +36,10 @@ export default {
   },
 };
 """
+# Accepts only the scoring run's max of 0, so the repository's own options stop its second run.
+ZERO_ONLY_PLUGIN = ENFORCED_ONLY_PLUGIN.replace(
+    "schema: false", 'schema: [{ type: "object", properties: { max: { enum: [0] } } }]'
+)
 SONARJS_STAND_IN = """\
 export default {
   meta: { name: "sonarjs" },
@@ -195,6 +199,18 @@ class CheckJavaScriptGaps(JavaScriptCheckFixture):
         self.assertIn("INCOMPLETE: 1 changed file(s) not measured (a.js)", result.stdout)
         self.assertIn("boom-enforced", result.stdout)
         self.assertNotIn("lint passes", result.stdout)
+        self.assertIn("L1-1 f: cognitive 5", result.stdout)
+
+    def test_scores_survive_when_the_repository_options_are_rejected(self):
+        (self.repo / "plugin.mjs").write_text(ZERO_ONLY_PLUGIN)
+        rules = {"local/cognitive-complexity": ["error", {"max": 3}]}
+        self.configure({"jsPlugins": [{"name": "local", "specifier": "./plugin.mjs"}], "rules": rules})
+        self.git("add", ".")
+        self.git("commit", "-qm", "plugin")
+        (self.repo / "a.js").write_text("function f(a) { return a; }\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("INCOMPLETE: 1 changed file(s) not measured (a.js)", result.stdout)
         self.assertIn("L1-1 f: cognitive 5", result.stdout)
 
     def test_files_without_scores_are_listed_and_pass(self):
