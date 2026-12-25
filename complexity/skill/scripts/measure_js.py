@@ -14,15 +14,12 @@ from typing import NoReturn
 from js_plugin_paths import (
     GroupUnmeasurable,
     PluginPathError,
-    UnavailablePlugins,
-    missing_plugin_import,
     plain_report,
     prepare_plugins,
-    run_plugin_command,
     use_installed_plugins,
 )
 from measured_function import Function, Measurement
-from revision import git, read_file
+from revision import git, read_file, run
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -247,25 +244,22 @@ def find_oxlint(root: Path, config_dir: Path) -> Path | None:
     return own if own.exists() else None
 
 
-def report_oxlint_failure(result: subprocess.CompletedProcess, config: Path, unavailable: UnavailablePlugins) -> NoReturn:
+def report_oxlint_failure(result: subprocess.CompletedProcess, config: Path) -> NoReturn:
     output = plain_report(result.stdout + result.stderr)
-    if reason := missing_plugin_import(output, unavailable.reasons):
-        raise PluginPathError(reason) from None
     if "Failed to load JS plugin:" in output:
         raise PluginPathError(output.strip()) from None
     sys.stderr.write(output)
     sys.exit(f"oxlint did not return JSON (exit {result.returncode}) for config {config}")
 
 
-def run_oxlint(oxlint: Path, config: Path, files: list[Path], unavailable: UnavailablePlugins) -> list[dict]:
+def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> list[dict]:
     # From the materialized tree: oxlint 1.64 panics on files outside its working directory
     # when the config has ignorePatterns.
-    result = run_plugin_command([str(oxlint), "-c", str(config), "--format", "json", *map(str, files)],
-                                config.parent, unavailable)
+    result = run([str(oxlint), "-c", str(config), "--format", "json", *map(str, files)], config.parent)
     try:
         diagnostics = json.loads(result.stdout[result.stdout.find("{"):])["diagnostics"]
     except (json.JSONDecodeError, KeyError):
-        report_oxlint_failure(result, config, unavailable)
+        report_oxlint_failure(result, config)
     # oxlint names files relative to its working directory, the config's directory, which is
     # not the tree root when the config sits in a subdirectory (apps/web): make them absolute.
     for diagnostic in diagnostics:
@@ -392,7 +386,7 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
     oxlint, reason = select_analyzer(root, config_dir, measured)
     if oxlint is None:
         raise GroupUnmeasurable(reason)
-    installed, unavailable = prepare_plugins(root, head, tree, config_dir, plugin_paths, group)
+    installed = prepare_plugins(root, head, tree, config_dir, plugin_paths, group)
     use_installed_plugins(measured, installed)
     use_installed_plugins(enforced, installed)
     config_directory = tree / config_dir
@@ -402,9 +396,9 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
         temp_config = Path(config_file.name)
     print(f"Config: {label} -> {len(group)} JS-family file(s); rules: "
           + ", ".join(sorted(set(measured["rules"]) | {n for o in measured["overrides"] for n in o["rules"]})))
-    diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in group], unavailable)
+    diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in group])
     found = collect(diagnostics, tree)
-    tag_with_oxlint(found, enforced, oxlint, temp_config, tree, unavailable)
+    tag_with_oxlint(found, enforced, oxlint, temp_config, tree)
     note_parse_failures(diagnostics, tree, label, into)
     note_unscored(group, found, label, into.notes)
     # oxlint lints files on parallel threads, so its diagnostics arrive in no fixed order: return source order.
@@ -412,14 +406,14 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
 
 
 def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict | None, oxlint: Path,
-                    temp_config: Path, tree: Path, unavailable: UnavailablePlugins) -> None:
+                    temp_config: Path, tree: Path) -> None:
     for function in found.values():
         function.lint = None
     if enforced is None:
         return
     temp_config.write_text(json.dumps(enforced, indent=2))
     scored = sorted({f.path for f in found.values()})
-    real = collect(run_oxlint(oxlint, temp_config, [tree / p for p in scored], unavailable), tree) if scored else {}
+    real = collect(run_oxlint(oxlint, temp_config, [tree / p for p in scored]), tree) if scored else {}
     for key, function in found.items():
         function.lint = real[key].lint if key in real else {}
 
