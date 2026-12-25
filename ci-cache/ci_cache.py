@@ -124,6 +124,15 @@ def pinned_assets_key(prefix):
     return f"{prefix}-{digest.hexdigest()}"
 
 
+def copy_contents(source, target):
+    """Copy what source holds into target, times kept; target keeps its own mode, which copytree would replace."""
+    for child in source.iterdir():
+        if child.is_dir():
+            shutil.copytree(child, target / child.name, symlinks=True, dirs_exist_ok=True)
+        else:
+            shutil.copy2(child, target / child.name)
+
+
 def godot_restore(prefix):
     """Pin the assets, then copy the entry saved under their key over the checkout, times kept.
 
@@ -140,7 +149,7 @@ def godot_restore(prefix):
         if not entry.is_dir():
             set_output("hit", "false")
             return
-        shutil.copytree(entry, Path.cwd(), symlinks=True, dirs_exist_ok=True)
+        copy_contents(entry, Path.cwd())
         os.utime(entry)
     set_output("hit", "true")
 

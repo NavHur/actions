@@ -106,6 +106,18 @@ class CiCacheTest(unittest.TestCase):
         self.assertEqual(second, {"hit": "true", "key": first["key"]})
         self.assertEqual((clone.path / ".godot/imported/hero.ctex").read_text(), "texture")
 
+    def test_restore_keeps_the_checkouts_own_mode(self):
+        self.repo.commit({"icon.png": "png", "icon.png.import": "[remap]\n"})
+        key = self.repo.run("godot-restore", "godot")["key"]
+        self.repo.godot_dir()
+        self.repo.run("godot-save", key)
+        (self.repo.path / "icon.png.import").unlink()
+        self.repo.git("checkout", "icon.png.import")
+        self.repo.path.chmod(0o755)
+        self.assertEqual(self.repo.run("godot-restore", "godot")["hit"], "true")
+        self.assertEqual(self.repo.path.stat().st_mode & 0o777, 0o755)
+        self.assertEqual((self.repo.path / "icon.png.import").read_text(), "[remap]\n")
+
     def test_a_changed_asset_misses(self):
         self.repo.godot_dir()
         key = self.repo.run("godot-restore", "godot-4.7.1")["key"]
