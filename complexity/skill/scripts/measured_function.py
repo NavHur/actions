@@ -1,9 +1,11 @@
-"""One function's complexity scores and the limits they are held to."""
+"""Functions' complexity scores, the limits they are held to, and each changed file's one outcome."""
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from enum import Enum
 
 DEFAULT_LIMITS = {"cognitive": 8, "cyclomatic": 16}
 # NavHur-owned repositories get 6/18; every other owner (DCA work repos, PedroNavHur, the t3code fork) keeps 8/16.
@@ -66,13 +68,95 @@ class Function:
         return " [lint: warning]" if severities else " [lint passes]"
 
 
+class Outcome(Enum):
+    """What the check concluded about one changed file; GLOSSARY.md in NavHur/actions defines each."""
+    SCORED = "scored"
+    UNSCORED = "unscored"
+    UNPARSED = "unparsed"
+    UNMEASURED = "unmeasured"
+
+
+@dataclass(frozen=True)
+class FileOutcome:
+    path: str
+    outcome: Outcome
+    # Why an unparsed or unmeasured file is one. Files that share a reason share a coverage note.
+    reason: str = ""
+
+
+def read_outcomes(paths: Iterable[str], functions: Iterable[Function]) -> list[FileOutcome]:
+    """The outcomes of files read without problems: scored where one of `functions` is, else unscored."""
+    scored = {function.path for function in functions}
+    return [FileOutcome(path, Outcome.SCORED if path in scored else Outcome.UNSCORED) for path in paths]
+
+
+def unmeasured_outcomes(paths: Iterable[str], reason: str) -> list[FileOutcome]:
+    return [FileOutcome(path, Outcome.UNMEASURED, reason) for path in paths]
+
+
+@dataclass
+class Analysis:
+    """An analyzer's answer about the files it was given: one outcome each, and the functions it scored."""
+    outcomes: list[FileOutcome]
+    functions: list[Function] = field(default_factory=list)
+
+
 @dataclass
 class Measurement:
-    """The changed source files of a range and the functions measured in them."""
+    """The changed source files of a range, the outcome of each, and the functions measured in them."""
     by_language: dict[str, list[str]]
     functions: list[Function] = field(default_factory=list)
     changed: list[Function] = field(default_factory=list)
-    unmeasured: list[str] = field(default_factory=list)
-    unparsed: list[str] = field(default_factory=list)
-    notes: list[str] = field(default_factory=list)
+    outcomes: list[FileOutcome] = field(default_factory=list)
+    # Coverage notes about configuration and limits rather than one file's outcome.
+    config_notes: list[str] = field(default_factory=list)
     analyzers: list[str] = field(default_factory=list)
+
+    def add(self, files: list[str], analysis: Analysis) -> None:
+        """Record an analyzer's answer about `files`; a file it says nothing about is unmeasured."""
+        answered = Counter(outcome.path for outcome in analysis.outcomes)
+        given = set(files)
+        invalid = sorted(path for path, count in answered.items() if count > 1 or path not in given)
+        if invalid:
+            raise ValueError(f"an analyzer must give each of its files one outcome: {', '.join(invalid)}")
+        missing = [path for path in files if path not in answered]
+        self.outcomes += analysis.outcomes
+        self.outcomes += unmeasured_outcomes(missing, f"the analyzer's answer left out {', '.join(missing)}")
+        self.functions += analysis.functions
+
+    def paths(self, outcome: Outcome) -> list[str]:
+        return sorted(o.path for o in self.outcomes if o.outcome is outcome)
+
+    # NavHur/fleet's loop_audit.py reads these three, and finds reasons by the words "not measured" and
+    # "does not parse" in the notes.
+    @property
+    def unmeasured(self) -> list[str]:
+        return self.paths(Outcome.UNMEASURED)
+
+    @property
+    def unparsed(self) -> list[str]:
+        return self.paths(Outcome.UNPARSED)
+
+    @property
+    def notes(self) -> list[str]:
+        """Every coverage note: the configuration's, then one per reason a file was not scored."""
+        reasons = Counter((o.outcome, o.reason) for o in self.outcomes if o.reason)
+        return self.config_notes + [
+            f"{reason}; {count} file(s) not measured" if outcome is Outcome.UNMEASURED else f"{reason}; not measured"
+            for (outcome, reason), count in reasons.items()]
+
+    def outcome_lines(self) -> list[str]:
+        """The report's line for each outcome that is not a score, naming its files."""
+        endings = {
+            Outcome.UNMEASURED: ("INCOMPLETE", "not measured", "see the coverage notes."),
+            Outcome.UNPARSED: ("UNPARSED", "do not parse", "the repository's own compiler or linter owns syntax, "
+                               "so --check does not fail them."),
+            Outcome.UNSCORED: ("UNSCORED", "got no scores", "they hold no functions, or the repository's config "
+                               "turns the complexity rules off there, so --check does not fail them."),
+        }
+        return [f"{label}: {len(paths)} changed file(s) {what} ({', '.join(paths)}); {ending}"
+                for outcome, (label, what, ending) in endings.items() if (paths := self.paths(outcome))]
+
+    def fails(self) -> bool:
+        """Whether --check fails: a changed function is over a limit, or a file is unmeasured."""
+        return bool(self.unmeasured) or any(function.over() for function in self.changed)

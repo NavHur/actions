@@ -195,6 +195,15 @@ class CheckJavaScriptGaps(JavaScriptCheckFixture):
         self.assertIn("INCOMPLETE: 1 changed file(s) not measured (a.js)", result.stdout)
         self.assertIn("boom-enforced", result.stdout)
         self.assertNotIn("lint passes", result.stdout)
+        self.assertIn("L1-1 f: cognitive 5", result.stdout)
+
+    def test_files_without_scores_are_listed_and_pass(self):
+        self.configure({"overrides": [{"files": ["*.test.js"], "rules": {"complexity": "off"}}]})
+        (self.repo / "constants.js").write_text("export const LIMIT = 6;\n")
+        (self.repo / "constants.py").write_text("LIMIT = 6\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("UNSCORED: 2 changed file(s) got no scores (constants.js, constants.py);", result.stdout)
 
     def test_a_crashing_rule_leaves_its_file_unmeasured(self):
         (self.repo / "plugin.mjs").write_text(CRASHING_PLUGIN)

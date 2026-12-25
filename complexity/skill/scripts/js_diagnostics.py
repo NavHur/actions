@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from js_plugin_paths import GroupUnmeasurable, PluginPathError, plain_report
-from measured_function import Function, Measurement
+from measured_function import FileOutcome, Function, Outcome, unmeasured_outcomes
 from revision import run
 
 SCORE = re.compile(r"[Cc]omplexity (?:of |from )?(\d+)")
@@ -95,17 +95,19 @@ def codeless_errors(diagnostics: list[dict]) -> list[dict]:
     return [d for d in diagnostics if d.get("severity") == "error" and not d.get("code")]
 
 
-def note_parse_failures(diagnostics: list[dict], tree: Path, label: str, into: Measurement) -> None:
-    # Every path resolves before `into` changes: failed_path can give up on the whole group.
-    failures = {(failed_path(d, tree), d["message"]) for d in codeless_errors(diagnostics)}
-    crashes = sorted(f for f in failures if f[1].startswith("Error running JS plugin"))
-    crashed = {path for path, _ in crashes}
-    into.notes += [f"{label}: a lint rule crashed on {path}; not measured: {message}" for path, message in crashes]
-    into.unmeasured += sorted(crashed)
-    unparsed = sorted({path for path, _ in failures} - crashed)
-    if unparsed:
-        into.notes.append(f"{label}: oxlint could not parse {', '.join(unparsed)}; not measured")
-        into.unparsed += unparsed
+def failures(diagnostics: list[dict], tree: Path) -> dict[str, list[str]]:
+    """The messages of each file's codeless errors, by path."""
+    by_path: dict[str, set[str]] = {}
+    for diagnostic in codeless_errors(diagnostics):
+        by_path.setdefault(failed_path(diagnostic, tree), set()).add(diagnostic["message"])
+    return {path: sorted(messages) for path, messages in sorted(by_path.items())}
+
+
+def scoring_failure(path: str, messages: list[str], label: str) -> FileOutcome:
+    crashes = [message for message in messages if message.startswith("Error running JS plugin")]
+    if crashes:
+        return FileOutcome(path, Outcome.UNMEASURED, f"{label}: a lint rule crashed on {path}: {'; '.join(crashes)}")
+    return FileOutcome(path, Outcome.UNPARSED, f"{label}: oxlint could not parse {path}")
 
 
 def failed_path(diagnostic: dict, tree: Path) -> str:
@@ -119,19 +121,26 @@ def failed_path(diagnostic: dict, tree: Path) -> str:
 
 
 def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict | None, oxlint: Path,
-                    temp_config: Path, tree: Path) -> list[dict]:
-    """Tag each function with the repository's own verdict; return that pass's diagnostics."""
+                    temp_config: Path, tree: Path, label: str) -> list[FileOutcome]:
+    """Tag each function with the repository's own verdict; return the outcomes of files it could not be asked about.
+
+    Their functions keep the scores they have, but a stricter repository limit on them is unknown.
+    """
     for function in found.values():
         function.lint = None
     scored = sorted({f.path for f in found.values()})
     if enforced is None or not scored:
         return []
     temp_config.write_text(json.dumps(enforced, indent=2))
-    diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in scored])
-    real = collect(diagnostics, tree)
-    failed = {failed_path(d, tree) for d in codeless_errors(diagnostics)}
-    apply_verdicts(found, real, failed)
-    return diagnostics
+    try:
+        diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in scored])
+        failed = failures(diagnostics, tree)
+    except GroupUnmeasurable as error:
+        return unmeasured_outcomes(scored, f"{label}: the repository's own lint failed after scoring: {error}")
+    apply_verdicts(found, collect(diagnostics, tree), set(failed))
+    return [FileOutcome(path, Outcome.UNMEASURED,
+                        f"{label}: the repository's own lint failed on {path} after scoring: {'; '.join(messages)}")
+            for path, messages in failed.items()]
 
 
 def apply_verdicts(found: dict[tuple[str, int, int], Function], real: dict, failed: set[str]) -> None:
