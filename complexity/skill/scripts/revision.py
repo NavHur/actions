@@ -71,9 +71,15 @@ def run(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
     return subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False)
 
 
+GITLINK_MODE = "160000"  # a submodule's entry, which is a commit and not a file
+
+
 def changed_paths(root: Path, base: str, head: str | None) -> list[str]:
-    """Every changed or (for the working tree) untracked path outside node_modules, whatever its language."""
-    files = git(root, "diff", "--name-only", "--diff-filter=d", "-z", base, *([head] if head else [])).split("\0")
+    """Every changed or (for the working tree) untracked file outside node_modules, whatever its language."""
+    fields = git(root, "diff", "--raw", "--no-renames", "--diff-filter=d", "-z", base,
+                 *([head] if head else [])).split("\0")
+    # -z prints ":<old mode> <new mode> <old id> <new id> <status>", then the path.
+    files = [path for entry, path in zip(fields[0::2], fields[1::2]) if entry.split(" ")[1] != GITLINK_MODE]
     if head is None:
         files += git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
     return sorted({f for f in files if f and "node_modules/" not in f})
@@ -130,7 +136,8 @@ HUNK = re.compile(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 
 
 def sources(root: Path, base: str, head: str | None) -> dict[str, str | None]:
-    """Each changed path with the base path its content came from (itself unless renamed or copied; None if added)."""
+    """Each changed path with the base path its content came from (itself unless renamed or copied; None if
+    added, or if it replaces a symlink or submodule)."""
     fields = git(root, "diff", "-M", "--name-status", "-z", base, *([head] if head else [])).split("\0")
     found: dict[str, str | None] = {}
     index = 0
@@ -138,22 +145,24 @@ def sources(root: Path, base: str, head: str | None) -> dict[str, str | None]:
         status = fields[index][0]
         width = 2 if status in "RC" else 1
         paths = fields[index + 1:index + 1 + width]
-        found[paths[-1]] = None if status == "A" else paths[0]
+        found[paths[-1]] = None if status in "AT" else paths[0]
         index += 1 + width
     return found
 
 
-DIFF_FLAGS = ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv"]
+# --text: without it a path marked `-diff` or `binary` has no hunks, so no function in it counts as changed.
+DIFF_FLAGS = ["diff", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv"]
 
 
-def hunk_rows(diff: str) -> list[str]:
-    return [row for row in diff.split("\n") if row.startswith("@@")]
+def hunk_rows(diff: bytes) -> list[str]:
+    # Only the ASCII hunk header is read, so a file in another encoding still diffs.
+    return [row.decode(errors="replace") for row in diff.split(b"\n") if row.startswith(b"@@")]
 
 
 def file_hunks(root: Path, base: str, head: str | None, source: str, path: str) -> list[str]:
     """The `@@` rows of the diff between exactly two files: `source` at base and `path` at head or on disk."""
     if head:
-        return hunk_rows(git(root, *DIFF_FLAGS, f"{base}:{source}", f"{head}:{path}"))
+        return hunk_rows(git_bytes(root, *DIFF_FLAGS, f"{base}:{source}", f"{head}:{path}"))
     old = git_bytes(root, "show", f"{base}:{source}")
     with tempfile.TemporaryDirectory(prefix="revision-old-") as tmp:
         before = Path(tmp) / "before"
@@ -163,7 +172,7 @@ def file_hunks(root: Path, base: str, head: str | None, source: str, path: str) 
                                 capture_output=True, check=False)
     if result.returncode not in (0, 1):  # git diff --no-index exits 1 when the files differ
         sys.exit(f"git diff --no-index failed for {path}: {result.stderr.decode().strip()}")
-    return hunk_rows(result.stdout.decode())
+    return hunk_rows(result.stdout)
 
 
 def read_changes(root: Path, base: str, head: str | None, change: FileChanges, path: str, source: str | None) -> None:
@@ -192,13 +201,21 @@ def diff_changes(root: Path, base: str, head: str | None, files: list[str]) -> d
     return changes
 
 
+def extract(root: Path, head: str, files: list[str], tree: Path) -> None:
+    """Write files at head into tree through a scratch index: `git archive` leaves out `export-ignore` paths."""
+    with tempfile.TemporaryDirectory(prefix="revision-index-") as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        subprocess.run(["git", "-C", str(root), "read-tree", head], env=env, capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(root), "checkout-index", "--force", "--ignore-skip-worktree-bits",
+                        f"--prefix={tree.resolve()}/", "-z", "--stdin"],
+                       input=b"".join(os.fsencode(f) + b"\0" for f in files), env=env, capture_output=True, check=True)
+
+
 def materialize(root: Path, head: str | None, paths: list[str], tree: Path) -> None:
     if not paths:
         return
     if head:
-        archive = subprocess.run(["git", "-C", str(root), "archive", "--format=tar", head, "--", *paths],
-                                 capture_output=True, check=True)
-        subprocess.run(["tar", "-x", "-C", str(tree)], input=archive.stdout, check=True)
+        extract(root, head, paths, tree)
         return
     for path in paths:
         source, target = root / path, tree / path

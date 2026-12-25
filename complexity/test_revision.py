@@ -107,7 +107,41 @@ class ExemptFiles(unittest.TestCase):
         self.assertIn("1 changed source files", self.score("HEAD~1"))
         self.assertIn("Exempt by .gitattributes complexity-exempt: app.py", self.score("HEAD"))
 
-    def score(self, revision):
-        command = [sys.executable, str(MEASURE), "EMPTY", revision]
+    def test_attributes_do_not_hide_a_changed_function(self):
+        self.commit("app.py", "def f(a):\n    return 1\n")
+        for attribute in ("export-ignore", "-diff", "binary"):
+            with self.subTest(attribute=attribute):
+                self.commit(".gitattributes", f"app.py {attribute}\n")
+                self.commit("app.py", f"def f(a):\n    return a and '{attribute}'\n")
+                self.assertIn("among 1 changed functions in 1 changed source files", self.score("HEAD", "HEAD~1"))
+        (self.repo / "app.py").write_text("def f(a):\n    return a or 1\n")
+        self.assertIn("among 1 changed functions in 1 changed source files", self.score(base="HEAD"))
+
+    def test_a_changed_file_in_another_encoding_is_listed_as_unparsed(self):
+        self.commit("app.py", "def f():\n    return 1\n")
+        (self.repo / "app.py").write_bytes(b"# caf\xe9\ndef f():\n    return 2\n")
+        self.assertIn("UNPARSED: 1 changed file(s) do not parse (app.py)", self.score(base="HEAD"))
+        self.git("commit", "-qam", "latin-1")
+        self.assertIn("UNPARSED: 1 changed file(s) do not parse (app.py)", self.score("HEAD", "HEAD~1"))
+
+    def test_a_submodule_named_like_a_source_file_is_not_measured(self):
+        module = self.repo / "three.py"
+        module.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=module, check=True)
+        for number in (1, 2):
+            identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
+            command = ["git", *identity, "commit", "-q", "--allow-empty", "-m", str(number)]
+            subprocess.run(command, cwd=module, check=True)
+            self.git("add", "three.py")
+            self.git("commit", "-qm", f"three.py {number}")
+        self.assertIn("No changed source files", self.score("HEAD", "HEAD~1"))
+        self.assertIn("No changed source files", self.score("HEAD"))
+        shutil.rmtree(module)
+        self.git("rm", "-q", "--cached", "three.py")
+        self.commit("three.py", "def f():\n    return 1\n")
+        self.assertIn("among 1 changed functions in 1 changed source files", self.score("HEAD", "HEAD~1"))
+
+    def score(self, head=None, base="EMPTY"):
+        command = [sys.executable, str(MEASURE), base, *([head] if head else [])]
         result = subprocess.run(command, cwd=self.repo, capture_output=True, text=True, check=True)
         return result.stdout
