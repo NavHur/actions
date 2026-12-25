@@ -20,6 +20,7 @@ from js_skill import SCRIPTS, installed_skill
 
 sys.path.insert(0, str(SCRIPTS))
 
+import js_diagnostics
 import measure_js
 from js_plugin_paths import link_node_modules
 
@@ -52,7 +53,12 @@ class MeasureConfig(unittest.TestCase):
         }
         measured, enforced, _, notes = measure_js.measure_config(config, {"cognitive": 6, "cyclomatic": 18})
         assert enforced is not None
-        self.assertEqual(measured["overrides"][0]["rules"], {"sonarjs/cognitive-complexity": ["warn", 0]})
+        self.assertEqual(
+            measured["overrides"][0]["rules"],
+            {"sonarjs/cognitive-complexity": ["warn", 0]},
+        )
+        self.assertEqual(measured["rules"]["sonarjs/cognitive-complexity"], ["warn", 0])
+        self.assertEqual(measured["jsPlugins"], ["eslint-plugin-sonarjs"])
         self.assertEqual(enforced["overrides"][0]["rules"], {"sonarjs/cognitive-complexity": ["error", 15]})
         self.assertIn(
             "override ['src/**'] `sonarjs/cognitive-complexity` max 15 > 6; "
@@ -74,7 +80,13 @@ class MeasureConfig(unittest.TestCase):
         }
         measured, enforced, paths, notes = measure_js.measure_config(config, {"cognitive": 6, "cyclomatic": 18})
         assert enforced is not None
-        self.assertEqual(measured["rules"], {"local/cognitive-complexity": ["warn", {"max": 0}]})
+        self.assertEqual(
+            measured["rules"],
+            {
+                "local/cognitive-complexity": ["warn", {"max": 0}],
+                "complexity": ["warn", {"max": 0, "variant": "classic"}],
+            },
+        )
         self.assertEqual(measured["overrides"][0]["rules"], {"complexity": ["warn", {"max": 0}]})
         self.assertEqual(enforced["rules"], config["rules"])
         self.assertEqual(enforced["jsPlugins"], config["jsPlugins"][1:])
@@ -84,9 +96,29 @@ class MeasureConfig(unittest.TestCase):
             [
                 "override ['*.js'] `complexity` level 'warn', max 20 > 18; "
                 "lint does not enforce Pedro's limit for those files",
+                "config has no top-level cyclomatic `complexity` rule; measured with oxlint classic `complexity`",
                 "config uses `extends`; complexity rules defined in extended files were not copied",
             ],
         )
+
+    def test_a_crash_is_not_listed_twice_when_the_group_gives_up(self):
+        crash = {"severity": "error", "filename": "a.js", "message": "Error running JS plugin: boom"}
+        into = measure_js.Measurement({})
+        with self.assertRaises(measure_js.GroupUnmeasurable):
+            js_diagnostics.note_parse_failures(
+                [crash, {"severity": "error", "message": "mystery"}], Path("."), "c", into
+            )
+        self.assertEqual((into.unmeasured, into.notes), ([], []))
+
+    def test_every_crash_on_a_file_is_noted_once(self):
+        first, second = (
+            {"severity": "error", "filename": "a.js", "message": f"Error running JS plugin: {name}"}
+            for name in ("one", "two")
+        )
+        into = measure_js.Measurement({})
+        js_diagnostics.note_parse_failures([first, second, first], Path("."), "c", into)
+        self.assertEqual(into.unmeasured, ["a.js"])
+        self.assertEqual(len(into.notes), 2)
 
     def test_collect_merges_metrics_at_the_same_span(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -107,7 +139,7 @@ class MeasureConfig(unittest.TestCase):
                 },
                 {**common, "code": "other", "message": "unrelated"},
             ]
-            [function] = measure_js.collect(diagnostics, tree).values()
+            [function] = js_diagnostics.collect(diagnostics, tree).values()
             self.assertEqual((function.path, function.name, function.line, function.end_line), ("a.js", "f", 1, 3))
             self.assertEqual((function.cognitive, function.cyclomatic), (3, 4))
             self.assertEqual(function.lint, {"cognitive": ("warning", 0), "cyclomatic": ("warning", 2)})

@@ -4,22 +4,18 @@ from __future__ import annotations
 
 import json
 import os
-import re
-import subprocess
-import sys
 import tempfile
 from pathlib import Path, PurePosixPath
-from typing import NoReturn
 
+from js_diagnostics import collect, note_parse_failures, run_oxlint, tag_with_oxlint
+from jsonc import strip_jsonc
 from js_plugin_paths import (
     GroupUnmeasurable,
-    PluginPathError,
-    plain_report,
     prepare_plugins,
     use_plugin_paths,
 )
 from measured_function import Function, Measurement
-from revision import git, read_file, run
+from revision import git, read_file
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -37,11 +33,7 @@ PLUGIN_OVERRIDE = os.environ.get("PBP_OXLINT_PLUGIN")
 PLUGIN_CANDIDATES = plugin_candidates(SKILL_DIR, PLUGIN_OVERRIDE)
 PLUGIN = next((path for path in PLUGIN_CANDIDATES if path.is_file()), PLUGIN_CANDIDATES[0])
 CATEGORIES = ("correctness", "suspicious", "pedantic", "perf", "style", "restriction", "nursery")
-SCORE = re.compile(r"[Cc]omplexity (?:of |from )?(\d+)")
-MAXIMUM = re.compile(r"(?:Maximum allowed is|limit of|to the) (\d+)")
-NAME = re.compile(r"`([^`]*)`")
-# oxlint's diagnostic for a file that is not UTF-8 has no `filename`, only this message.
-UNREADABLE = re.compile(r"^Failed to open file (.+) with error ")
+CYCLOMATIC_RULES = {"complexity", "eslint/complexity"}
 
 
 def owning_config(path: str, configs: list[str]) -> str | None:
@@ -53,45 +45,12 @@ def owning_config(path: str, configs: list[str]) -> str | None:
     return max(owners, key=lambda config: len(PurePosixPath(config).parent.parts), default=None)
 
 
-def strip_jsonc(text: str) -> str:
-    """Drop // and /* */ comments outside strings, then trailing commas."""
-    out, i = [], 0
-    while i < len(text):
-        token, i = jsonc_token(text, i)
-        out.append(token)
-    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
-
-
-def jsonc_token(text: str, start: int) -> tuple[str, int]:
-    if text[start] == '"':
-        end = quoted_end(text, start)
-        return text[start:end], end
-    if text.startswith("//", start):
-        end = text.find("\n", start)
-        return "", len(text) if end < 0 else end
-    if text.startswith("/*", start):
-        return "", block_comment_end(text, start)
-    return text[start], start + 1
-
-
-def block_comment_end(text: str, start: int) -> int:
-    end = text.find("*/", start + 2)
-    if end < 0:
-        raise json.JSONDecodeError("Unterminated block comment", text, start)
-    return end + 2
-
-
-def quoted_end(text: str, start: int) -> int:
-    i = start + 1
-    while i < len(text):
-        if text[i] == '"':
-            return i + 1
-        i += 2 if text[i] == "\\" else 1
-    return i
+def is_cognitive_rule(name: str) -> bool:
+    return name.endswith("cognitive-complexity")
 
 
 def is_complexity_rule(name: str) -> bool:
-    return name in ("complexity", "eslint/complexity") or name.endswith("cognitive-complexity")
+    return name in CYCLOMATIC_RULES or is_cognitive_rule(name)
 
 
 def is_off(value: object) -> bool:
@@ -159,10 +118,10 @@ def measure_config(config: dict, limits: dict[str, int]) -> tuple[dict, dict | N
     notes += rule_notes(lint_top, limits, "top-level", "there")
     overrides, lint_overrides = override_configs(config.get("overrides", []), limits, notes)
     names = set(top) | {name for o in overrides for name in o["rules"]}
-    plugins = add_default_rules(top, names, notes)
+    repo_plugins, specifiers = configured_plugins(config.get("jsPlugins", []), names)
+    plugins = add_default_rules(top, overrides, repo_plugins, notes)
     if "extends" in config:
         notes.append("config uses `extends`; complexity rules defined in extended files were not copied")
-    repo_plugins, specifiers = configured_plugins(config.get("jsPlugins", []), names)
     plugins += repo_plugins
     measured = {
         "categories": {category: "off" for category in CATEGORIES},
@@ -190,24 +149,55 @@ def override_configs(configs: list[dict], limits: dict[str, int], notes: list[st
         rules = complexity_rules(override.get("rules", {}))
         if not rules:
             continue
-        overrides.append({"files": override["files"], "rules": rules})
+        if "files" not in override:
+            raise GroupUnmeasurable("an override has no `files`")
+        scope = {key: override[key] for key in ("files", "excludeFiles") if key in override}
+        overrides.append({**scope, "rules": rules})
         lint_rules = complexity_rules(override["rules"], transform=lambda value: value)
-        lint_overrides.append({"files": override["files"], "rules": lint_rules})
+        lint_overrides.append({**scope, "rules": lint_rules})
         notes += rule_notes(lint_rules, limits, f"override {override['files']}", "for those files")
     return overrides, lint_overrides
 
 
-def add_default_rules(top: dict, names: set[str], notes: list[str]) -> list:
-    """Add the default complexity rules `names` lacks to `top`; return the plugin specifiers to load."""
-    plugins = []
-    if not any(name == "complexity" or name == "eslint/complexity" for name in names):
+def add_default_rules(top: dict, overrides: list[dict], repo_plugins: list, notes: list[str]) -> list:
+    """Add the complexity rules `top` lacks to it; return the plugin specifiers to load.
+
+    Only top-level rules count: an override covers its own files and leaves the rest to the top level.
+    """
+    if not top.keys() & CYCLOMATIC_RULES:
         top["complexity"] = ["warn", {"max": 0, "variant": "classic"}]
-        notes.append("config has no cyclomatic `complexity` rule; measured with oxlint classic `complexity`")
-    if not any(name.endswith("cognitive-complexity") for name in names):
-        top["pbp/cognitive-complexity"] = ["warn", {"max": 0}]
-        plugins.append(str(PLUGIN))
-        notes.append("config has no cognitive-complexity rule; measured with @navhur/oxlint-rules' pbp plugin (whitepaper v1.7)")
-    return plugins
+        notes.append("config has no top-level cyclomatic `complexity` rule; measured with oxlint classic `complexity`")
+    if any(is_cognitive_rule(name) for name in top):
+        return []
+    scoped = [(name, value) for o in overrides for name, value in o["rules"].items() if is_cognitive_rule(name)]
+    if scoped:
+        extend_scoped_rule(top, overrides, scoped, repo_plugins, notes)
+        return []
+    top["pbp/cognitive-complexity"] = ["warn", {"max": 0}]
+    notes.append("config has no cognitive-complexity rule; measured with @navhur/oxlint-rules' pbp plugin (whitepaper v1.7)")
+    return [str(PLUGIN)]
+
+
+def extend_scoped_rule(top: dict, overrides: list[dict], scoped: list[tuple[str, object]], repo_plugins: list,
+                       notes: list[str]) -> None:
+    """Measure the files outside every override with the first cognitive rule an override turns on.
+
+    Its plugin is loaded already. An override that sets another cognitive rule, or turns one off, keeps its choice.
+    """
+    rule = next((name for name, value in scoped if value != "off"), scoped[0][0])
+    no_options = ["warn", 0] if is_sonarjs_rule(rule, repo_plugins) else ["warn", {"max": 0}]
+    top[rule] = next((value for name, value in scoped if name == rule and value != "off"), no_options)
+    # oxlint applies overrides in order: these go first, so they never cancel one that turns `rule` on.
+    overrides[:0] = [{**override, "rules": {rule: "off"}} for override in overrides
+                     if rule not in override["rules"] and any(map(is_cognitive_rule, override["rules"]))]
+    notes.append(f"config sets `{rule}` only in overrides; measured with it in the other files too")
+
+
+def is_sonarjs_rule(rule: str, plugins: list) -> bool:
+    """Whether `rule` is from eslint-plugin-sonarjs, which `jsPlugins` may load under another name."""
+    prefix = rule.split("/")[0]
+    return prefix == "sonarjs" or any(
+        isinstance(p, dict) and p.get("name") == prefix and "sonarjs" in p.get("specifier", "") for p in plugins)
 
 
 def configured_plugins(configured: list, names: set[str]) -> tuple[list, list[str]]:
@@ -244,86 +234,6 @@ def find_oxlint(root: Path, config_dir: Path) -> Path | None:
             break
     own = SKILL_DIR / "node_modules/.bin/oxlint"
     return own if own.exists() else None
-
-
-def report_oxlint_failure(result: subprocess.CompletedProcess, config: Path) -> NoReturn:
-    output = plain_report(result.stdout + result.stderr)
-    if "Failed to load JS plugin:" in output:
-        raise PluginPathError(output.strip()) from None
-    sys.stderr.write(output)
-    sys.exit(f"oxlint did not return JSON (exit {result.returncode}) for config {config}")
-
-
-def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> list[dict]:
-    # From the materialized tree: oxlint 1.64 panics on files outside its working directory
-    # when the config has ignorePatterns.
-    result = run([str(oxlint), "-c", str(config), "--format", "json", *map(str, files)], config.parent)
-    try:
-        diagnostics = json.loads(result.stdout[result.stdout.find("{"):])["diagnostics"]
-    except (json.JSONDecodeError, KeyError):
-        report_oxlint_failure(result, config)
-    # oxlint names files relative to its working directory, the config's directory, which is
-    # not the tree root when the config sits in a subdirectory (apps/web): make them absolute.
-    for diagnostic in diagnostics:
-        unreadable = UNREADABLE.match(diagnostic.get("message", ""))
-        name = diagnostic.get("filename") or (unreadable and unreadable.group(1))
-        if name:
-            diagnostic["filename"] = os.path.normpath(config.parent / name)
-    return diagnostics
-
-
-def collect(diagnostics: list[dict], tree: Path) -> dict[tuple[str, int, int], Function]:
-    functions: dict[tuple[str, int, int], Function] = {}
-    for diagnostic in diagnostics:
-        parsed = scored_span(diagnostic, tree)
-        if parsed is None:
-            continue
-        path, span, score, name = parsed
-        key = (path, span["offset"], span["length"])
-        if key not in functions:
-            body = (tree / path).read_bytes()[span["offset"]: span["offset"] + span["length"]]
-            functions[key] = Function(path, name, span["line"],
-                                      span["line"] + body.count(b"\n"))
-        apply_diagnostic(functions[key], diagnostic, score)
-    return functions
-
-
-def scored_span(diagnostic: dict, tree: Path) -> tuple[str, dict, re.Match[str], str] | None:
-    message = diagnostic.get("message", "")
-    score, name, labels = SCORE.search(message), NAME.search(message), diagnostic.get("labels") or []
-    if not score or not labels:
-        return None
-    file = Path(diagnostic["filename"])
-    path = str(file.relative_to(tree)) if file.is_absolute() else diagnostic["filename"]
-    return path, labels[0]["span"], score, name.group(1) if name else "<anonymous>"
-
-
-def apply_diagnostic(function: Function, diagnostic: dict, score: re.Match[str]) -> None:
-    code = diagnostic.get("code", "")
-    metric = diagnostic_metric(code)
-    if metric is None:
-        return
-    setattr(function, metric, int(score.group(1)))
-    maximum = MAXIMUM.search(diagnostic.get("message", ""))
-    function.lint = {**(function.lint or {}),
-                     metric: (diagnostic.get("severity", ""), int(maximum.group(1)) if maximum else None)}
-
-
-def diagnostic_metric(code: str) -> str | None:
-    if "cognitive-complexity" in code:
-        return "cognitive"
-    if code.endswith("(complexity)"):
-        return "cyclomatic"
-    return None
-
-
-def note_parse_failures(diagnostics: list[dict], tree: Path, label: str, into: Measurement) -> None:
-    """A file oxlint cannot parse gets a codeless error diagnostic; it was not measured."""
-    failed = sorted({str(Path(d["filename"]).relative_to(tree)) if Path(d["filename"]).is_absolute()
-                     else d["filename"] for d in diagnostics if d.get("severity") == "error" and not d.get("code")})
-    if failed:
-        into.notes.append(f"{label}: oxlint could not parse {', '.join(failed)}; not measured")
-        into.unparsed += failed
 
 
 def measure_js(root: Path, head: str | None, files: list[str], tree: Path, into: Measurement,
@@ -402,24 +312,11 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
           + ", ".join(sorted(set(measured["rules"]) | {n for o in measured["overrides"] for n in o["rules"]})))
     diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in group])
     found = collect(diagnostics, tree)
-    tag_with_oxlint(found, enforced, oxlint, temp_config, tree)
-    note_parse_failures(diagnostics, tree, label, into)
+    enforced_diagnostics = tag_with_oxlint(found, enforced, oxlint, temp_config, tree)
+    note_parse_failures(diagnostics + enforced_diagnostics, tree, label, into)
     note_unscored(group, found, label, into.notes)
     # oxlint lints files on parallel threads, so its diagnostics arrive in no fixed order: return source order.
     return [found[key] for key in sorted(found)]
-
-
-def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict | None, oxlint: Path,
-                    temp_config: Path, tree: Path) -> None:
-    for function in found.values():
-        function.lint = None
-    if enforced is None:
-        return
-    temp_config.write_text(json.dumps(enforced, indent=2))
-    scored = sorted({f.path for f in found.values()})
-    real = collect(run_oxlint(oxlint, temp_config, [tree / p for p in scored]), tree) if scored else {}
-    for key, function in found.items():
-        function.lint = real[key].lint if key in real else {}
 
 
 def note_unscored(group: list[str], found: dict[tuple[str, int, int], Function], label: str,
