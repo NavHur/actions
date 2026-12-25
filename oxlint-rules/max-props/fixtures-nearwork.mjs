@@ -75,7 +75,7 @@ export const exactReports = {
     `import type { Readonly } from './custom'\ninterface Props { ${members(names(9))} }\nexport function Card(props: Readonly<Props>) { return <div /> }\n`,
     'alias the imported',
   ],
-  'imported-Partial.tsx': [
+  'imported-Partial-bare.tsx': [
     "import type { Partial } from './custom'\nexport function Card(props: Partial) { return <div /> }\n",
     'alias the imported',
   ],

@@ -1,7 +1,7 @@
 // The companion's nested template conditional check, run as a command on Svelte and Astro files.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { acrossFunctionsOption } from './template-ternaries.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-const scratch = mkdtempSync(join(tmpdir(), 'template-ternaries-'))
+// Oxlint reports real paths, and macOS links its temporary directory.
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'template-ternaries-')))
 
 function checkClientScriptTernaries() {
   const file = join(scratch, 'client.astro')
