@@ -157,21 +157,21 @@ def base_sides(ref, root):
 
 
 def changes(comparison, root):
-    """The added, modified, and renamed files, and those that replace a symlink or submodule (status T), which
-    count as new; a submodule pointer is not a file."""
-    raw = git("diff", "--raw", "-z", "-M", "--diff-filter=AMRT", "--ignore-submodules=all",
+    """The added, modified, moved, and type-changed files, without submodules. A type change (T) is new
+    unless -B lets Git pair its content with the file it moved from."""
+    raw = git("diff", "--raw", "-z", "-B", "-M", "--diff-filter=ABCMRT", "--ignore-submodules=dirty",
               *comparison.diff_args, cwd=root, env=comparison.env)
-    return [Change(path, None if status in ("A", "T") else old_path)
+    return [Change(path, None if status[0] in "AT" else old_path)
             for status, new_mode, old_path, path in raw_entries(decode(raw)) if new_mode != GITLINK_MODE]
 
 
 def raw_entries(raw):
-    """(status, new mode, old path, new path) of each `git diff --raw -z` entry; only a rename has two paths."""
+    """(status, new mode, old path, new path) of each `git diff --raw -z` entry; renames and copies have two paths."""
     fields = iter(raw.split("\0")[:-1])
     for entry in fields:  # ":<old mode> <new mode> <old id> <new id> <status>"
         _, new_mode, _, _, status = entry.split(" ")
         old_path = next(fields)
-        yield status, new_mode, old_path, next(fields) if status.startswith("R") else old_path
+        yield status, new_mode, old_path, next(fields) if status.startswith(("R", "C")) else old_path
 
 
 def skipped_by_name(path):

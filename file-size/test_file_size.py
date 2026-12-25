@@ -201,11 +201,41 @@ class FileSizeTest(unittest.TestCase):
         self.repo.commit(**{"a.py": SMALL})
         self.add_nested_repository("sub")
         self.repo.commit()
-        self.repo.git("rm", "-q", "--cached", "sub")
         shutil.rmtree(self.repo.path / "sub")
         self.repo.write("sub", BIG)
-        self.repo.git("add", "sub")
         self.assert_new_in_every_mode("sub")
+
+    def test_an_over_cap_file_swapped_with_its_symlink_is_not_new(self):
+        real, link = self.commit_big_file_and_link()
+        link.unlink()
+        real.rename(link)
+        real.symlink_to(link.name)
+        self.assert_moved_in_every_mode()
+
+    def test_an_over_cap_file_moved_onto_its_symlink_is_not_new(self):
+        real, link = self.commit_big_file_and_link()
+        link.unlink()
+        real.rename(link)
+        self.assert_moved_in_every_mode()
+
+    def commit_big_file_and_link(self):
+        self.repo.commit(**{"AGENTS.md": BIG})
+        link = self.repo.path / "CLAUDE.md"
+        link.symlink_to("AGENTS.md")
+        self.repo.commit()
+        return self.repo.path / "AGENTS.md", link
+
+    def assert_moved_in_every_mode(self):
+        self.assert_not_grown("--tracked")
+        self.repo.git("add", "-A")
+        self.assert_not_grown("--staged")
+        self.repo.git("commit", "-q", "-m", "move")
+        self.assert_not_grown("--base", "HEAD~1")
+
+    def assert_not_grown(self, *mode):
+        result = self.repo.run("check", *mode)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"CLAUDE.md: {LIMIT_BYTES + 1:,} bytes, was {LIMIT_BYTES + 1:,}", result.stdout)
 
     def test_a_submodule_that_replaces_a_file_is_not_a_file(self):
         self.repo.commit(**{"lib": BIG})
