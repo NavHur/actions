@@ -9,7 +9,10 @@
   `/`, as in Oxlint. Before, the command read it as part of the file name.
 - Without `--git-files`, the same command fails on a missing path or a
   directory argument, linked or not, with `--native-lint` too. Before, it
-  skipped the props and template checks for them.
+  skipped the props and template checks for a directory or missing path not
+  ending in `.svelte` or `.astro`; the others already failed.
+- Without `--git-files`, the command also fails when given no files. Before, it
+  passed without checking any.
 
 ## 0.6.0
 

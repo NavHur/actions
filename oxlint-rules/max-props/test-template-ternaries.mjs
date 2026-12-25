@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { acrossFunctionsOption } from './template-ternaries.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-// Oxlint reports real paths, and macOS links its temporary directory.
+// Oxlint shortens only paths under its real working directory, and macOS links its temporary directory.
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'template-ternaries-')))
 
 function checkClientScriptTernaries() {
@@ -218,6 +218,17 @@ function checkDirectoryArgument() {
   assert.equal(tracked.status, 0, tracked.stderr)
 }
 
+function checkNoArguments() {
+  for (const flags of [[], ['--native-lint']]) {
+    const result = spawnSync(process.execPath, [join(here, 'template-ternaries.mjs'), ...flags], {
+      cwd: here,
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /no files to check; pass files, or --git-files/)
+  }
+}
+
 function checkTemplateTernariesAcrossFunctions(extension) {
   mkdirSync(join(scratch, '.hidden'), { recursive: true })
   const file = join(scratch, '.hidden', `across.${extension}`)
@@ -299,6 +310,7 @@ function checkTemplateTernariesAcrossFunctions(extension) {
 try {
   checkClientScriptTernaries()
   checkDirectoryArgument()
+  checkNoArguments()
   checkTemplateTernaries('svelte')
   checkTemplateTernaries('astro')
   checkTemplateTernariesAcrossFunctions('svelte')
