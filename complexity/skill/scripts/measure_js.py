@@ -38,6 +38,7 @@ PLUGIN_OVERRIDE = os.environ.get("PBP_OXLINT_PLUGIN")
 PLUGIN_CANDIDATES = plugin_candidates(SKILL_DIR, PLUGIN_OVERRIDE)
 PLUGIN = next((path for path in PLUGIN_CANDIDATES if path.is_file()), PLUGIN_CANDIDATES[0])
 CATEGORIES = ("correctness", "suspicious", "pedantic", "perf", "style", "restriction", "nursery")
+CYCLOMATIC_RULES = {"complexity", "eslint/complexity"}
 SCORE = re.compile(r"[Cc]omplexity (?:of |from )?(\d+)")
 MAXIMUM = re.compile(r"(?:Maximum allowed is|limit of|to the) (\d+)")
 NAME = re.compile(r"`([^`]*)`")
@@ -53,7 +54,7 @@ def owning_config(path: str, configs: list[str]) -> str | None:
 
 
 def is_complexity_rule(name: str) -> bool:
-    return name in ("complexity", "eslint/complexity") or name.endswith("cognitive-complexity")
+    return name in CYCLOMATIC_RULES or name.endswith("cognitive-complexity")
 
 
 def is_off(value: object) -> bool:
@@ -121,6 +122,9 @@ def measure_config(config: dict, limits: dict[str, int]) -> tuple[dict, dict | N
     notes += rule_notes(lint_top, limits, "top-level", "there")
     overrides, lint_overrides = override_configs(config.get("overrides", []), limits, notes)
     names = set(top) | {name for o in overrides for name in o["rules"]}
+    # Overrides that only turn `complexity` off, for tests say, leave the other files on the default.
+    names -= {name for name in CYCLOMATIC_RULES
+              if name not in top and all(is_off(o["rules"].get(name, "off")) for o in overrides)}
     plugins = add_default_rules(top, names, notes)
     if "extends" in config:
         notes.append("config uses `extends`; complexity rules defined in extended files were not copied")
@@ -152,9 +156,10 @@ def override_configs(configs: list[dict], limits: dict[str, int], notes: list[st
         rules = complexity_rules(override.get("rules", {}))
         if not rules:
             continue
-        overrides.append({"files": override["files"], "rules": rules})
+        scope = {key: override[key] for key in ("files", "excludeFiles") if key in override}
+        overrides.append({**scope, "rules": rules})
         lint_rules = complexity_rules(override["rules"], transform=lambda value: value)
-        lint_overrides.append({"files": override["files"], "rules": lint_rules})
+        lint_overrides.append({**scope, "rules": lint_rules})
         notes += rule_notes(lint_rules, limits, f"override {override['files']}", "for those files")
     return overrides, lint_overrides
 
@@ -162,7 +167,7 @@ def override_configs(configs: list[dict], limits: dict[str, int], notes: list[st
 def add_default_rules(top: dict, names: set[str], notes: list[str]) -> list:
     """Add the default complexity rules `names` lacks to `top`; return the plugin specifiers to load."""
     plugins = []
-    if not any(name == "complexity" or name == "eslint/complexity" for name in names):
+    if not names & CYCLOMATIC_RULES:
         top["complexity"] = ["warn", {"max": 0, "variant": "classic"}]
         notes.append("config has no cyclomatic `complexity` rule; measured with oxlint classic `complexity`")
     if not any(name.endswith("cognitive-complexity") for name in names):
@@ -278,12 +283,25 @@ def diagnostic_metric(code: str) -> str | None:
 
 
 def note_parse_failures(diagnostics: list[dict], tree: Path, label: str, into: Measurement) -> None:
-    """A file oxlint cannot parse gets a codeless error diagnostic; it was not measured."""
-    failed = sorted({str(Path(d["filename"]).relative_to(tree)) if Path(d["filename"]).is_absolute()
-                     else d["filename"] for d in diagnostics if d.get("severity") == "error" and not d.get("code")})
-    if failed:
-        into.notes.append(f"{label}: oxlint could not parse {', '.join(failed)}; not measured")
-        into.unparsed += failed
+    """A codeless error means its file was not measured: a rule crashed on it, or oxlint cannot parse it."""
+    errors = [d for d in diagnostics if d.get("severity") == "error" and not d.get("code")]
+    crashes = {failed_path(d, tree): d["message"] for d in errors if d["message"].startswith("Error running JS plugin")}
+    into.notes += [f"{label}: a lint rule crashed on {path}; not measured: {crashes[path]}" for path in sorted(crashes)]
+    into.unmeasured += sorted(crashes)
+    unparsed = sorted({failed_path(d, tree) for d in errors} - set(crashes))
+    if unparsed:
+        into.notes.append(f"{label}: oxlint could not parse {', '.join(unparsed)}; not measured")
+        into.unparsed += unparsed
+
+
+def failed_path(diagnostic: dict, tree: Path) -> str:
+    # Not UTF-8: only the message names the file.
+    unread = re.match("Failed to open file (.+) with error ", diagnostic["message"])
+    if not unread and not diagnostic.get("filename"):
+        raise GroupUnmeasurable(diagnostic["message"])
+    name = unread.group(1) if unread else diagnostic["filename"]
+    real = tree.resolve()
+    return os.path.relpath(tree / name, real if name.startswith(str(real)) else tree)
 
 
 def measure_js(root: Path, head: str | None, files: list[str], tree: Path, into: Measurement,
