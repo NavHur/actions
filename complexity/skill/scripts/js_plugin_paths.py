@@ -104,6 +104,16 @@ def recorded_entries(checkout: Path, commit: str) -> list[TreeEntry]:
     return [parse_tree_entry(record) for record in listing.stdout.split(b"\0") if record]
 
 
+def staged_entries(root: Path) -> list[TreeEntry]:
+    listing = subprocess.run(["git", "-C", str(root), "ls-files", "--stage", "-z"], capture_output=True, check=True)
+    entries = []
+    for record in listing.stdout.split(b"\0")[:-1]:
+        metadata, path = record.split(b"\t", 1)
+        mode, oid, _ = metadata.split()
+        entries.append(TreeEntry(mode, oid, os.fsdecode(path)))
+    return entries
+
+
 def read_blob(entry: TreeEntry, shown: Path, requests: BinaryIO, responses: BinaryIO) -> bytes:
     requests.write(entry.oid + b"\n")
     requests.flush()
@@ -155,15 +165,15 @@ def submodule_git_failures(path: Path, commit: str) -> Iterator[None]:
         raise PluginPathError(f"submodule {path} at {commit}: {error.stderr.decode(errors='replace').strip()}") from error
 
 
-def verify_recorded_submodules(root: Path, commit: str, path: Path) -> None:
-    """Fail unless every submodule recorded at `commit`, nested ones included, is checked out and has its commit."""
-    for entry in recorded_entries(root / path, commit):
+def verify_submodules(root: Path, path: Path, entries: list[TreeEntry]) -> None:
+    """Fail unless every submodule in `entries`, nested ones included, is checked out and has its commit."""
+    for entry in entries:
         if entry.mode != b"160000":
             continue
         submodule, recorded = path / entry.path, entry.oid.decode()
         verify_submodule_checkout(root / submodule, submodule)
         with submodule_git_failures(submodule, recorded):
-            verify_recorded_submodules(root, recorded, submodule)
+            verify_submodules(root, submodule, recorded_entries(root / submodule, recorded))
 
 
 def materialize_submodule(root: Path, tree: Path, path: Path, commit: str) -> None:
@@ -245,19 +255,22 @@ def verify_recorded_entrypoints(tree: Path, paths: set[str]) -> None:
             raise PluginPathError(f"missing committed plugin entrypoint: {path}")
 
 
-def materialize_plugin_tree(root: Path, head: str | None, tree: Path, paths: set[str], installed: set[str],
-                            group: list[str]) -> None:
-    owned = paths - installed
+def links_into_repository(root: Path, installed: PurePosixPath) -> bool:
+    """Whether node_modules only links to this plugin, as package managers do for a workspace package."""
+    target, repository = (root / installed).resolve(), root.resolve()
+    return target.is_relative_to(repository) and "node_modules" not in target.relative_to(repository).parts
+
+
+def materialize_plugin_tree(root: Path, head: str | None, tree: Path, paths: set[str],
+                            installed: dict[str, PurePosixPath], group: list[str]) -> None:
+    owned = paths - set(installed)
     if head and owned:
         materialize_recorded_tree(root, head, tree.resolve(), Path("."))
         verify_recorded_entrypoints(tree, owned)
         return
-    if owned:  # A working-tree plugin loads live files, so HEAD says which submodules it may need.
-        try:
-            verify_recorded_submodules(root, "HEAD", Path("."))
-        except subprocess.CalledProcessError as error:
-            reason = error.stderr.decode(errors="replace").strip()
-            raise PluginPathError(f"cannot list the submodules recorded at HEAD: {reason}") from error
+    if owned or any(links_into_repository(root, path) for path in installed.values()):
+        # These plugins load live files, which can come from any submodule.
+        verify_submodules(root, Path("."), recorded_entries(root, head) if head else staged_entries(root))
     plugin_dirs = sorted({str(PurePosixPath(path).parent) for path in owned})
     materialize(root, head, group + plugin_dirs, tree)
 
@@ -268,9 +281,9 @@ def prepare_plugins(root: Path, head: str | None, tree: Path, config_dir: str,
     try:
         installed = {path: entry for path in sorted(set(paths.values()))
                      if (entry := plugin_installation(root, head, path)) is not None}
-        materialize_plugin_tree(root, head, tree, set(paths.values()), set(installed), group)
+        materialize_plugin_tree(root, head, tree, set(paths.values()), installed, group)
     except PluginPathError as error:
-        raise PluginPathError(f"invalid committed plugin path: {error}") from error
+        raise PluginPathError(f"cannot load a committed plugin: {error}") from error
     link_node_modules(root, tree, config_dir)
     # Load installed modules from their live paths; archived symlinks may be dangling in the snapshot.
     missing = {str(p) for p in installed.values() if not (root / p).is_file()}
