@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::path::Path;
 use std::process::Command;
 
 use common::{analyze, expected, run, scores, scratch};
@@ -395,13 +396,33 @@ fn a_relative_path_finds_the_package_above_the_working_directory() {
     let path = scratch("src/guts", source);
     let directory = path.parent().unwrap();
     std::fs::write(directory.parent().unwrap().join("Cargo.toml"), "").unwrap();
+    assert_eq!(score_from(directory, "guts.rs"), Some(0));
+}
+
+#[test]
+fn a_relative_path_without_a_package_finds_src_above_the_working_directory() {
+    let source = "pub struct A; impl A{fn m(){crate::A::m()}}";
+    let path = scratch("src/guts", source);
+    let below = path.parent().unwrap().join("sub");
+    std::fs::create_dir(&below).unwrap();
+    assert_eq!(score_from(path.parent().unwrap(), "guts.rs"), Some(0));
+    assert_eq!(score_from(&below, "../guts.rs"), Some(0));
+    // `..` is resolved first: these two are a crate root and a file outside `src`.
+    std::fs::write(path.with_file_name("lib.rs"), source).unwrap();
+    assert_eq!(score_from(&below, "../lib.rs"), Some(1));
+    std::fs::write(path.parent().unwrap().with_file_name("it.rs"), source).unwrap();
+    assert_eq!(score_from(path.parent().unwrap(), "../it.rs"), Some(1));
+}
+
+/// The last score reported for `file`, spelled relative to `directory`.
+fn score_from(directory: &Path, file: &str) -> Option<u64> {
     let output = Command::new(env!("CARGO_BIN_EXE_pbp-complexity"))
-        .args(["rust", "guts.rs"])
+        .args(["rust", file])
         .current_dir(directory)
         .output()
         .unwrap();
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(last_score(&report["guts.rs"]), Some(0));
+    last_score(&report[file])
 }
 
 #[test]

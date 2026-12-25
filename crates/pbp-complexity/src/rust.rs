@@ -47,14 +47,22 @@ use scope::{Frame, Owner, ScopeId, Table, type_path};
 /// `main.rs`, and the programs in `bin` are crate roots; any other file may be one (`build.rs`, `tests/it.rs`,
 /// a script). The package is the nearest directory with a `Cargo.toml`; without one, any `src` counts.
 fn may_be_crate_root(path: &Path) -> bool {
-    let absolute = std::path::absolute(path).expect("a file that was read has an absolute path");
-    let mut directories = absolute.ancestors().skip(1);
-    let below_source = match directories.find(|dir| dir.join("Cargo.toml").is_file()) {
-        Some(package) => absolute.strip_prefix(package.join("src")).ok(),
-        None => (path.ancestors().skip(1))
+    let spelled = std::path::absolute(path).expect("a file that was read has an absolute path");
+    // Resolve the directory, so a `..` in the spelling cannot hide or fake a `src` ancestor.
+    let directory = (spelled
+        .parent()
+        .expect("a file has a parent")
+        .canonicalize())
+    .expect("a file that was read has a directory");
+    let absolute = directory.join(spelled.file_name().expect("a file has a name"));
+    let directories = || absolute.ancestors().skip(1);
+    let source_root = match directories().find(|dir| dir.join("Cargo.toml").is_file()) {
+        Some(package) => Some(package.join("src")),
+        None => directories()
             .find(|dir| dir.ends_with("src"))
-            .and_then(|source_root| path.strip_prefix(source_root).ok()),
+            .map(Path::to_path_buf),
     };
+    let below_source = source_root.and_then(|root| absolute.strip_prefix(root).ok());
     below_source.is_none_or(|below| {
         below.starts_with("bin") || below == Path::new("lib.rs") || below == Path::new("main.rs")
     })

@@ -32,10 +32,6 @@ Known Rust limits: glob imports are not followed. In an `impl From<A> for B`
 where the file defines `B`, `B::from(x)` counts even when it calls another
 `From` impl.
 
-Over 78,049 functions in 4,667 Rust files (NavHur's repositories, the cargo
-registry, and the toolchain), 59 scores changed, each down by 1. None is in
-NavHur's repositories.
-
 ## 0.3.0
 
 Recursion is detected by binding instead of by name, as `@navhur/oxlint-rules`
