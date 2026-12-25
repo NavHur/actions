@@ -87,6 +87,21 @@ class JavaScriptSubmoduleFixture(test_check_js.JavaScriptCheckFixture):
         self.git("commit", "-qm", "change function")
         return vendor
 
+    def make_workspace_plugin(self) -> Path:
+        """Commit a plugin package under `packages/` beside a submodule."""
+        self.add_rules_submodule()
+        package = self.repo / "packages/plugin"
+        package.mkdir()
+        (package / "pbp.mjs").write_bytes(test_check_js.standalone_plugin())
+        self.git("add", "packages/plugin")
+        self.git("commit", "-qm", "track workspace plugin")
+        return package
+
+    def commit_change(self):
+        (self.repo / "a.js").write_text("function f(a, b) { if (a) { if (b) return 1; } return 0; }\n")
+        self.git("add", "a.js")
+        self.git("commit", "-qm", "change function")
+
     def assert_working_tree_measures(self):
         result = self.check("HEAD^")
         self.assertIn("f: cognitive 3", result.stdout, result.stdout + result.stderr)
@@ -180,7 +195,9 @@ class CheckJavaScriptSubmodules(JavaScriptSubmoduleFixture):
         self.make_owned_plugin()
         self.assert_working_tree_measures()
         self.git("submodule", "deinit", "-f", "--", "packages/rules/vendor")
-        self.assert_submodule_incomplete("submodule packages/rules/vendor is not initialized", ("HEAD^",))
+        output = self.assert_submodule_incomplete("submodule packages/rules/vendor is not initialized", ("HEAD^",))
+        self.assertIn("cannot load a plugin: ", output)
+        self.assertNotIn("committed plugin", output)
 
     def test_working_tree_run_refuses_an_uninitialized_nested_submodule(self):
         vendor = self.make_owned_plugin()
@@ -219,17 +236,10 @@ class CheckJavaScriptSubmodules(JavaScriptSubmoduleFixture):
         self.assert_working_tree_measures()
 
     def test_plugin_linked_from_node_modules_to_the_repository_needs_the_submodules(self):
-        self.add_rules_submodule()
-        package = self.repo / "packages/plugin"
-        package.mkdir()
-        (package / "pbp.mjs").write_bytes(test_check_js.standalone_plugin())
+        package = self.make_workspace_plugin()
         self.plugin.parent.rmdir()
         self.plugin.parent.symlink_to(package)
-        self.git("add", "packages/plugin")
-        self.git("commit", "-qm", "track workspace plugin")
-        (self.repo / "a.js").write_text("function f(a, b) { if (a) { if (b) return 1; } return 0; }\n")
-        self.git("add", "a.js")
-        self.git("commit", "-qm", "change function")
+        self.commit_change()
         self.assert_recorded_plugin_rejects_change()
         self.git("submodule", "deinit", "-f", "--", "packages/rules")
         for revisions in (("HEAD^", "HEAD"), ("HEAD^",)):
