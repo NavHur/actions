@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `max-props/template-ternaries.mjs` leaves out the files an override's
+  `excludeFiles` names, as Oxlint does. Before, it applied the override to
+  them ([#76](https://github.com/NavHur/actions/issues/76)).
+- The same command fails on a directory argument. Before, it exited 0 without
+  checking anything.
+
 ## 0.6.0
 
 New exports:

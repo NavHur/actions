@@ -119,8 +119,9 @@ function configDirectory(file, cwd) {
 
 function effectiveRules({ rules, overrides = [] }, path) {
   const effective = { ...rules }
-  for (const { files, rules: overridden } of overrides) {
-    if (files.some((glob) => overridePattern(glob).test(path))) Object.assign(effective, overridden)
+  const matches = (glob) => overridePattern(glob).test(path)
+  for (const { files, excludeFiles, rules: overridden } of overrides) {
+    if (files.some(matches) && !excludeFiles?.some(matches)) Object.assign(effective, overridden)
   }
   return effective
 }
@@ -384,6 +385,9 @@ if (
   })
   const max = Number(values.max)
   if (!Number.isSafeInteger(max) || max < 0) throw new Error('max must be a nonnegative integer')
+  const directory = positionals.find((file) => lstatSync(file, { throwIfNoEntry: false })?.isDirectory())
+  if (directory !== undefined)
+    throw new Error(`${directory} is a directory; pass files, or --git-files for every tracked one`)
   const files = values['git-files']
     ? [...new Set([...positionals, ...gitFiles()].map((file) => resolve(file)))]
     : positionals
