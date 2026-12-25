@@ -64,6 +64,34 @@ class JavaScriptSubmoduleFixture(test_check_js.JavaScriptCheckFixture):
         self.record_plugin(checkout, "./nested/implementation.mjs")
         return nested / "implementation.mjs"
 
+    def make_owned_plugin(self) -> Path:
+        """Commit a plugin outside node_modules beside a `vendor` submodule that records one of its own."""
+        self.add_rules_submodule()
+        rules = self.repo / "packages/plugin"
+        rules.mkdir()
+        (rules / "pbp.mjs").write_bytes(test_check_js.standalone_plugin())
+        self.git("mv", "packages/rules", "packages/plugin/vendor")
+        self.git("mv", "packages/plugin", "packages/rules")
+        vendor = self.repo / "packages/rules/vendor"
+        self.add_nested_gitlink(vendor, "examples")
+        self.commit_fixture(str(vendor), "record nested submodule")
+        config = {
+            "jsPlugins": [{"name": "pbp", "specifier": "./packages/rules/pbp.mjs"}],
+            "rules": {"pbp/cognitive-complexity": ["error", {"max": 1}]},
+        }
+        (self.repo / ".oxlintrc.json").write_text(json.dumps(config))
+        self.git("add", ".oxlintrc.json", "packages/rules")
+        self.git("commit", "-qm", "track plugin")
+        (self.repo / "a.js").write_text("function f(a, b) { if (a) { if (b) return 1; } return 0; }\n")
+        self.git("add", "a.js")
+        self.git("commit", "-qm", "change function")
+        return vendor
+
+    def assert_working_tree_measures(self):
+        result = self.check("HEAD^")
+        self.assertIn("f: cognitive 3", result.stdout, result.stdout + result.stderr)
+        self.assertNotIn("INCOMPLETE", result.stdout)
+
     def assert_recorded_plugin_rejects_change(self):
         result = self.check("HEAD^", "HEAD")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -87,8 +115,8 @@ class JavaScriptSubmoduleFixture(test_check_js.JavaScriptCheckFixture):
         implementation.write_bytes(test_check_js.standalone_plugin())
         return implementation
 
-    def assert_submodule_incomplete(self, reason: str) -> str:
-        result = self.check("HEAD^", "HEAD")
+    def assert_submodule_incomplete(self, reason: str, revisions: tuple[str, ...] = ("HEAD^", "HEAD")) -> str:
+        result = self.check(*revisions)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(reason, result.stdout, result.stdout + result.stderr)
         self.assertIn("INCOMPLETE: 1 changed file(s) not measured (a.js)", result.stdout)
@@ -147,6 +175,24 @@ class CheckJavaScriptSubmodules(JavaScriptSubmoduleFixture):
         self.git("-C", str(checkout), "submodule", "deinit", "-f", "--", "examples")
         output = self.assert_submodule_incomplete("submodule packages/rules/examples is not initialized")
         self.assertIn("healthy: cognitive 3", output)
+
+    def test_working_tree_run_refuses_an_uninitialized_submodule(self):
+        self.make_owned_plugin()
+        self.assert_working_tree_measures()
+        self.git("submodule", "deinit", "-f", "--", "packages/rules/vendor")
+        self.assert_submodule_incomplete("submodule packages/rules/vendor is not initialized", ("HEAD^",))
+
+    def test_working_tree_run_refuses_an_uninitialized_nested_submodule(self):
+        vendor = self.make_owned_plugin()
+        self.git("-C", str(vendor), "submodule", "deinit", "-f", "--", "examples")
+        self.assert_submodule_incomplete("submodule packages/rules/vendor/examples is not initialized", ("HEAD^",))
+
+    def test_working_tree_run_names_a_submodule_without_its_recorded_commit(self):
+        vendor = self.make_owned_plugin()
+        (vendor / ".git").unlink()
+        self.git("init", "-q", str(vendor))
+        self.commit_fixture(str(vendor), "unrelated history")
+        self.assert_submodule_incomplete("submodule packages/rules/vendor at ", ("HEAD^",))
 
     def test_unavailable_submodule_does_not_affect_a_config_without_committed_plugins(self):
         self.add_rules_submodule()

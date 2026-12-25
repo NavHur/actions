@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, NamedTuple
 
@@ -145,14 +147,31 @@ def materialize_recorded_tree(root: Path, commit: str, tree: Path, path: Path) -
             materialize_submodule(root, tree, path / entry.path, entry.oid.decode())
 
 
+@contextmanager
+def submodule_git_failures(path: Path, commit: str) -> Iterator[None]:
+    try:
+        yield
+    except subprocess.CalledProcessError as error:
+        raise PluginPathError(f"submodule {path} at {commit}: {error.stderr.decode(errors='replace').strip()}") from error
+
+
+def verify_recorded_submodules(root: Path, commit: str, path: Path) -> None:
+    """Fail unless every submodule recorded at `commit`, nested ones included, is checked out and has its commit."""
+    for entry in recorded_entries(root / path, commit):
+        if entry.mode != b"160000":
+            continue
+        submodule, recorded = path / entry.path, entry.oid.decode()
+        verify_submodule_checkout(root / submodule, submodule)
+        with submodule_git_failures(submodule, recorded):
+            verify_recorded_submodules(root, recorded, submodule)
+
+
 def materialize_submodule(root: Path, tree: Path, path: Path, commit: str) -> None:
     """Write the submodule's recorded files, or fail the group: a plugin can reach any recorded path through
     imports, symlinks and directory reads, so without them its scores may come from other rules."""
     verify_submodule_checkout(root / path, path)
-    try:
+    with submodule_git_failures(path, commit):
         materialize_recorded_tree(root, commit, tree, path)
-    except subprocess.CalledProcessError as error:
-        raise PluginPathError(f"submodule {path} at {commit}: {error.stderr.decode(errors='replace').strip()}") from error
     link_dependency(root, tree, path / "node_modules")
 
 
@@ -228,12 +247,15 @@ def verify_recorded_entrypoints(tree: Path, paths: set[str]) -> None:
 
 def materialize_plugin_tree(root: Path, head: str | None, tree: Path, paths: set[str], installed: set[str],
                             group: list[str]) -> None:
-    if head and paths - installed:
+    owned = paths - installed
+    if head and owned:
         materialize_recorded_tree(root, head, tree.resolve(), Path("."))
-        verify_recorded_entrypoints(tree, paths - installed)
-    else:
-        plugin_dirs = sorted({str(PurePosixPath(path).parent) for path in paths - installed})
-        materialize(root, head, group + plugin_dirs, tree)
+        verify_recorded_entrypoints(tree, owned)
+        return
+    if owned:  # A working-tree plugin loads live files, so HEAD says which submodules it may need.
+        verify_recorded_submodules(root, "HEAD", Path("."))
+    plugin_dirs = sorted({str(PurePosixPath(path).parent) for path in owned})
+    materialize(root, head, group + plugin_dirs, tree)
 
 
 def prepare_plugins(root: Path, head: str | None, tree: Path, config_dir: str,
