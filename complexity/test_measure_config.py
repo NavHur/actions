@@ -20,6 +20,7 @@ from js_skill import SCRIPTS, installed_skill
 
 sys.path.insert(0, str(SCRIPTS))
 
+import js_diagnostics
 import measure_js
 from js_plugin_paths import link_node_modules
 
@@ -102,7 +103,7 @@ class MeasureConfig(unittest.TestCase):
         crash = {"severity": "error", "filename": "a.js", "message": "Error running JS plugin: boom"}
         into = measure_js.Measurement({})
         with self.assertRaises(measure_js.GroupUnmeasurable):
-            measure_js.note_parse_failures([crash, {"severity": "error", "message": "mystery"}], Path("."), "c", into)
+            js_diagnostics.note_parse_failures([crash, {"severity": "error", "message": "mystery"}], Path("."), "c", into)
         self.assertEqual((into.unmeasured, into.notes), ([], []))
 
     def test_every_crash_on_a_file_is_noted_once(self):
@@ -111,7 +112,7 @@ class MeasureConfig(unittest.TestCase):
             for name in ("one", "two")
         )
         into = measure_js.Measurement({})
-        measure_js.note_parse_failures([first, second, first], Path("."), "c", into)
+        js_diagnostics.note_parse_failures([first, second, first], Path("."), "c", into)
         self.assertEqual(into.unmeasured, ["a.js"])
         self.assertEqual(len(into.notes), 2)
 
@@ -134,7 +135,7 @@ class MeasureConfig(unittest.TestCase):
                 },
                 {**common, "code": "other", "message": "unrelated"},
             ]
-            [function] = measure_js.collect(diagnostics, tree).values()
+            [function] = js_diagnostics.collect(diagnostics, tree).values()
             self.assertEqual((function.path, function.name, function.line, function.end_line), ("a.js", "f", 1, 3))
             self.assertEqual((function.cognitive, function.cyclomatic), (3, 4))
             self.assertEqual(function.lint, {"cognitive": ("warning", 0), "cyclomatic": ("warning", 2)})
