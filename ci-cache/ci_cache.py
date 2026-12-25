@@ -124,13 +124,15 @@ def pinned_assets_key(prefix):
     return f"{prefix}-{digest.hexdigest()}"
 
 
-def copy_contents(source, target):
-    """Copy what source holds into target, times kept; target keeps its own mode, which copytree would replace."""
-    for child in source.iterdir():
-        if child.is_dir():
-            shutil.copytree(child, target / child.name, symlinks=True, dirs_exist_ok=True)
-        else:
-            shutil.copy2(child, target / child.name)
+def restore_entry(entry, root):
+    """Copy the entry into root as save stored it, times kept.
+
+    Existing directories outside .godot keep their own mode, which a copytree of the entry would replace.
+    """
+    shutil.copytree(entry / GODOT_DIR, root / GODOT_DIR, symlinks=True, dirs_exist_ok=True)
+    for path in import_files(entry):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(entry / path, root / path)
 
 
 def godot_restore(prefix):
@@ -149,7 +151,7 @@ def godot_restore(prefix):
         if not entry.is_dir():
             set_output("hit", "false")
             return
-        copy_contents(entry, Path.cwd())
+        restore_entry(entry, Path.cwd())
         os.utime(entry)
     set_output("hit", "true")
 
