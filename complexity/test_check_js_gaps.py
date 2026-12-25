@@ -138,6 +138,7 @@ class CheckJavaScriptGaps(JavaScriptCheckFixture):
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("b.js:1 deep: cognitive 15 > ", result.stdout)
+        self.assertIn("config sets `two/cognitive-complexity` only in overrides", result.stdout)
 
     def turn_off_aliased_rule(self, specifier: str) -> None:
         (self.repo / specifier).write_text(SONARJS_STAND_IN)
