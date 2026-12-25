@@ -405,12 +405,16 @@ fn a_relative_path_without_a_package_finds_src_above_the_working_directory() {
     let path = scratch("src/guts", source);
     let below = path.parent().unwrap().join("sub");
     std::fs::create_dir(&below).unwrap();
+    let manifest = path.ancestors().nth(2).unwrap().join("Cargo.toml");
+    std::fs::remove_file(&manifest).unwrap();
     assert_eq!(score_from(path.parent().unwrap(), "guts.rs"), Some(0));
     assert_eq!(score_from(&below, "../guts.rs"), Some(0));
     // `..` is resolved first: these two are a crate root and a file outside `src`.
     std::fs::write(path.with_file_name("lib.rs"), source).unwrap();
     assert_eq!(score_from(&below, "../lib.rs"), Some(1));
     std::fs::write(path.parent().unwrap().with_file_name("it.rs"), source).unwrap();
+    // Outside `src`, only the package keeps a `src` above the temp directory out.
+    std::fs::write(&manifest, "").unwrap();
     assert_eq!(score_from(path.parent().unwrap(), "../it.rs"), Some(1));
 }
 
@@ -470,4 +474,13 @@ fn imports_that_depend_on_each_other_still_resolve_quickly() {
         .collect();
     let source = format!("{links}fn n() {{}}\nfn f() {{ n::g(); f() }}\n");
     assert_last_scores("cyclic_imports", 1, &[&source]);
+}
+
+#[test]
+fn source_is_scored_at_a_path_that_is_not_on_disk() {
+    let source = "pub struct A; impl A{fn m(){crate::A::m()}}";
+    // Tests run in this package's directory, so the path is a module below its `src`.
+    let path = Path::new("src/no-such-directory/guts.rs");
+    let functions = pbp_complexity::rust::analyze(source, path).unwrap();
+    assert_eq!(functions.last().unwrap().cognitive, Some(0));
 }

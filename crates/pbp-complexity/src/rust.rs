@@ -49,11 +49,11 @@ use scope::{Frame, Owner, ScopeId, Table, type_path};
 fn may_be_crate_root(path: &Path) -> bool {
     let spelled = std::path::absolute(path).expect("a file that was read has an absolute path");
     // Resolve the directory, so a `..` in the spelling cannot hide or fake a `src` ancestor.
-    let directory = (spelled
-        .parent()
-        .expect("a file has a parent")
-        .canonicalize())
-    .expect("a file that was read has a directory");
+    let parent = spelled.parent().expect("a file has a parent");
+    // A caller may score source for a file that is not on disk, which leaves only the spelling.
+    let directory = parent
+        .canonicalize()
+        .unwrap_or_else(|_| parent.to_path_buf());
     let absolute = directory.join(spelled.file_name().expect("a file has a name"));
     let directories = || absolute.ancestors().skip(1);
     let source_root = match directories().find(|dir| dir.join("Cargo.toml").is_file()) {

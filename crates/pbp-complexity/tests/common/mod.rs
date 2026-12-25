@@ -26,7 +26,8 @@ pub fn analyze(test: &str, source: &str) -> Value {
     run(&scratch(test, source))
 }
 
-/// Write `source` to a new scratch file named for the test.
+/// Write `source` to a new scratch file named for the test, in a package of its own so that a `src` above
+/// the temp directory is not taken for its source root.
 pub fn scratch(test: &str, source: &str) -> PathBuf {
     static CALLS: AtomicUsize = AtomicUsize::new(0);
     let call = CALLS.fetch_add(1, Ordering::Relaxed);
@@ -34,6 +35,7 @@ pub fn scratch(test: &str, source: &str) -> PathBuf {
     let path = directory.join(format!("{test}.rs"));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, source).unwrap();
+    std::fs::write(directory.join("Cargo.toml"), "").unwrap();
     path
 }
 
