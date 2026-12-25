@@ -356,6 +356,19 @@ class CheckJavaScript(JavaScriptCheckFixture):
         self.assertIn("UNPARSED: 1 changed file(s) do not parse (a.js);", result.stdout)
         self.assertIn("oxlint could not parse a.js", result.stdout)
 
+    def test_a_file_that_is_not_utf8_is_listed_and_the_others_are_scored(self):
+        (self.repo / "a.js").write_bytes(b"// caf\xe9\nfunction f() { return 1; }\n")
+        (self.repo / "b.js").write_text("function g(a) { if (a) return 1; return 0; }\n")
+        self.git("add", ".")
+        for revisions in [("HEAD",), ("HEAD~1", "HEAD")]:
+            if len(revisions) == 2:
+                self.git("commit", "-qm", "latin-1")
+            with self.subTest(revisions=revisions):
+                result = self.check(*revisions)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("UNPARSED: 1 changed file(s) do not parse (a.js)", result.stdout)
+                self.assertIn("g: cognitive 1", result.stdout)
+
     def test_a_valid_file_without_functions_passes_the_check(self):
         (self.repo / "a.js").write_text("export const value = 1;\n")
         result = self.check()
