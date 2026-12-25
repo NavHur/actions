@@ -36,8 +36,8 @@ Languages and how each is measured:
   or `[lint passes]`, and reports functions the repository's stricter max
   catches. A committed plugin path is read from the measured revision; a package
   name loads from disk. A .oxlintrc.json that loads jsPlugins from
-  node_modules needs those packages installed first. Any jsPlugins entry needs
-  every submodule checked out, even unused ones. Otherwise, or on missing
+  node_modules needs those packages installed first. String jsPlugins, or named
+  ones with a complexity rule, need all submodules. Otherwise, or on missing
   entrypoints or plugin load failures, the group is unmeasured and fails
   --check. Other oxlint errors can stop the run.
 - Python, PHP, Rust: NavHur/actions' pbp-complexity (PBP_COMPLEXITY, PATH, or
