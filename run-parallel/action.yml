@@ -7,7 +7,8 @@ inputs:
   commands:
     description: >-
       One lane per line, `name=shell command`. Blank lines and lines starting
-      with `#` are ignored.
+      with `#` are ignored. Each runs with pipefail, so a pipeline fails when
+      any of its stages does. A lane passes or fails by its shell's exit status.
     required: true
 runs:
   using: composite

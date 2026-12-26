@@ -19,11 +19,12 @@ runs:
     - shell: bash
       env:
         # push_base.py moves a push's base from the commit it replaced back to the last one that passed.
-        BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         SCOPE: diff
         GH_TOKEN: ${{ github.token }}
         PUSH_BASE: ${{ github.action_path }}/../checks/push_base.py
         RUN: ${{ github.action_path }}/run.sh
       run: |
         BASE="$(python3 -I "$PUSH_BASE")"
-        bash "$RUN"
+        # exec, so no process that still has GH_TOKEN in its environment outlives the lookup and the downloads.
+        exec bash "$RUN"

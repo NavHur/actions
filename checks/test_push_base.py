@@ -19,6 +19,8 @@ import yaml
 
 ACTIONS = Path(__file__).resolve().parents[1]
 OVERSIZED = "x" * 20_001 + "\n"  # over file-size's 20,000-byte cap
+BASE_FIELDS = ("pull_request.base.sha", "merge_group.base_sha", "before")  # each is empty in the other events
+BASE_EXPRESSION = f"${{{{ {' || '.join(f'github.event.{field}' for field in BASE_FIELDS)} }}}}"
 PRINT_BASE = 'echo "base=$BASE"\n'
 
 
@@ -82,7 +84,7 @@ class PushBase(unittest.TestCase):
         """Run the action's step as Actions does, with `script` in place of its run.sh when given."""
         [step] = yaml.safe_load((ACTIONS / action / "action.yml").read_text())["runs"]["steps"]
         values = {
-            "${{ github.event.pull_request.base.sha || github.event.before }}": base,
+            BASE_EXPRESSION: base,
             "${{ github.token }}": "job-token",
             "${{ github.action_path }}": str(ACTIONS / action),
             "${{ inputs.scope }}": "diff",
@@ -229,6 +231,7 @@ class PushBase(unittest.TestCase):
 
     def test_other_events_keep_their_base_and_ask_nothing(self):
         self.assert_base(self.failed, GITHUB_EVENT_NAME="pull_request")
+        self.assert_base(self.failed, GITHUB_EVENT_NAME="merge_group")
         self.assert_base(self.failed, GITHUB_REF_TYPE="tag")
         self.assert_base("", base="", GITHUB_EVENT_NAME="workflow_dispatch")
         self.assert_base("0" * 40, base="0" * 40)

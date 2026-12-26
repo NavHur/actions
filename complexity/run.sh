@@ -2,6 +2,14 @@
 # Install analyzers under a scratch HOME to protect self-hosted runners.
 set -euo pipefail
 
+# git and the repository's lint plugins run under this script and could read GH_TOKEN from its environment.
+# So it restarts without it, and only the download gets it back.
+if [ "${1:-}" != --token-on-stdin ]; then
+  exec env -u GH_TOKEN bash "$0" --token-on-stdin < <(printf '%s\n' "${GH_TOKEN:-}")
+fi
+unset download_token # an inherited variable of this name would stay exported
+IFS= read -r download_token
+
 scope="${SCOPE-diff}"
 case "$scope" in
   diff)
@@ -29,7 +37,7 @@ rm -rf "$scratch"
 mkdir -p "$scratch/home"
 measured_files >"$scratch/files"
 
-HOME="$scratch/home" python3 "$here/binaries.py" "$here/binaries.json" "$scratch/backup" --apply
+GH_TOKEN="$download_token" HOME="$scratch/home" python3 "$here/binaries.py" "$here/binaries.json" "$scratch/backup" --apply
 export PBP_COMPLEXITY="$scratch/home/.local/bin/pbp-complexity"
 export PBP_GODOT_GUARD="$scratch/home/.local/bin/godot-guard"
 
@@ -46,4 +54,5 @@ else
 fi
 
 # host-check queues local validation on Pedro's hosts; a CI job is already scheduled by its runner.
-HOST_CHECK_ACTIVE=1 python3 "$skill/scripts/measure_complexity.py" "$base" HEAD --check --over-only
+exec env HOST_CHECK_ACTIVE=1 bash "$here/../checks/plain_output.sh" \
+  python3 "$skill/scripts/measure_complexity.py" "$base" HEAD --check --over-only
