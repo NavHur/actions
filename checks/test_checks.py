@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 RUN = Path(__file__).resolve().parent / "run.sh"
 OVERSIZED = "x" * 20_001 + "\n"  # one line, over file-size's 20,000-byte cap
@@ -68,34 +69,48 @@ class Action(unittest.TestCase):
             env.pop("SCOPE", None)
         else:
             env["SCOPE"] = scope
-        return subprocess.run(["bash", str(RUN)], cwd=self.repo, env=env, capture_output=True, text=True)
+        # One stream, so that a failed assertion on stdout also shows why the action stopped, such as a refused download.
+        return subprocess.run(
+            ["bash", str(RUN)], cwd=self.repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
 
     def test_a_change_within_both_limits_passes(self):
         self.commit({"ok.py": SIMPLE})
         result = self.run_action()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("file-size: passed", result.stdout)
         self.assertIn("complexity: passed", result.stdout)
 
     def test_complexity_still_runs_after_file_size_fails(self):
         self.commit({"big.txt": OVERSIZED, "ok.py": SIMPLE})
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("::error title=file-size::", result.stdout)
         self.assertIn("complexity: passed", result.stdout)
 
     def test_both_failures_are_reported(self):
         self.commit({"big.txt": OVERSIZED, "over.py": OVER_COMPLEXITY})
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("::error title=file-size::", result.stdout)
         self.assertIn("::error title=complexity::", result.stdout)
         self.assertIn("nested: cognitive 10 > 6", result.stdout)
         self.assertIn("checks: failed: file-size complexity", result.stdout)
 
+    def test_a_failed_download_shows_its_reason_in_the_output(self):
+        gh = self.scratch / "bin/gh"
+        gh.parent.mkdir()
+        gh.write_text("#!/bin/sh\necho '401 Unauthorized' >&2\nexit 1\n")
+        gh.chmod(0o755)
+        self.commit({"ok.py": SIMPLE})
+        with mock.patch.dict(os.environ, PATH=f"{gh.parent}{os.pathsep}{os.environ['PATH']}"):
+            result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gh release download failed: 401 Unauthorized", result.stdout)
+
     def test_an_event_without_a_base_commit_compares_nothing(self):
         result = self.run_action(base="0" * 40)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("nothing to compare", result.stdout)
         self.assertNotIn("passed", result.stdout)
 
@@ -104,7 +119,7 @@ class Action(unittest.TestCase):
         self.base = self.git("rev-parse", "HEAD").strip()
         self.commit({"ok.py": SIMPLE})
         result = self.run_action(scope="tree")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("file-size: passed", result.stdout)
         self.assertIn("nested: cognitive 10 > 6", result.stdout)
         self.assertIn("checks: failed: complexity", result.stdout)
@@ -112,14 +127,14 @@ class Action(unittest.TestCase):
     def test_tree_scope_passes_a_clean_tree(self):
         self.commit({"ok.py": SIMPLE})
         result = self.run_action(scope="tree")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("file-size: passed", result.stdout)
         self.assertIn("complexity: passed", result.stdout)
 
     def test_tree_scope_without_a_base_commit_runs_only_complexity(self):
         self.commit({"big.txt": OVERSIZED, "over.py": OVER_COMPLEXITY})
         result = self.run_action(base="0" * 40, scope="tree")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("file-size has nothing to compare", result.stdout)
         self.assertNotIn("── file-size", result.stdout)
         self.assertIn("nested: cognitive 10 > 6", result.stdout)
@@ -134,7 +149,7 @@ class Action(unittest.TestCase):
 
     def test_an_unknown_scope_fails_before_any_check(self):
         result = self.run_action(scope="everything")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("::error title=checks::unknown scope 'everything'; use diff or tree", result.stdout)
         self.assertNotIn("──", result.stdout)
 

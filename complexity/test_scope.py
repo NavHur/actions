@@ -19,13 +19,13 @@ class Scope(ScratchRepo):
         self.commit("ok.py", AT_THE_LIMIT)
         self.assertEqual(self.run_action().returncode, 0)
         result = self.run_action(scope="tree")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("nested: cognitive 10 > 6", result.stdout)
 
     def test_tree_scope_passes_a_clean_tree(self):
         self.commit("ok.py", AT_THE_LIMIT)
         result = self.run_action(scope="tree")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("Complexity of", result.stdout)
         self.assertIn("EMPTY..HEAD", result.stdout)
 
@@ -33,7 +33,7 @@ class Scope(ScratchRepo):
         self.commit("over.js", JS_OVER_THE_LIMIT)
         self.base = "0" * 40
         result = self.run_action(scope="tree")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertNotIn("nothing to compare", result.stdout)
         self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
 
@@ -62,14 +62,14 @@ class Scope(ScratchRepo):
         self.base = "missing-revision"
         result = self.run_action()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(self.base, result.stderr)
+        self.assertIn(self.base, result.stdout)
         scratch = self.scratch / "runner/complexity"
         self.assertFalse((scratch / "home/.local/bin").exists())
         self.assertFalse((scratch / "skill").exists())
 
     def test_an_unknown_scope_fails(self):
         result = self.run_action(scope="everything")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("::error title=complexity::unknown scope 'everything'; use diff or tree", result.stdout)
 
 

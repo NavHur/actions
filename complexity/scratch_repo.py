@@ -65,4 +65,7 @@ class ScratchRepo(unittest.TestCase):
             env.pop("SCOPE", None)
         else:
             env["SCOPE"] = scope
-        return subprocess.run(["bash", str(RUN)], cwd=self.repo, env=env, capture_output=True, text=True)
+        # One stream, so that a failed assertion on stdout also shows why the action stopped, such as a refused download.
+        return subprocess.run(
+            ["bash", str(RUN)], cwd=self.repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
