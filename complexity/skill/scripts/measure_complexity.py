@@ -35,11 +35,11 @@ Languages and how each is measured:
   `[lint: warning]`, or `[lint passes]`, and reports functions the repository's
   stricter max catches. Files its `ignorePatterns` skip are tagged
   `[not lint-checked]`. A committed plugin path is read from the measured
-  revision; a package name loads from disk. A config that loads jsPlugins from
-  node_modules needs those packages installed first. String jsPlugins, or named
-  ones with a complexity rule, need all submodules. Otherwise, or on missing
-  entrypoints or plugin load failures, the group is unmeasured and fails
-  --check, as with other oxlint errors.
+  revision; a package name loads from disk. Only a config with a complexity
+  rule loads jsPlugins (string ones, and named ones such a rule uses): those in
+  node_modules must be installed, and any plugin needs all submodules.
+  Otherwise, or on missing entrypoints or plugin load failures, the group's
+  scored files are unmeasured and fail --check, as with other oxlint errors.
 - Python, PHP, Rust: NavHur/actions' pbp-complexity (PBP_COMPLEXITY, PATH, or
   an actions checkout's target/release); GDScript: godot-guard's `complexity --json`
   (0.6+; PBP_GODOT_GUARD, the repository's .venv, or PATH). See the NavHur/actions

@@ -44,25 +44,25 @@ class Function:
         """metric -> the limit it exceeds (the stricter of Pedro's and the repository's)."""
         over = {}
         for metric, limit in self.limits.items():
-            score = self.score(metric)
-            if score is None:
-                continue
-            threshold = self.exceeded_limit(metric, score, limit)
+            threshold = self.exceeded_limit(metric, limit)
             if threshold is not None:
                 over[metric] = threshold
         return over
 
-    def exceeded_limit(self, metric: str, score: int, limit: int) -> int | None:
+    def exceeded_limit(self, metric: str, limit: int) -> int | None:
         flagged = (self.lint or {}).get(metric)
         if flagged and flagged[1] is not None:
             limit = min(limit, flagged[1])
-        return limit if score > limit or flagged else None
+        score = self.score(metric)
+        return limit if flagged or (score is not None and score > limit) else None
 
     def over(self) -> list[str]:
         return [self.excess_text(metric, limit) for metric, limit in self.excess().items()]
 
     def excess_text(self, metric: str, limit: int) -> str:
-        score = self.score(metric) or 0
+        score = self.score(metric)
+        if score is None:
+            return f"{metric} not scored, but the repository's own {metric} rule rejects it"
         if score > limit:
             return f"{metric} {score} > {limit}"
         # The repository's rule counts another way, such as sonarjs, so its limit is not one on this score.

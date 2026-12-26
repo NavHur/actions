@@ -33,7 +33,7 @@ HOME="$scratch/home" python3 "$here/binaries.py" "$here/binaries.json" "$scratch
 export PBP_COMPLEXITY="$scratch/home/.local/bin/pbp-complexity"
 export PBP_GODOT_GUARD="$scratch/home/.local/bin/godot-guard"
 
-# The skill's own oxlint, for JS and TS files whose repository has none installed in this job. It installs
+# The skill's own oxlint, which scores every JS and TS file, whatever the repository installs. It installs
 # into a scratch copy, so the action's directory (shared by a self-hosted runner's jobs) stays clean.
 skill="$scratch/skill"
 cp -R "$here/skill" "$skill"

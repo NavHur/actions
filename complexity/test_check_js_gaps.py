@@ -82,6 +82,43 @@ class CheckJavaScriptGaps(JavaScriptCheckFixture):
         self.assertIn("INCOMPLETE: 1 changed file(s) not measured (b.js)", result.stdout)
         self.assertIn("app/c.js:1 flat: cyclomatic 21 > 16", result.stdout)
 
+    def test_a_config_that_cannot_be_read_as_one_keeps_every_score(self):
+        (self.repo / "app").mkdir()
+        (self.repo / "app/.oxlintrc.json").write_text("{}")
+        for name in ("b.js", "app/c.js"):
+            (self.repo / name).write_text(CYCLOMATIC_21)
+        rule = {"complexity": "error"}
+        for text, reason in (
+            ("", "invalid JSON"),
+            ("[]", "the config is not an object"),
+            ('{"rules": null}', "`rules` is not an object"),
+            ('{"overrides": {}}', "`overrides` is not a list"),
+            ('{"overrides": [3]}', "an override is not an object"),
+            ('{"overrides": [{"rules": []}]}', "`rules` is not an object"),
+            (json.dumps({"rules": rule, "jsPlugins": None}), "`jsPlugins` is not a list"),
+            (json.dumps({"rules": rule, "jsPlugins": [3]}), "a `jsPlugins` entry"),
+            (json.dumps({"rules": rule, "jsPlugins": [{"specifier": 3}]}), "a `jsPlugins` entry"),
+            (json.dumps({"rules": rule, "jsPlugins": [{"name": [], "specifier": "x"}]}), "a `jsPlugins` entry"),
+        ):
+            with self.subTest(text=text):
+                (self.repo / ".oxlintrc.json").write_text(text)
+                result = self.check()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(reason, result.stdout)
+                self.assertIn("INCOMPLETE: 1 changed file(s) not measured (b.js)", result.stdout)
+                self.assertIn("b.js:1 flat: cyclomatic 21 > 16", result.stdout)
+                self.assertIn("app/c.js:1 flat: cyclomatic 21 > 16", result.stdout)
+
+    def test_a_config_deleted_from_the_working_tree_is_not_read(self):
+        self.configure({"rules": {"complexity": ["error", {"max": 1}]}})
+        self.git("add", ".")
+        self.git("commit", "-qm", "config")
+        (self.repo / ".oxlintrc.json").unlink()
+        (self.repo / "b.js").write_text("function f() { return 0; }\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Config: (no .oxlintrc.json)", result.stdout)
+
     def test_files_without_functions_are_listed_and_pass(self):
         (self.repo / "constants.js").write_text("export const LIMIT = 6;\n")
         (self.repo / "constants.py").write_text("LIMIT = 6\n")

@@ -9,10 +9,13 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 from js_diagnostics import (
+    CYCLOMATIC_RULES,
+    SCORE as SCORE,  # Fleet imports it from here
     collect,
     expose_disabled_code,
     failures,
     ignored_files,
+    is_off,
     run_oxlint,
     scoring_failure,
     tag_with_oxlint,
@@ -42,7 +45,6 @@ PLUGIN_OVERRIDE = os.environ.get("PBP_OXLINT_PLUGIN")
 PLUGIN_CANDIDATES = plugin_candidates(SKILL_DIR, PLUGIN_OVERRIDE)
 PLUGIN = next((path for path in PLUGIN_CANDIDATES if path.is_file()), PLUGIN_CANDIDATES[0])
 CATEGORIES = ("correctness", "suspicious", "pedantic", "perf", "style", "restriction", "nursery")
-CYCLOMATIC_RULES = {"complexity", "eslint/complexity"}
 # Nothing here comes from the measured repository, so its config cannot turn a score off or lower it.
 SCORING_CONFIG = {
     "categories": {category: "off" for category in CATEGORIES},
@@ -69,11 +71,6 @@ def is_cognitive_rule(name: str) -> bool:
 
 def is_complexity_rule(name: str) -> bool:
     return name in CYCLOMATIC_RULES or is_cognitive_rule(name)
-
-
-def is_off(value: object) -> bool:
-    level = value[0] if isinstance(value, list) and value else value
-    return level in ("off", 0, "allow")
 
 
 def positional_threshold(value: object) -> int | None:
@@ -209,14 +206,45 @@ def repository_configs(root: Path, head: str | None) -> list[str]:
         listing = git(root, "ls-tree", "-r", "--name-only", "-z", head)
     else:  # the working tree, including configs not committed yet
         listing = git(root, "ls-files", "-z") + git(root, "ls-files", "--others", "--exclude-standard", "-z")
-    return [p for p in listing.split("\0") if PurePosixPath(p).name == ".oxlintrc.json" and not in_node_modules(p)]
+    configs = [p for p in listing.split("\0") if PurePosixPath(p).name == ".oxlintrc.json" and not in_node_modules(p)]
+    # The index still lists a config deleted from the working tree.
+    return configs if head else [p for p in configs if os.path.lexists(root / p)]
 
 
 def read_config(root: Path, head: str | None, path: str) -> dict:
+    text = read_file(root, head, path)
+    if text is None:
+        raise GroupUnmeasurable("the config could not be read")
     try:
-        return json.loads(strip_jsonc(read_file(root, head, path) or "{}"))
+        config = json.loads(strip_jsonc(text))
     except json.JSONDecodeError as error:
         raise GroupUnmeasurable(f"invalid JSON: {error}") from error
+    check_shape(config)
+    return config
+
+
+def require(value: object, kind: type, name: str) -> None:
+    if not isinstance(value, kind):
+        raise GroupUnmeasurable(f"{name} is not {'a list' if kind is list else 'an object'}")
+
+
+def check_shape(config: object) -> None:
+    """Reject a config whose parts that are read here have the wrong JSON type."""
+    require(config, dict, "the config")
+    require(config.get("rules", {}), dict, "`rules`")
+    require(config.get("overrides", []), list, "`overrides`")
+    for override in config.get("overrides", []):
+        require(override, dict, "an override")
+        require(override.get("rules", {}), dict, "`rules`")
+    require(config.get("jsPlugins", []), list, "`jsPlugins`")
+    if not all(map(is_plugin_entry, config.get("jsPlugins", []))):
+        raise GroupUnmeasurable("a `jsPlugins` entry is not a string or an object with string `name` and `specifier`")
+
+
+def is_plugin_entry(plugin: object) -> bool:
+    if isinstance(plugin, str):
+        return True
+    return isinstance(plugin, dict) and all(isinstance(plugin.get(key, ""), str) for key in ("name", "specifier"))
 
 
 def missing_plugin_reason() -> str:

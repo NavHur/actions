@@ -37,6 +37,15 @@ class MeasureConfig(unittest.TestCase):
                      "values": [1, 2,],} // end"""
         self.assertEqual(json.loads(measure_js.strip_jsonc(source)), {"url": 'https://x/"//', "values": [1, 2]})
 
+    def test_fleets_names_are_importable_from_the_measurer(self):
+        self.assertIs(measure_js.SCORE, js_diagnostics.SCORE)
+
+    def test_a_committed_config_that_cannot_be_read_is_unmeasurable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            with self.assertRaisesRegex(measure_js.GroupUnmeasurable, "could not be read"):
+                measure_js.read_config(Path(tmp), "HEAD", ".oxlintrc.json")
+
     def test_loose_rules_report_each_reason(self):
         limits = {"cognitive": 6, "cyclomatic": 18}
         self.assertEqual(measure_js.looser_than_limits("complexity", "off", limits), "turns it off")

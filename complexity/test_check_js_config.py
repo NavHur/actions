@@ -122,6 +122,28 @@ class CheckConfiguredJavaScript(JavaScriptCheckFixture):
                 self.assertIn(f"b.js:{line}", flagged, output)
                 self.assertEqual(len(flagged), 2, output)  # its row in the list, and in the summary
 
+    def test_a_report_on_a_property_name_flags_its_function_and_leaves_other_files_measured(self):
+        self.configure_plugin(REPORTING_PLUGIN.replace("REPORTED", "Property(node) { report(node.key); }"))
+        (self.repo / "b.js").write_text(
+            "function outer() {\n  return {\n    foo: function (a) { if (a) return 1; },\n  };\n}\n"
+        )
+        (self.repo / "c.js").write_text("function other() { return 1; }\n")
+        self.assert_fails_with("b.js:3 foo: cognitive not scored, but the repository's own cognitive rule rejects it")
+
+    def test_a_nested_functions_verdict_fails_only_an_edit_inside_it(self):
+        reported = "FunctionDeclaration(node) { if (node.id.name === 'inner') report(node.id); }"
+        self.configure_plugin(REPORTING_PLUGIN.replace("REPORTED", reported))
+        source = "function outer(a) {\n  function inner(b) {\n    return b;\n  }\n  return inner(a);\n}\n"
+        (self.repo / "b.js").write_text(source)
+        self.git("add", "b.js")
+        self.git("commit", "-qm", "nested")
+        (self.repo / "b.js").write_text(source.replace("inner(a)", "inner(a) + 1"))
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("INCOMPLETE", result.stdout)
+        (self.repo / "b.js").write_text(source.replace("return b;", "return b + 1;"))
+        self.assert_fails_with("b.js:2 inner: cognitive not scored")
+
     def test_a_flagged_line_without_a_scored_function_leaves_the_file_unmeasured(self):
         self.configure_plugin(REPORTING_PLUGIN.replace("REPORTED", "Program(node) { report(node.body[0]); }"))
         (self.repo / "b.js").write_text("const limit = 1;\nfunction f(a) { if (a) return 1; }\n")

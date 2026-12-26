@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple, NoReturn
@@ -21,7 +22,11 @@ NAME = re.compile(r"`(.*)`", re.DOTALL)
 # Disable directives in comment openers only: elsewhere a rewrite changes code, such as a plugin's import path.
 # A str pattern, as oxlint also skips Unicode spaces that a bytes `\s` does not match.
 DISABLE_DIRECTIVE = re.compile(r"((?://|/\*|<!--|-->)\s*(?:eslint|oxlint))-disable")
-METHOD_NAME_END = re.compile(rb"[ \t\]]*")
+# What can stand between a method's or property's name and its function: `]` of a computed key, `?` of an optional
+# method, `:` of a property, whitespace and comments.
+NAME_GAP = re.compile(rb"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*\n|[\]?:])*")
+CYCLOMATIC_RULES = ("complexity", "eslint/complexity")
+SEVERITY_RANK = {"warning": 1, "error": 2}
 
 
 def report_oxlint_failure(result: subprocess.CompletedProcess) -> NoReturn:
@@ -92,9 +97,9 @@ def ignored_files(oxlint: Path, config: Path, files: list[Path], files_read: int
 class Finding(NamedTuple):
     """What one complexity diagnostic says about the code at `offset`."""
     path: str
-    metric: str
     offset: int
     length: int
+    metric: str
     line: int
     name: str
     text: str  # the message without the name, which the measured code chooses
@@ -128,7 +133,7 @@ def read_finding(diagnostic: dict, metric: str, tree: Path, given: set[str]) -> 
     if not labels:
         raise GroupUnmeasurable(f"oxlint gave no position in {path} for: {message}")
     span, name = labels[0]["span"], NAME.search(message)
-    return Finding(path, metric, span["offset"], span["length"], span["line"], name.group(1) if name else "<anonymous>",
+    return Finding(path, span["offset"], span["length"], metric, span["line"], name.group(1) if name else "<anonymous>",
                    NAME.sub("", message), diagnostic.get("severity", ""))
 
 
@@ -199,6 +204,8 @@ def tag_with_oxlint(functions: list[Function], oxlint: Path, config: Path, tree:
     Those files' functions stay untagged: they keep their scores, but a stricter repository limit on them is unknown.
     A file the repository ignores has no such limit, so its functions stay untagged too.
     """
+    if turns_on_cyclomatic(json.loads(config.read_text())) and not reports_cyclomatic(oxlint, config.parent):
+        raise GroupUnmeasurable(f"{oxlint} ignores the `complexity` rule the config turns on; upgrade oxlint")
     scored = sorted({function.path for function in functions})
     paths = [tree / path for path in scored]
     report = run_oxlint(oxlint, config, paths)
@@ -210,31 +217,69 @@ def tag_with_oxlint(functions: list[Function], oxlint: Path, config: Path, tree:
     return failed
 
 
+def is_off(value: object) -> bool:
+    level = value[0] if isinstance(value, list) and value else value
+    return level in ("off", 0, "allow")
+
+
+def turns_on_cyclomatic(config: dict) -> bool:
+    scopes = (config, *config["overrides"])
+    return any(not is_off(scope["rules"].get(name, "off")) for scope in scopes for name in CYCLOMATIC_RULES)
+
+
+def reports_cyclomatic(oxlint: Path, directory: Path) -> bool:
+    """Whether `oxlint` has the `complexity` rule: one too old for it drops the rule without an error.
+
+    Asked by linting a probe, as `number_of_rules` leaves out rules that only overrides turn on in some versions.
+    """
+    with tempfile.TemporaryDirectory(dir=directory) as scratch:
+        probe, config = Path(scratch, "probe.js"), Path(scratch, "probe.oxlintrc.json")
+        probe.write_text("function probe() {}\n")
+        config.write_text(json.dumps({"rules": {"complexity": ["warn", {"max": 0}]}}))
+        diagnostics = run_oxlint(oxlint, config, [probe]).diagnostics
+    return any(diagnostic_metric(d.get("code", "")) == "cyclomatic" for d in diagnostics)
+
+
 def apply_verdicts(checked: list[Function], verdicts: list[tuple[Function, Finding]]) -> None:
     """Tag the `checked` functions: one that lint did not report passes it."""
     for function in checked:
         function.lint = {}
     for function, finding in verdicts:
         if function.lint is not None:
-            function.lint[finding.metric] = (finding.severity, finding.maximum)
+            verdict = (finding.severity, finding.maximum)
+            function.lint[finding.metric] = stricter_verdict(function.lint.get(finding.metric, verdict), verdict)
+
+
+def stricter_verdict(first: tuple[str, int | None], second: tuple[str, int | None]) -> tuple[str, int | None]:
+    """The stronger severity and the lowest stated maximum of two rules' verdicts on one metric."""
+    severity = max(first[0], second[0], key=lambda level: SEVERITY_RANK.get(level, 0))
+    return severity, min((maximum for _, maximum in (first, second) if maximum is not None), default=None)
 
 
 def judged_function(finding: Finding, functions: list[Function], tree: Path) -> Function:
-    """The function a repository rule reported. The rule may report only its name or arrow, as sonarjs does."""
-    scored = [f for f in functions if f.path == finding.path and f.score(finding.metric) is not None]
-    exact = [f for f in scored if (f.offset, f.end_offset) == (finding.offset, finding.end)]
-    candidates = exact or named_method(finding, scored, tree) or functions_around(finding, scored)
+    """The function a repository rule reported. The rule may report only its name or arrow, as sonarjs does.
+
+    It need not have a score of the rule's metric: pbp counts a nested function's cognitive score in its parent.
+    """
+    in_file = [f for f in functions if f.path == finding.path]
+    exact = [f for f in in_file if (f.offset, f.end_offset) == (finding.offset, finding.end)]
+    candidates = exact or named_function(finding, in_file, tree) or functions_around(finding, in_file)
     if not candidates:
         raise GroupUnmeasurable(f"its {finding.metric} rule reported {finding.path}:{finding.line}, "
                                 "where no function was scored")
     return min(candidates, key=lambda f: f.end_offset - f.offset)
 
 
-def functions_around(finding: Finding, scored: list[Function]) -> list[Function]:
-    return [f for f in scored if f.offset <= finding.offset and finding.end <= f.end_offset]
+def functions_around(finding: Finding, in_file: list[Function]) -> list[Function]:
+    return [f for f in in_file if f.offset <= finding.offset and finding.end <= f.end_offset]
 
 
-def named_method(finding: Finding, scored: list[Function], tree: Path) -> list[Function]:
-    """The method whose name was reported. Its own span starts after the name, at the parameters."""
-    after_name = METHOD_NAME_END.match((tree / finding.path).read_bytes(), finding.end)
-    return [f for f in scored if after_name and f.offset == after_name.end()]
+def named_function(finding: Finding, in_file: list[Function], tree: Path) -> list[Function]:
+    """The method or property function whose name was reported: its own span starts after the name."""
+    source = (tree / finding.path).read_bytes()
+    gap = NAME_GAP.match(source, finding.end).group()
+    start = finding.end + len(gap)
+    # On a later line, only parameters or a property's value belong to the name; other code is the next statement.
+    if b"\n" in gap and b":" not in gap and not source.startswith((b"(", b"<"), start):
+        return []
+    return [f for f in in_file if f.offset == start]
