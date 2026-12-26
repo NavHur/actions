@@ -175,9 +175,10 @@ pinned oxlint. Install PyYAML
 with `python3 -m pip install pyyaml==6.0.3` in the environment running
 `make test`.
 
-The Godot fixture tests need Bash 4+ and GNU sha256sum. On macOS, run
-`brew install bash coreutils` and put `$(brew --prefix)/bin` before system
-tools on PATH.
+The Godot fixture tests need Bash 4+ and GNU sha256sum. The release tests
+need Bash 4.4+, GNU sha256sum, jq and Python 3.11+ as `python3`. On macOS, run
+`brew install bash coreutils jq python` and put `$(brew --prefix)/bin` before
+system tools on PATH.
 
 `make rust` checks the crate (cargo fmt, clippy, cargo test). `make parity`
 builds the release scorer and runs `parity/` and `oxlint-rules/`'s Python

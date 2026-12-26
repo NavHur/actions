@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 RUN = Path(__file__).resolve().parent / "run.sh"
 WORKFLOW = RUN.parent.parent / ".github/workflows/tag.yml"
 
@@ -150,6 +152,17 @@ class Action(unittest.TestCase):
 class Workflow(unittest.TestCase):
     def test_pending_runs_queue_instead_of_replacing_each_other(self):
         self.assertRegex(WORKFLOW.read_text(), r"(?m)^concurrency:\n(?:  [^\n]*\n)*  queue: max\s*$")
+
+    def test_tags_the_commit_that_test_passed_on_main(self):
+        workflow = yaml.safe_load(WORKFLOW.read_text())
+        # YAML 1.1 reads the key `on` as true.
+        self.assertEqual(workflow[True]["workflow_run"]["workflows"], ["Test"])
+        self.assertEqual(workflow[True]["workflow_run"]["branches"], ["main"])
+        checkout, tag = workflow["jobs"]["tag"]["steps"]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        # Without a ref, a workflow_run job checks out the newest main, which Test may not have passed.
+        self.assertEqual(checkout["with"]["ref"], "${{ github.event.workflow_run.head_sha }}")
+        self.assertEqual(tag["run"], "bash tag/run.sh")
 
     def test_tags_only_after_a_passing_main_push_test(self):
         # workflow_run also fires for pull request Test runs, a fork's branch named main included, and Tag holds a

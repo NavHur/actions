@@ -30,14 +30,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version="$(jq -r .version oxlint-rules/package.json)"
-          if [[ "$TAG" != "oxlint-rules-v$version" ]]; then
-            echo "::error::$TAG does not match oxlint-rules/package.json's version $version"
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::$TAG points to $GITHUB_SHA, which is not on main"
-            exit 1
-          fi
+          bash release/verify_tag.sh oxlint-rules-v "$version" oxlint-rules/package.json
       # rustup reads rust-toolchain.toml; make parity builds the scorer the rule is cross-checked against.
       - run: rustup show active-toolchain
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0

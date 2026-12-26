@@ -20,6 +20,7 @@ test:
 	python3 -m unittest discover -s complexity -p "test_*.py"
 	python3 -m unittest discover -s checks -p "test_*.py"
 	python3 -m unittest discover -s tag -p "test_*.py"
+	python3 -m unittest discover -s release -p "test_*.py"
 	python3 -m unittest discover -s run-parallel -p "test_*.py"
 	python3 -m unittest discover -s setup-vp-ci -p "test_*.py"
 	python3 -m unittest discover -s setup-godot -p "test_*.py"
