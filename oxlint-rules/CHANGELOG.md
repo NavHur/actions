@@ -14,6 +14,12 @@
   you name beside those Git lists.
 - Without `--git-files`, the command also fails when given no files. Before, it
   passed without checking any.
+- The command asks Oxlint which `no-nested-ternary` options each template file
+  gets, instead of matching `overrides` itself
+  ([#97](https://github.com/NavHur/actions/issues/97)). It now agrees with
+  Oxlint on `../` globs, on a `**` inside braces or beside other wildcards, and
+  on `./!name`. This adds one Oxlint run for each config that sets the rule.
+- `max-props/template-ternaries.mjs` no longer exports `acrossFunctionsOption`.
 
 ## 0.6.0
 

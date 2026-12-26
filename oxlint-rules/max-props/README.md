@@ -197,8 +197,9 @@ This repository has no oxfmt, so `build.mjs` runs with a consumer repo's:
    project's `no-nested-ternary` rule sets `acrossFunctions: true`. It reads that
    option from `--native-config PATH`, or else from the nearest oxlint config
    (`.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.config.ts` or `oxlint.config.mts`)
-   between each file and the project root, applying matching `overrides` in order over the top-level
-   `rules` for each file. It defaults
+   between each file and the project root. Oxlint itself applies that config's
+   `overrides`: the companion lints an empty stub at each file's path with a probe
+   rule that reports the option it was given. It defaults
    to `node_modules/.bin/oxlint`, 8 props, and the `props` plugin namespace.
    Pass `--oxlint PATH`, `--max N`, or `--plugin-namespace pbp` (for the merged
    plugin) before `--` to match your project's lint setup. Existing
