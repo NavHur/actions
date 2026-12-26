@@ -1,5 +1,6 @@
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -76,21 +77,11 @@ class CiCacheTest(unittest.TestCase):
         (self.temp / "work").mkdir()
         self.repo = Checkout(self.temp / "work", self.temp / "state")
 
-    def test_a_recorded_tree_passes_until_the_tree_or_key_changes(self):
-        self.assertEqual(self.repo.run("passed-check", "gate")["hit"], "false")
-        self.repo.run("passed-record", "gate")
-        self.assertEqual(self.repo.run("passed-check", "gate")["hit"], "true")
-        self.assertEqual(self.repo.run("passed-check", "gate-godot-4.8")["hit"], "false")
-        self.repo.commit({"main.gd": "extends Node2D\n"})
-        self.assertEqual(self.repo.run("passed-check", "gate")["hit"], "false")
-
-    def test_a_merge_commit_with_the_tested_tree_passes(self):
-        self.repo.git("switch", "-q", "-c", "feature")
-        self.repo.commit({"main.gd": "extends Node2D\n"})
-        self.repo.run("passed-record", "gate")
-        self.repo.git("switch", "-q", "main")
-        self.repo.git("merge", "-q", "--no-ff", "-m", "merge", "feature")
-        self.assertEqual(self.repo.run("passed-check", "gate")["hit"], "true")
+    def test_a_job_cannot_record_or_read_a_pass(self):
+        for command in ("passed-check", "passed-record"):
+            with self.subTest(command=command):
+                self.assertEqual(self.repo.run_raw(command, "gate").returncode, 2)
+        self.assertFalse((self.temp / "state").exists())
 
     def test_restore_pins_assets_and_round_trips_the_import_cache(self):
         first = self.repo.run("godot-restore", "godot-4.7.1")
@@ -146,6 +137,68 @@ class CiCacheTest(unittest.TestCase):
         self.assertEqual(os.stat(self.repo.path / "data/items.csv.import").st_mtime, 0)
         self.repo.commit({"data/items.csv": "a,b,c\n"})
         self.assertNotEqual(self.repo.run("godot-restore", "godot-4.7.1")["key"], before)
+
+    def restored_key(self, files):
+        self.repo.commit(files)
+        return self.repo.run("godot-restore", "godot-4.7.1")["key"]
+
+    def test_a_changed_import_script_changes_the_key(self):
+        for reference in ("res://tools/post.gd", "uid://c8a1b2"):
+            with self.subTest(reference=reference):
+                scene = {"hero.glb": "glb", "hero.glb.import": f'[params]\nimport_script/path="{reference}"\n'}
+                script = {"tools/post.gd": "one", "tools/post.gd.uid": "uid://c8a1b2\n"}
+                before = self.restored_key({**scene, **script})
+                self.assertNotEqual(self.restored_key({"tools/post.gd": "two"}), before)
+
+    def test_spacing_and_quoted_keys_still_name_the_import_script(self):
+        self.restored_key({"tools/post.gd": "0"})
+        lines = ('import_script/path = "res://tools/post.gd"', '"import_script/path"="res://tools/post.gd"')
+        for number, line in enumerate(lines, 1):
+            with self.subTest(line=line):
+                before = self.restored_key({"hero.glb": "glb", "hero.glb.import": f"[params]\n{line}\n"})
+                self.assertNotEqual(self.restored_key({"tools/post.gd": str(number)}), before)
+
+    def test_a_relative_import_script_is_found_beside_its_import_file(self):
+        scene = {"models/hero.glb": "glb", "models/hero.glb.import": '[params]\nimport_script/path="post.gd"\n'}
+        before = self.restored_key({**scene, "models/post.gd": "one"})
+        self.assertNotEqual(self.restored_key({"models/post.gd": "two"}), before)
+
+    def test_malformed_gltf_fields_keep_their_valid_siblings_in_the_key(self):
+        valid = {"uri": "skin.ktx2"}
+        shapes = {
+            "null array": {"buffers": None, "images": [valid]},
+            "number array": {"buffers": 1, "images": [valid]},
+            "number part": {"images": [1, valid]},
+            "string part": {"images": ["uri", valid]},
+            "null uri": {"images": [{"uri": None}, valid]},
+            "number uri": {"images": [{"uri": 1}, valid]},
+        }
+        for number, (shape, scene) in enumerate(shapes.items()):
+            with self.subTest(shape=shape):
+                before = self.restored_key({"hero.gltf": json.dumps(scene), "skin.ktx2": f"{number} one"})
+                self.assertNotEqual(self.restored_key({"skin.ktx2": f"{number} two"}), before)
+
+    def test_a_changed_gltf_buffer_or_image_changes_the_key(self):
+        parts = {
+            "buffers": [{"uri": "hero%20mesh.bin"}, {"uri": "data:;base64,AA=="}],
+            "images": [{"uri": "../skin.ktx2"}, {"uri": "tex\\a.ktx2"}, {"uri": "tex%5Cb.ktx2"}],
+        }
+        files = ("models/hero mesh.bin", "skin.ktx2", "models/tex/a.ktx2", "models/tex/b.ktx2")
+        before = self.restored_key({"models/hero.gltf": json.dumps(parts), **dict.fromkeys(files, "one")})
+        for part in files:
+            with self.subTest(part=part):
+                after = self.restored_key({part: "two"})
+                self.assertNotEqual(after, before)
+                before = after
+
+    def test_a_gltf_that_is_not_json_or_names_missing_files_still_restores(self):
+        for text in ("version https://git-lfs", "[]", '{"buffers": [{"uri": "../../gone.bin"}, {}]}'):
+            with self.subTest(text=text):
+                self.assertTrue(self.restored_key({"hero.gltf": text}).startswith("godot-4.7.1-"))
+
+    def test_an_unrelated_script_or_binary_stays_out_of_the_key(self):
+        before = self.restored_key({"hero.png.import": '[params]\nimport_script/path=""\n'})
+        self.assertEqual(self.restored_key({"main.gd": "extends Node2D\n", "data.bin": "one"}), before)
 
     def test_a_project_that_ignores_import_files_still_pins_and_keys_its_images(self):
         self.repo.git("rm", "-q", "--cached", "art/hero.png.import")

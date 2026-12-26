@@ -110,7 +110,7 @@ same warning and fallback apply when no usable ancestor is within that cap.
   ```
 
 - `ci-cache`: runner-local CI state for self-hosted runners. Inputs `command`
-  (`passed-check`, `passed-record`, `godot-restore`, `godot-save`) and `key`.
+  (`godot-restore`, `godot-save`) and `key`.
 
 - `run-parallel`: run `name=command` lines (input `commands`) at once, wait
   for all of them, print each in its own log group with its exit status and

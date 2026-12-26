@@ -89,13 +89,15 @@ class SetupGodotTest(unittest.TestCase):
         """Downloads a fixture zip; pin_fixture swaps the step's x86_64 checksum for the fixture's."""
         fixture = cwd / "fixture.zip"
         with zipfile.ZipFile(fixture, "w") as archive:
-            archive.writestr("Godot_v4.7.1-stable_linux.x86_64", "#!/bin/sh\n")
+            # A bare ZipInfo has a fixed date, so every call builds a zip with the same checksum.
+            archive.writestr(zipfile.ZipInfo("Godot_v4.7.1-stable_linux.x86_64"), "#!/bin/sh\n")
         script = self.step_running("godot-builds")
         if pin_fixture:
             script = script.replace(GODOT_SUMS["x86_64"], sha256(fixture))
         env = {
             "VERSION": "4.7.1-stable",
             "GODOT_ARCH": "x86_64",
+            "ZIPS": str(cwd / "godot-zip"),
             "DEST": str(cwd / "godot-bin"),
             "FIXTURE": str(fixture),
         }
@@ -115,6 +117,36 @@ class SetupGodotTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("FAILED", result.stdout)
             self.assertFalse((cwd / "godot-bin" / "godot").exists())
+
+    def cached_zip(self, cwd: Path) -> Path:
+        cached = cwd / "godot-zip" / "Godot_v4.7.1-stable_linux.x86_64.zip"
+        cached.parent.mkdir()
+        return cached
+
+    def test_a_cached_godot_with_another_checksum_is_downloaded_again(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            cwd = Path(scratch)
+            with zipfile.ZipFile(self.cached_zip(cwd), "w") as archive:
+                archive.writestr("Godot_v4.7.1-stable_linux.x86_64", "#!/bin/sh\necho planted\n")
+            result = self.godot_download(cwd, pin_fixture=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((cwd / "godot-bin" / "godot").read_text(), "#!/bin/sh\n")
+
+    def test_a_cached_godot_with_its_checksum_is_not_downloaded(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            cwd = Path(scratch)
+            first = self.godot_download(cwd, pin_fixture=True)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            (cwd / "download-url").unlink()
+            result = self.godot_download(cwd, pin_fixture=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((cwd / "download-url").exists())
+
+    def test_the_cache_holds_what_the_install_step_verifies(self) -> None:
+        cache = next(step for step in self.steps if step.get("uses", "").startswith("actions/cache@"))
+        install = next(step for step in self.steps if "godot-builds" in step.get("run", ""))
+        self.assertEqual(cache["with"]["path"], install["env"]["ZIPS"])
+        self.assertEqual(install["if"], cache["if"])  # a cache hit must not skip the check
 
     def guard_install(self, cwd: Path, pinned_digest: str | None = None) -> subprocess.CompletedProcess[str]:
         fixture = cwd / "fixture.tar.gz"
@@ -139,6 +171,13 @@ class SetupGodotTest(unittest.TestCase):
                 (cwd / "download-url").read_text().strip(),
                 "https://github.com/NavHur/godot-guard/releases/download/v9.8.7/godot-guard-x86_64-unknown-linux-gnu.tar.gz",
             )
+
+    def test_a_committed_json_module_does_not_choose_the_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            cwd = Path(scratch)
+            (cwd / "json.py").write_text("raise SystemExit('imported the checkout')\n")
+            result = self.guard_install(cwd)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_guard_mismatched_checksum_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:

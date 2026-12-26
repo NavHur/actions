@@ -1,7 +1,11 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # "/" reads .github/workflows. A composite action's own pins need its folder.
+    directories:
+      - /
+      - /setup-godot
+      - /setup-vp-ci
     schedule:
       interval: weekly
     groups:
@@ -9,5 +13,23 @@ updates:
         patterns:
           - "NavHur/*"
       third-party-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns:
+          - "*"
+  - package-ecosystem: npm
+    directories:
+      - /complexity/skill
+      - /oxlint-rules/max-props
+    schedule:
+      interval: weekly
+    groups:
+      npm:
         patterns:
           - "*"

@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """Runner-local CI state for self-hosted runners, kept on the runner's disk between jobs.
 
-Several runners of one repository share this state, so every write lands by an atomic create or
-rename, and the godot entries' `.lock` keeps pruning away from a restore still copying an entry.
-
-`passed` remembers each tree a job passed, so a later run on the same tree (a merge commit whose
-tree the pull request already tested) can skip its work. `godot` keeps a Godot project's `.godot`
-directory and `.import` files per cache key, replacing actions/cache's upload and download.
+`godot` keeps a Godot project's `.godot` directory and `.import` files per cache key, replacing
+actions/cache's upload and download. Several runners of one repository share this state, so every
+write lands by an atomic create or rename, and the entries' `.lock` keeps pruning away from a
+restore still copying an entry.
 
 State lives under $FLEET_CI_STATE, default ~/.cache/fleet-ci, one directory per repository
 ($GITHUB_REPOSITORY). Run from the checkout's root:
-`ci_cache.py passed-check KEY`, `passed-record KEY`, `godot-restore PREFIX`, `godot-save KEY`.
+`ci_cache.py godot-restore PREFIX`, `godot-save KEY`.
 """
 
 import argparse
 import fcntl
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -23,9 +22,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 
-PASS_MAX_AGE_S = 30 * 24 * 3600
 GODOT_ENTRIES_KEPT = 3
 GODOT_DIR = ".godot"
 TRASH_PREFIX = ".trash-"
@@ -36,6 +35,8 @@ STAGING_MAX_AGE_S = 3600
 # Source types Godot imports, pinned even where their `.import` file is untracked.
 # Godot re-imports any source whose modification time moved, so restore pins them.
 IMPORTED = re.compile(r"\.(png|jpe?g|webp|svg|wav|ogg|mp3|ttf|otf|woff2?|glb|gltf|fbx|obj)$", re.I)
+# The script a scene's `.import` file names, which Godot runs on the imported scene.
+IMPORT_SCRIPT = re.compile(r'^[ \t]*(?P<quote>"?)import_script/path(?P=quote)[ \t]*=[ \t]*"(?P<value>[^"]+)"', re.M)
 
 
 def state_root():
@@ -48,40 +49,12 @@ def entry_name(key):
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def head_tree():
-    return subprocess.run(
-        ["git", "rev-parse", "HEAD^{tree}"], check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-
 def set_output(name, value):
     print(f"{name}={value}")
     path = os.environ.get("GITHUB_OUTPUT")
     if path:
         with open(path, "a") as output:
             output.write(f"{name}={value}\n")
-
-
-def pass_stamp(key):
-    return state_root() / "passed" / entry_name(f"{head_tree()}\n{key}")
-
-
-def passed_check(key):
-    set_output("hit", "true" if pass_stamp(key).exists() else "false")
-
-
-def passed_record(key):
-    stamp = pass_stamp(key)
-    stamp.parent.mkdir(parents=True, exist_ok=True)
-    stamp.touch()
-    cutoff = time.time() - PASS_MAX_AGE_S
-    for old in stamp.parent.iterdir():
-        try:
-            expired = old.stat().st_mtime < cutoff
-        except FileNotFoundError:
-            continue  # a concurrent record pruned it first
-        if expired:
-            old.unlink(missing_ok=True)
 
 
 def import_files(root):
@@ -107,19 +80,68 @@ def pinned_assets(tracked):
     return set(imports) | {source for source in sources if Path(source).is_file()} | typed
 
 
+def import_script(import_file, tracked):
+    """The script the `.import` file names by `res://` or relative path, or by the id in its `.uid` file."""
+    named = IMPORT_SCRIPT.search(Path(import_file).read_text(errors="replace"))
+    if not named:
+        return None
+    value = named["value"]
+    if value.startswith("uid://"):
+        ids = (path for path in tracked if path.endswith(".uid"))
+        return next((path.removesuffix(".uid") for path in ids if Path(path).read_text().strip() == value), None)
+    if value.startswith("res://"):
+        return value.removeprefix("res://")
+    return os.path.normpath(os.path.join(os.path.dirname(import_file), value))
+
+
+def gltf_uris(scene):
+    """The `uri` strings of a glTF scene's buffers and images."""
+    arrays = (scene.get("buffers"), scene.get("images"))
+    parts = [part for array in arrays if isinstance(array, list) for part in array if isinstance(part, dict)]
+    return [part["uri"] for part in parts if isinstance(part.get("uri"), str)]
+
+
+def gltf_side_files(gltf):
+    """The buffers and images a `.gltf` file loads from beside it."""
+    try:
+        scene = json.loads(Path(gltf).read_bytes())
+    except ValueError:
+        return []  # Godot cannot import it either, so it has no imported data to go stale
+    if not isinstance(scene, dict):
+        return []
+    uris = gltf_uris(scene)
+    # As Godot does, read a decoded backslash as a path separator.
+    paths = [urllib.parse.unquote(uri).replace("\\", "/") for uri in uris if not uri.startswith("data:")]
+    return [os.path.normpath(os.path.join(os.path.dirname(gltf), path)) for path in paths]
+
+
+def side_files(pinned, tracked):
+    """The tracked import scripts named by `.import` files, and the buffers and images named by `.gltf` files."""
+    scripts = {import_script(path, tracked) for path in pinned if path.endswith(".import")}
+    parts = {part for path in pinned if path.lower().endswith(".gltf") for part in gltf_side_files(path)}
+    return (scripts | parts) & set(tracked) - pinned
+
+
+def file_digest(name):
+    return name.encode() + b"\0" + hashlib.sha256(Path(name).read_bytes()).digest()
+
+
 def pinned_assets_key(prefix):
-    """Pin the assets to mtime 0; the key hashes them and project.godot.
+    """Pin the assets to mtime 0; the key hashes them, their side files and project.godot.
 
     The assets are the tracked `.import` files with their sources, plus the tracked imported types
     outside `.gdignore` directories. Pinned times make Godot's import of a restored entry a no-op
     for unchanged assets, and the key makes a hit mean identical assets.
     """
     listed = subprocess.run(["git", "ls-files", "-z"], check=True, capture_output=True).stdout
-    pinned = pinned_assets(listed.decode().split("\0"))
+    tracked = listed.decode().split("\0")
+    pinned = pinned_assets(tracked)
     digest = hashlib.sha256()
     for name in sorted(pinned):
         os.utime(name, (0, 0))
-        digest.update(name.encode() + b"\0" + hashlib.sha256(Path(name).read_bytes()).digest())
+        digest.update(file_digest(name))
+    for name in sorted(side_files(pinned, tracked)):
+        digest.update(file_digest(name))
     digest.update(Path("project.godot").read_bytes())
     return f"{prefix}-{digest.hexdigest()}"
 
@@ -238,8 +260,6 @@ def remove_tree(path):
 
 
 COMMANDS = {
-    "passed-check": (passed_check, "set output hit=true when this tree passed under KEY"),
-    "passed-record": (passed_record, "record that this tree passed under KEY"),
     "godot-restore": (godot_restore, "pin assets, set output key=KEY-<assets hash>, restore its entry"),
     "godot-save": (godot_save, "save .godot and the .import files under KEY, the key restore set"),
 }
