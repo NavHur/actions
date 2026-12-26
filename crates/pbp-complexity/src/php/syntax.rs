@@ -7,6 +7,7 @@ use mago_database::file::FileId;
 use mago_span::{HasSpan, Span};
 
 use super::grammar::first_violation;
+use super::lines::line_of;
 use mago_syntax::cst::Program;
 use mago_syntax::parser::parse_file_content_with_settings;
 use mago_syntax::settings::{LexerSettings, ParserSettings};
@@ -27,22 +28,18 @@ pub fn parse<'arena>(
     if let Some(error) = program.errors.first() {
         return Err(format!(
             "ParseError: {error} on line {}",
-            line_of(source, error.span())
+            line_of(source, offset_of(error.span()))
         ));
     }
     match first_violation(program) {
         Some(span) => Err(format!(
             "ParseError: syntax error, unexpected token on line {}",
-            line_of(source, span)
+            line_of(source, offset_of(span))
         )),
         None => Ok(program),
     }
 }
 
-fn line_of(source: &str, span: Span) -> usize {
-    let offset = (span.start.offset as usize).min(source.len());
-    1 + source.as_bytes()[..offset]
-        .iter()
-        .filter(|&&byte| byte == b'\n')
-        .count()
+fn offset_of(span: Span) -> usize {
+    span.start.offset as usize
 }

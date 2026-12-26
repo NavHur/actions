@@ -6,10 +6,10 @@ use mago_syntax::cst::cst::{
     AnonymousClass, ArrowFunction, Assignment, AssignmentOperator, AttributeList, Binary,
     BinaryOperator, Break, Class, ClassLikeMember, Closure, Conditional, Continue, DoWhile, Enum,
     Expression, For, Foreach, Function as FunctionDeclaration, FunctionCall,
-    FunctionLikeParameterList, Goto, If, IfBody, Instantiation, Interface, Literal, Match,
-    MatchArm, Method, MethodBody, MethodCall, Namespace, NullSafeMethodCall, Property,
-    PropertyHookBody, PropertyHookList, Statement, StaticMethodCall, Switch, SwitchCase, Trait,
-    Try, While,
+    FunctionLikeParameterList, Goto, If, IfBody, IfColonDelimitedBody, IfStatementBody,
+    Instantiation, Interface, Literal, Match, MatchArm, Method, MethodBody, MethodCall, Namespace,
+    NullSafeMethodCall, Property, PropertyHookBody, PropertyHookList, Statement, StaticMethodCall,
+    Switch, SwitchCase, Trait, Try, While,
 };
 use mago_syntax::cst::{Program, Sequence};
 use mago_syntax::walker::{
@@ -18,13 +18,14 @@ use mago_syntax::walker::{
     walk_null_safe_method_call_mut, walk_static_method_call_mut,
 };
 
+use super::lines;
 use super::recursion::{Own, Receiver, self_capture};
 use crate::scorer::{Function, Scorer, operator_runs};
 
 /// Score every function in `program`, the tree of `source`.
 pub(super) fn score(source: &str, program: &Program) -> Vec<Function> {
     let mut walk = Walk {
-        line_starts: line_starts(source),
+        line_starts: lines::starts(source).collect(),
         scorer: Scorer::default(),
         frames: Vec::new(),
         namespace: String::new(),
@@ -43,19 +44,6 @@ struct Walk {
     namespace: String,
     /// The class whose members are being walked.
     class: String,
-}
-
-/// Offsets where lines start; PHP ends a line at `\n`, `\r\n`, or a lone `\r`.
-fn line_starts(source: &str) -> Vec<usize> {
-    let bytes = source.as_bytes();
-    let mut starts = vec![0];
-    for (index, &byte) in bytes.iter().enumerate() {
-        let lone_return = byte == b'\r' && bytes.get(index + 1) != Some(&b'\n');
-        if byte == b'\n' || lone_return {
-            starts.push(index + 1);
-        }
-    }
-    starts
 }
 
 /// The text of a name; the source is UTF-8, and mago splits it only at ASCII bytes.
@@ -190,25 +178,30 @@ impl Walk {
         self.scorer.decision(1);
         self.walk_expression(node.condition, &mut ());
         match &node.body {
-            IfBody::Statement(body) => {
-                self.nested(|walk| walk.walk_statement(body.statement, &mut ()));
-                for clause in &body.else_if_clauses {
-                    self.else_if(clause.condition, std::slice::from_ref(clause.statement));
-                }
-                if let Some(clause) = &body.else_clause {
-                    self.else_clause(clause.statement);
-                }
-            }
-            IfBody::ColonDelimited(body) => {
-                self.nested(|walk| walk.statements(body.statements.as_slice()));
-                for clause in &body.else_if_clauses {
-                    self.else_if(clause.condition, clause.statements.as_slice());
-                }
-                if let Some(clause) = &body.else_clause {
-                    self.scorer.fundamental(1);
-                    self.nested(|walk| walk.statements(clause.statements.as_slice()));
-                }
-            }
+            IfBody::Statement(body) => self.statement_if_body(body),
+            IfBody::ColonDelimited(body) => self.colon_if_body(body),
+        }
+    }
+
+    fn statement_if_body(&mut self, body: &IfStatementBody) {
+        self.nested(|walk| walk.walk_statement(body.statement, &mut ()));
+        for clause in &body.else_if_clauses {
+            self.else_if(clause.condition, std::slice::from_ref(clause.statement));
+        }
+        if let Some(clause) = &body.else_clause {
+            self.else_clause(clause.statement);
+        }
+    }
+
+    /// The alternative syntax, `if (...): ... endif;`.
+    fn colon_if_body(&mut self, body: &IfColonDelimitedBody) {
+        self.nested(|walk| walk.statements(body.statements.as_slice()));
+        for clause in &body.else_if_clauses {
+            self.else_if(clause.condition, clause.statements.as_slice());
+        }
+        if let Some(clause) = &body.else_clause {
+            self.scorer.fundamental(1);
+            self.nested(|walk| walk.statements(clause.statements.as_slice()));
         }
     }
 

@@ -127,6 +127,7 @@ function b($a) { while ($a) { while ($a) { break 0b10; } } }
 function u($a) { while ($a) { while ($a) { continue 1_0; } } }
 function o($a) { while ($a) { while ($a) { break 02; } } }
 function one($a) { while ($a) { while ($a) { break 1; } } }
+function g($a) { while ($a) { while ($a) { break (2); } } }
 ";
     assert_eq!(
         scores(&analyze("breaks", source)),
@@ -135,6 +136,7 @@ function one($a) { while ($a) { while ($a) { break 1; } } }
             ("u", 3, Some(4), 3),
             ("o", 4, Some(4), 3),
             ("one", 5, Some(3), 3),
+            ("g", 6, Some(4), 3),
         ])
     );
 }
@@ -209,13 +211,13 @@ function f($a, $b) {
 #[test]
 fn a_grouped_function_import_is_not_a_closure() {
     let source = "<?php
-use A\\{function b, C};
+use A\\{C, function b};
 class D { function in() {} }
 ";
-    assert_eq!(
-        scores(&analyze("group_use", source)),
-        expected(&[("D::in", 3, Some(0), 1)])
-    );
+    let report = analyze("group_use", source);
+    // `scores` keys by name and line, so only the raw rows show a function reported twice.
+    assert_eq!(report.as_array().map(Vec::len), Some(1), "{report}");
+    assert_eq!(scores(&report), expected(&[("D::in", 3, Some(0), 1)]));
 }
 
 #[test]
@@ -263,6 +265,13 @@ fn files_php_cannot_parse_are_rejected() {
         ("assign", "<?php\n$a = ['k' = 1];\n", 2),
         ("modifier", "<?php\nstatic class A {}\n", 2),
         ("keyword_constant", "<?php\n$a = [readonly];\n", 2),
+        ("syntax_returns", "<?php\r\rfunction e( {\r", 3),
+        (
+            "heredoc_returns",
+            "<?php\r\r$a = <<<EOT\n  x\n    EOT;\n",
+            4,
+        ),
+        ("syntax_crlf", "<?php\r\n\r\nfunction e( {\r\n", 3),
     ];
     for (test, source, line) in cases {
         let report = analyze(test, source);
@@ -548,4 +557,69 @@ fn a_hook_ends_at_its_closing_brace() {
         .map(|hook| (hook["line"].as_u64(), hook["end_line"].as_u64()))
         .collect();
     assert_eq!(lines, [(Some(4), Some(6)), (Some(7), Some(8))]);
+}
+
+#[test]
+fn grouping_parentheses_keep_a_recursive_call() {
+    let source = "<?php
+$f = function () use (&$f) { return ($f)(); };
+class Tree {
+    public function depth() { return ($this)->depth(); }
+    public function safe() { return (($this))?->safe(); }
+    public static function make() { return (Tree)::make(); }
+    public function __construct() { new (Tree)(); }
+}
+";
+    // A parenthesized class name is a constant holding the class name, so it is not this class.
+    assert_eq!(
+        scores(&analyze("grouped_calls", source)),
+        expected(&[
+            ("<closure>", 2, Some(1), 1),
+            ("Tree::depth", 4, Some(1), 1),
+            ("Tree::safe", 5, Some(1), 1),
+            ("Tree::make", 6, Some(0), 1),
+            ("Tree::__construct", 7, Some(0), 1),
+        ])
+    );
+}
+
+#[test]
+fn a_brace_if_leaves_the_alternative_endif_to_its_parent() {
+    let source = "<?php
+function u($a) {
+    if ($a):
+        if ($a) {}
+    endif;
+}
+function after($a) { if ($a) {} }
+";
+    let report = analyze("endif", source);
+    assert_eq!(report.as_array().map(Vec::len), Some(2), "{report}");
+    assert_eq!(
+        scores(&report),
+        expected(&[("u", 2, Some(3), 3), ("after", 7, Some(1), 2)])
+    );
+}
+
+#[test]
+fn partial_application_placeholders_are_not_ternaries() {
+    let source = "<?php
+function half($a) { return add(?, $a); }
+function pair() { return add(?, ?); }
+";
+    assert_eq!(
+        scores(&analyze("partial", source)),
+        expected(&[("half", 2, Some(0), 1), ("pair", 3, Some(0), 1)])
+    );
+}
+
+#[test]
+fn for_header_clauses_keep_their_boolean_chains_apart() {
+    let source = "<?php
+function f($a, $b, $c, $d) { for ($i = $a && $b; $c && $d; $i++) {} }
+";
+    assert_eq!(
+        scores(&analyze("for_clauses", source)),
+        expected(&[("f", 2, Some(3), 4)])
+    );
 }

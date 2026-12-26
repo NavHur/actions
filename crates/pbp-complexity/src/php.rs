@@ -8,8 +8,8 @@
 //! - `switch` and `match` are one structural increment each; every `case` and every non-default `match`
 //!   condition is a cyclomatic decision.
 //! - `&&`/`and`, `||`/`or`, and `xor` form operator runs. Grouping parentheses continue a chain; any other
-//!   operator between two chains, as in `($a && $b) == ($c && $d)`, keeps them apart. `??`, `??=`, and the short ternary `?:` are
-//!   shorthand: cyclomatic decisions, cognitively free.
+//!   operator between two chains, as in `($a && $b) == ($c && $d)`, keeps them apart. `??`, `??=`, and the
+//!   short ternary `?:` are shorthand: cyclomatic decisions, cognitively free.
 //! - `break N`/`continue N` with N > 1 and `goto` are +1 flat, like labeled jumps.
 //! - Closures and arrow functions nest like any nested function. Recursion (recursion.rs): a call that
 //!   resolves to the function itself, compared case-insensitively as PHP does. A function's name reaches it
@@ -21,6 +21,7 @@
 
 mod grammar;
 mod heredoc;
+mod lines;
 mod modifiers;
 mod recursion;
 mod syntax;

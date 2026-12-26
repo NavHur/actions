@@ -13,7 +13,8 @@ pub(super) enum Own {
         qualified: String,
     },
     Method(OwnMethod),
-    /// A closure assigned to `$variable` that captures it by reference: `$f = function () use (&$f)`.
+    /// Any closure. `variable` is set only when it captures the variable it is assigned to by reference:
+    /// `$f = function () use (&$f)`.
     Closure {
         variable: Option<String>,
     },
@@ -61,8 +62,8 @@ impl Own {
                 Own::Closure {
                     variable: Some(own),
                 },
-                Expression::Variable(Variable::Direct(called)),
-            ) => called.name == own.as_bytes(),
+                called,
+            ) => is_variable(called, own.as_bytes()),
             _ => false,
         }
     }
@@ -79,10 +80,7 @@ impl Own {
             return false;
         };
         let owner = match receiver {
-            Receiver::Object(Expression::Variable(Variable::Direct(object))) => {
-                object.name == b"$this"
-            }
-            Receiver::Object(_) => false,
+            Receiver::Object(object) => is_variable(object, b"$this"),
             Receiver::Class(Expression::Self_(_) | Expression::Static(_)) => true,
             Receiver::Class(class) => own.belongs_to(class, namespace),
         };
@@ -110,6 +108,15 @@ impl OwnMethod {
             _ => false,
         }
     }
+}
+
+/// Whether `expression` is the variable `name`, in any grouping parentheses. A class name is not
+/// ungrouped like this: PHP reads `(Tree)` as a constant.
+fn is_variable(expression: &Expression, name: &[u8]) -> bool {
+    matches!(
+        ungrouped(expression),
+        Expression::Variable(Variable::Direct(variable)) if variable.name == name
+    )
 }
 
 fn qualify(namespace: &str, name: &str) -> String {

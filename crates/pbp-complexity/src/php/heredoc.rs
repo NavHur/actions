@@ -7,6 +7,8 @@ use mago_syntax::cst::Program;
 use mago_syntax::cst::cst::{DocumentString, StringPart};
 use mago_syntax::walker::Walker;
 
+use super::lines::{self, line_of};
+
 /// Fail with the first document in `program`, the tree of `source`, whose body PHP refuses.
 pub fn check(source: &str, program: &Program) -> Result<(), String> {
     let mut checked = Ok(());
@@ -43,7 +45,10 @@ fn check_document(source: &str, document: &DocumentString) -> Result<(), String>
     if indentation.chars().any(|c| c != unit) {
         return Err(mixed(source, end_offset));
     }
-    for start in line_starts(&source[body_start..end_offset]).map(|start| body_start + start) {
+    let body = &source[body_start..end_offset];
+    // The start past the body's final line break is the marker's line.
+    let body_lines = lines::starts(body).filter(|&start| start < body.len());
+    for start in body_lines.map(|start| body_start + start) {
         if !interpolated(document, start) {
             check_line(source, start, unit, indentation.len())?;
         }
@@ -59,20 +64,6 @@ fn interpolated(document: &DocumentString, offset: usize) -> bool {
         .filter(|part| !matches!(part, StringPart::Literal(_)))
         .map(HasSpan::span)
         .any(|span| (span.start.offset as usize) < offset && offset < span.end.offset as usize)
-}
-
-/// Offsets within `body` where its lines start; the text after the last newline is the marker's line.
-fn line_starts(body: &str) -> impl Iterator<Item = usize> + '_ {
-    let bytes = body.as_bytes();
-    let after_newlines = (0..bytes.len()).filter_map(move |index| {
-        let ends_line = bytes[index] == b'\n'
-            || (bytes[index] == b'\r' && bytes.get(index + 1) != Some(&b'\n'));
-        (ends_line && index + 1 < bytes.len()).then_some(index + 1)
-    });
-    (!body.is_empty())
-        .then_some(0)
-        .into_iter()
-        .chain(after_newlines)
 }
 
 fn check_line(source: &str, start: usize, unit: char, width: usize) -> Result<(), String> {
@@ -101,11 +92,4 @@ fn check_line(source: &str, start: usize, unit: char, width: usize) -> Result<()
 fn mixed(source: &str, offset: usize) -> String {
     let line = line_of(source, offset);
     format!("ParseError: Invalid indentation - tabs and spaces cannot be mixed on line {line}")
-}
-
-fn line_of(source: &str, offset: usize) -> usize {
-    1 + source.as_bytes()[..offset]
-        .iter()
-        .filter(|&&byte| byte == b'\n')
-        .count()
 }
