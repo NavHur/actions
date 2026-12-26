@@ -26,4 +26,5 @@ runs:
         RUN: ${{ github.action_path }}/run.sh
       run: |
         BASE="$(python3 -I "$PUSH_BASE")"
-        bash "$RUN"
+        # exec, so no process that still has GH_TOKEN in its environment outlives the lookup and the downloads.
+        exec bash "$RUN"

@@ -7,4 +7,5 @@ if [ -z "${BASE:-}" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ];
   exit 0
 fi
 
-python3 "$(dirname "$0")/file_size.py" check --base "$BASE"
+here="$(dirname "$0")"
+exec bash "$here/../checks/plain_output.sh" python3 "$here/file_size.py" check --base "$BASE"

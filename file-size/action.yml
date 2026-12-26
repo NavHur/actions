@@ -18,4 +18,4 @@ runs:
         RUN: ${{ github.action_path }}/run.sh
       run: |
         BASE="$(python3 -I "$PUSH_BASE")"
-        bash "$RUN"
+        exec env -u GH_TOKEN bash "$RUN"

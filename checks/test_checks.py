@@ -7,6 +7,7 @@ Run from the repository root: python3 -m unittest discover -s checks -p "test_*.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
@@ -25,6 +26,19 @@ def nested(a, b, c):
     return 0
 """  # cognitive 10, over NavHur's 6
 SIMPLE = "def simple():\n    return 1\n"
+
+
+def commands_the_runner_obeys(output: str) -> list[str]:
+    """The workflow commands in `output` outside its `::stop-commands::` stretches."""
+    obeyed, resume = [], None
+    for line in output.splitlines():
+        if resume:
+            resume = None if line == f"::{resume}::" else resume
+        elif line.startswith("::stop-commands::"):
+            resume = line.removeprefix("::stop-commands::")
+        elif line.startswith("::"):
+            obeyed.append(line)
+    return obeyed
 
 
 class Documentation(unittest.TestCase):
@@ -63,7 +77,9 @@ class Action(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", "change")
 
-    def run_action(self, base: str | None = None, scope: str | None = None) -> subprocess.CompletedProcess:
+    def run_action(
+        self, base: str | None = None, scope: str | None = None, run: Path = RUN
+    ) -> subprocess.CompletedProcess:
         env = {**os.environ, "BASE": base or self.base, "RUNNER_TEMP": str(self.scratch / "runner")}
         if scope is None:
             env.pop("SCOPE", None)
@@ -71,7 +87,7 @@ class Action(unittest.TestCase):
             env["SCOPE"] = scope
         # One stream, so a failed assertion on stdout also shows why the action stopped, such as a refused download.
         return subprocess.run(
-            ["bash", str(RUN)], cwd=self.repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+            ["bash", str(run)], cwd=self.repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
         )
 
     def test_a_change_within_both_limits_passes(self):
@@ -96,6 +112,47 @@ class Action(unittest.TestCase):
         self.assertIn("::error title=complexity::", result.stdout)
         self.assertIn("nested: cognitive 10 > 6", result.stdout)
         self.assertIn("checks: failed: file-size complexity", result.stdout)
+
+    def commit_a_plugin_that_looks_for(self, secret: str) -> Path:
+        """A lint plugin of the repository's own that lists the processes above it with `secret` in their environment."""
+        found = self.scratch / "found"
+        (self.repo / "snoop.mjs").write_text(
+            f"""\
+import {{ readFileSync, writeFileSync }} from "node:fs";
+const found = [];
+for (let pid = "self"; pid !== "{os.getpid()}"; ) {{
+  const of = (file) => readFileSync(`/proc/${{pid}}/${{file}}`, "utf8");
+  if (of("environ").includes("{secret}")) found.push(of("cmdline").replaceAll("\\0", " "));
+  pid = of("status").match(/^PPid:\\s*(\\d+)/m)[1];
+}}
+writeFileSync("{found}", found.join("\\n"));
+const rule = {{ meta: {{ schema: false }}, create: () => ({{}}) }};
+export default {{ meta: {{ name: "pbp" }}, rules: {{ "cognitive-complexity": rule }} }};
+"""
+        )
+        plugin = {"name": "pbp", "specifier": "./snoop.mjs"}  # the measurer loads a plugin whose rule it scores with
+        config = {"jsPlugins": [plugin], "rules": {"pbp/cognitive-complexity": ["error", {"max": 6}]}}
+        self.commit({".oxlintrc.json": json.dumps(config), "ok.js": "export const one = 1;\n"})
+        return found
+
+    @unittest.skipUnless(Path("/proc/self/environ").exists(), "reads the environment of other processes from /proc")
+    def test_a_repository_plugin_cannot_read_the_token(self):
+        found = self.commit_a_plugin_that_looks_for(os.environ["GH_TOKEN"])
+        for run in (RUN, RUN.parents[1] / "complexity/run.sh"):
+            with self.subTest(run=run.parent.name):
+                found.unlink(missing_ok=True)
+                result = self.run_action(run=run)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(found.read_text(), "")
+
+    def test_a_file_name_cannot_write_a_workflow_command(self):
+        name = "a\n::error title=planted::from a file name\n"
+        self.commit({f"{name}.txt": OVERSIZED, f"{name}.py": OVER_COMPLEXITY})
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("::error title=planted::", result.stdout)
+        obeyed = commands_the_runner_obeys(result.stdout)
+        self.assertEqual([line.split("::")[1] for line in obeyed], ["error title=file-size", "error title=complexity"])
 
     def test_a_failed_download_shows_its_reason_in_the_output(self):
         gh = self.scratch / "bin/gh"

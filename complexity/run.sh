@@ -46,4 +46,6 @@ else
 fi
 
 # host-check queues local validation on Pedro's hosts; a CI job is already scheduled by its runner.
-HOST_CHECK_ACTIVE=1 python3 "$skill/scripts/measure_complexity.py" "$base" HEAD --check --over-only
+# Measuring runs the repository's own lint plugins, so it replaces this process, whose environment has GH_TOKEN.
+exec env -u GH_TOKEN HOST_CHECK_ACTIVE=1 bash "$here/../checks/plain_output.sh" \
+  python3 "$skill/scripts/measure_complexity.py" "$base" HEAD --check --over-only
