@@ -8,6 +8,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
+  # checks finds the last push that passed.
+  actions: read
 # A newer push to the same branch or pull request cancels this run, main included: only the latest commit is checked.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

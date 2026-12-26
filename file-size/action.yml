@@ -1,13 +1,21 @@
 name: file-size
 description: >-
   Fail when a pull request or push adds a file over 20,000 bytes (about 5,000
-  tokens) or grows one already over. Check out with fetch-depth 0 first.
+  tokens) or grows one already over. A branch push is compared with the newest
+  earlier ancestor whose push run of the same workflow passed on that branch,
+  which needs `actions: read` in a private repository. Without that permission
+  or a usable passing ancestor, it warns and compares with the replaced commit,
+  so earlier failures may be skipped. Check out with fetch-depth 0 first.
 runs:
   using: composite
   steps:
     - shell: bash
       env:
-        # A pull request is checked against its base; a push, against the commit it replaced.
+        # push_base.py moves a push's base from the commit it replaced back to the last one that passed.
         BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        GH_TOKEN: ${{ github.token }}
+        PUSH_BASE: ${{ github.action_path }}/../checks/push_base.py
         RUN: ${{ github.action_path }}/run.sh
-      run: bash "$RUN"
+      run: |
+        BASE="$(python3 -I "$PUSH_BASE")"
+        bash "$RUN"
