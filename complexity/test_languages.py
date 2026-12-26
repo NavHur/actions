@@ -83,6 +83,9 @@ class Languages(ScratchRepo):
             "assigned": "#!/usr/bin/env -S PYTHONUTF8=1 python3\n",
             "quoted": '#!/usr/bin/env -S "python3"\n',
             "argv0": "#!/usr/bin/env -S --argv0 py python3\n",
+            "comment": "#!/usr/bin/env -S python3 -I # don't import local modules\n",
+            "separator": "#!/usr/bin/env -S python3\\_-I\n",
+            "separated-comment": "#!/usr/bin/env -S python3\\_# don't\n",
         }
         other = {
             "shell": "#!/bin/sh\n# python3\n",
