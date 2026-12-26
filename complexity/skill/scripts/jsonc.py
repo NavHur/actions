@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import re
 
+LINE_END = re.compile("[\n\r]")
+
 
 def strip_jsonc(text: str) -> str:
     """Drop // and /* */ comments outside strings, then trailing commas."""
@@ -20,8 +22,8 @@ def jsonc_token(text: str, start: int) -> tuple[str, int]:
         end = quoted_end(text, start)
         return text[start:end], end
     if text.startswith("//", start):
-        end = text.find("\n", start)
-        return "", len(text) if end < 0 else end
+        end = LINE_END.search(text, start)
+        return "", end.start() if end else len(text)
     if text.startswith("/*", start):
         return "", block_comment_end(text, start)
     return text[start], start + 1

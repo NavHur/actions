@@ -25,7 +25,7 @@ DISABLE_DIRECTIVE = re.compile(r"((?://|/\*|<!--|-->)\s*(?:eslint|oxlint))-disab
 LINE_BREAK = re.compile("[\n\r\u2028\u2029]")
 # What can stand between a method's or property's name and its function: `]` of a computed key, `?` of an optional
 # method, `:` of a property, comments and JS whitespace, which counts U+FEFF.
-NAME_GAP = re.compile(r"(?:[\s\ufeff\]?:]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n\r\u2028\u2029]*[\n\r\u2028\u2029])*")
+NAME_GAP = re.compile(r"(?:[\s\ufeff\]?]|(?P<colon>:)|/\*(?:[^*]|\*(?!/))*\*/|//[^\n\r\u2028\u2029]*[\n\r\u2028\u2029])*")
 CYCLOMATIC_RULES = ("complexity", "eslint/complexity")
 SEVERITY_RANK = {"warning": 1, "error": 2}
 
@@ -292,8 +292,9 @@ def named_function(finding: Finding, in_file: list[Function], source: bytes) -> 
 
 def function_starts(after: str) -> Iterator[int]:
     """Where in `after`, the source that follows a reported name, the name's function may start: nearest first."""
-    position = NAME_GAP.match(after).end()
-    if ":" not in after[:position]:
+    gap = NAME_GAP.match(after)
+    position = gap.end()
+    if not gap["colon"]:  # one inside a comment is not captured
         # Not a property, so a `(` here opens parameters or a call, never parentheses around the function.
         if not is_next_statement(after, position):
             yield position

@@ -168,6 +168,17 @@ class CheckConfiguredJavaScript(JavaScriptCheckFixture):
             self.assertIn("b.js:1 flat: cyclomatic 21 > 16", result.stdout)
             self.assertIn("app/c.js:1 flat: cyclomatic 21 > 16", result.stdout)
 
+    def test_a_carriage_return_ends_a_line_comment_in_the_config(self):
+        config = b'{// limits\r"rules": {"complexity": ["error", 1]} // end\r\n}\n'
+        (self.repo / ".oxlintrc.json").write_bytes(config)
+        (self.repo / "b.js").write_text("function f(a) { if (a) return 1; }\n")
+        uncommitted = self.check()
+        self.git("add", ".")
+        self.git("commit", "-qm", "carriage return")
+        for result in (uncommitted, self.check("HEAD~1", "HEAD")):
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("cyclomatic 2 > 1 [lint: error]", result.stdout, result.stderr)
+
     def test_a_nested_functions_verdict_fails_only_an_edit_inside_it(self):
         reported = "FunctionDeclaration(node) { if (node.id.name === 'inner') report(node.id); }"
         self.configure_plugin(REPORTING_PLUGIN.replace("REPORTED", reported))

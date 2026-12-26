@@ -117,7 +117,9 @@ class Verdicts(unittest.TestCase):
         self.assert_name_matches("const o = { foo: ((a) => a) };\n", r"\(a\) => a")
 
     def test_a_reported_name_matches_no_argument_or_later_statement_in_parentheses(self):
-        for source in ("foo(function () {});\n", "let foo\n(function () {});\n", "foo\u2028function f() {}\n"):
+        calls = ("foo(function () {});\n", "foo /* note: callback */ (function () {});\n")
+        statements = ("let foo\n(function () {});\n", "foo // a: b\n(function () {});\n", "foo\u2028function f() {}\n")
+        for source in (*calls, *statements):
             with self.subTest(source=source):
                 functions = self.scored(source, (r"function f? ?\(\) \{\}", "cyclomatic", 1))
                 with self.assertRaisesRegex(js_diagnostics.GroupUnmeasurable, "where no function was scored"):
