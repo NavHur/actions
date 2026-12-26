@@ -7,7 +7,15 @@ import os
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from js_diagnostics import collect, failures, ignored_files, run_oxlint, scoring_failure, tag_with_oxlint
+from js_diagnostics import (
+    collect,
+    failures,
+    ignored_files,
+    run_oxlint,
+    scoring_failure,
+    tag_with_oxlint,
+    without_disable_comments,
+)
 from jsonc import strip_jsonc
 from js_plugin_paths import (
     GroupUnmeasurable,
@@ -125,13 +133,14 @@ def measure_config(config: dict, limits: dict[str, int]) -> tuple[dict, dict | N
     plugins += repo_plugins
     measured = {
         "categories": {category: "off" for category in CATEGORIES},
-        "ignorePatterns": config.get("ignorePatterns", []),
         "rules": top,
         "overrides": overrides,
     }
     if plugins:
         measured["jsPlugins"] = plugins
     enforced = enforced_config(measured, lint_top, lint_overrides, repo_plugins)
+    if enforced is not None:  # only the repository's own lint honors them
+        enforced["ignorePatterns"] = config.get("ignorePatterns", [])
     return measured, enforced, specifiers, notes
 
 
@@ -312,11 +321,12 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
     print(f"Config: {label} -> {len(group)} JS-family file(s); rules: "
           + ", ".join(sorted(set(measured["rules"]) | {n for o in measured["overrides"] for n in o["rules"]})))
     paths = [tree / p for p in group]
-    report = run_oxlint(oxlint, temp_config, paths)
+    with without_disable_comments(paths):
+        report = run_oxlint(oxlint, temp_config, paths)
+        ignored = [str(path.relative_to(tree)) for path in ignored_files(oxlint, temp_config, paths, report.files_read)]
     failed = [scoring_failure(path, messages, label) for path, messages in failures(report.diagnostics, tree, group).items()]
-    ignored = [str(path.relative_to(tree)) for path in ignored_files(oxlint, temp_config, paths, report.files_read)]
-    failed += unmeasured_outcomes(ignored, f"{label}: oxlint left out {', '.join(ignored)}: hidden by `ignorePatterns`, "
-                                  "or skipped by oxlint itself (as *.min.js is); mark a deliberate one `complexity-exempt`")
+    failed += unmeasured_outcomes(ignored, f"{label}: oxlint itself skipped {', '.join(ignored)} (as it does *.min.js); "
+                                  "mark a deliberate one `complexity-exempt`")
     found = collect(report.diagnostics, tree, group)
     unchecked = tag_with_oxlint(found, enforced, oxlint, temp_config, tree, label)
     # A file that fails both runs keeps the scoring run's outcome.

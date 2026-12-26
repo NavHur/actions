@@ -35,7 +35,8 @@ Languages and how each is measured:
   by the repository's oxlint or this skill's own. A second pass with the
   repository's real rules tags each excess `[lint: error]`, `[lint: warning]`,
   or `[lint passes]`, and reports functions the repository's stricter max
-  catches. A committed plugin path is read from the measured revision; a package
+  catches. Files its `ignorePatterns` skip are tagged `[not lint-checked]`.
+  A committed plugin path is read from the measured revision; a package
   name loads from disk. A .oxlintrc.json that loads jsPlugins from
   node_modules needs those packages installed first. String jsPlugins, or named
   ones with a complexity rule, need all submodules. Otherwise, or on missing
@@ -51,7 +52,8 @@ Languages and how each is measured:
   In a Godot repository with a `.godot-guard.yml`, godot-guard 0.2+
   (PBP_GODOT_GUARD, the repository's .venv, or PATH) reports its limits,
   which count too, and its verdict on each GDScript function it checks.
-Files marked `complexity-exempt` are listed under `Exempt by` and skipped.
+Files marked `complexity-exempt` are listed under `Exempt by` and skipped;
+lint-disable comments and `ignorePatterns` hide nothing.
 Git reads .gitattributes from HEAD (Git 2.40+) or the working tree if omitted.
 Local .git/info/attributes overrides rules and core.attributesFile supplies defaults.
 The script never edits the repository: files are copied (or extracted from
