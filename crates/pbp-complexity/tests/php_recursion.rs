@@ -182,3 +182,35 @@ class E { function __construct() { new class(new self) {}; } }
         ])
     );
 }
+
+#[test]
+fn self_relative_calls_in_a_nested_class_default_name_that_class() {
+    let source = "<?php
+class A { static function g() { new class { function f($x = self::g()) {} }; } }
+class B { static function g() { new class { function f($x = static::g()) {} }; } }
+class C { function g() { new class { function f($x = $this->g()) {} }; } }
+class D { function g() { class In { function f($x = $this?->g()) {} } } }
+class E { static function g() { new class { function f($x = E::g()) {} }; } }
+class F { static function g() { new class(self::g()) {}; } }
+class G { static function g() { new class(static::g()) {}; } }
+class H { function g() { new class($this->g()) {}; } }
+";
+    assert_eq!(
+        scores(&analyze("nested_calls", source)),
+        expected(&[
+            ("class@anonymous::f", 2, None, 1),
+            ("A::g", 2, Some(0), 1),
+            ("class@anonymous::f", 3, None, 1),
+            ("B::g", 3, Some(0), 1),
+            ("class@anonymous::f", 4, None, 1),
+            ("C::g", 4, Some(0), 1),
+            ("In::f", 5, None, 1),
+            ("D::g", 5, Some(0), 1),
+            ("class@anonymous::f", 6, None, 1),
+            ("E::g", 6, Some(1), 1),
+            ("F::g", 7, Some(1), 1),
+            ("G::g", 8, Some(1), 1),
+            ("H::g", 9, Some(1), 1),
+        ])
+    );
+}

@@ -68,20 +68,22 @@ impl Own {
         }
     }
 
-    /// Whether `receiver` and `selector` call this method.
+    /// Whether `receiver` and `selector` call this method; `own_self` says `self` and `$this` there
+    /// name its class.
     pub(super) fn called_as_method(
         &self,
         receiver: Receiver,
         selector: &ClassLikeMemberSelector,
         namespace: &str,
+        own_self: bool,
     ) -> bool {
         let (Own::Method(own), ClassLikeMemberSelector::Identifier(called)) = (self, selector)
         else {
             return false;
         };
         let owner = match receiver {
-            Receiver::Object(object) => is_variable(object, b"$this"),
-            Receiver::Class(Expression::Self_(_) | Expression::Static(_)) => true,
+            Receiver::Object(object) => own_self && is_variable(object, b"$this"),
+            Receiver::Class(Expression::Self_(_) | Expression::Static(_)) => own_self,
             Receiver::Class(class) => own.belongs_to(class, namespace),
         };
         owner && called.value.eq_ignore_ascii_case(own.name.as_bytes())

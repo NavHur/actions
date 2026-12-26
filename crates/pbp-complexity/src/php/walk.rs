@@ -4,12 +4,12 @@
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::cst::{
     AnonymousClass, ArrowFunction, Assignment, AssignmentOperator, AttributeList, Binary,
-    BinaryOperator, Break, Class, ClassLikeMember, Closure, Conditional, Continue, DoWhile, Enum,
-    Expression, For, Foreach, Function as FunctionDeclaration, FunctionCall,
-    FunctionLikeParameterList, Goto, If, IfBody, IfColonDelimitedBody, IfStatementBody,
-    Instantiation, Interface, Literal, Match, MatchArm, Method, MethodBody, MethodCall, Namespace,
-    NullSafeMethodCall, Property, PropertyHookBody, PropertyHookList, Statement, StaticMethodCall,
-    Switch, SwitchCase, Trait, Try, While,
+    BinaryOperator, Break, Class, ClassLikeMember, ClassLikeMemberSelector, Closure, Conditional,
+    Continue, DoWhile, Enum, Expression, For, Foreach, Function as FunctionDeclaration,
+    FunctionCall, FunctionLikeParameterList, Goto, If, IfBody, IfColonDelimitedBody,
+    IfStatementBody, Instantiation, Interface, Literal, Match, MatchArm, Method, MethodBody,
+    MethodCall, Namespace, NullSafeMethodCall, Property, PropertyHookBody, PropertyHookList,
+    Statement, StaticMethodCall, Switch, SwitchCase, Trait, Try, While,
 };
 use mago_syntax::cst::{Program, Sequence};
 use mago_syntax::walker::{
@@ -284,6 +284,16 @@ impl Walk {
             self.scorer.recursive_call();
         }
     }
+
+    /// Whether `self` and `$this` here name the class of the innermost function.
+    fn own_self(&self) -> bool {
+        self.frames.len() > self.class_frames
+    }
+
+    fn method_call(&mut self, receiver: Receiver, selector: &ClassLikeMemberSelector) {
+        let own_self = self.own_self();
+        self.call(|own, namespace| own.called_as_method(receiver, selector, namespace, own_self));
+    }
 }
 
 impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Walk {
@@ -466,8 +476,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Walk {
     }
 
     fn walk_method_call(&mut self, node: &'ast MethodCall<'arena>, context: &mut ()) {
-        let receiver = Receiver::Object(node.object);
-        self.call(|own, namespace| own.called_as_method(receiver, &node.method, namespace));
+        self.method_call(Receiver::Object(node.object), &node.method);
         walk_method_call_mut(self, node, context);
     }
 
@@ -476,19 +485,17 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Walk {
         node: &'ast NullSafeMethodCall<'arena>,
         context: &mut (),
     ) {
-        let receiver = Receiver::Object(node.object);
-        self.call(|own, namespace| own.called_as_method(receiver, &node.method, namespace));
+        self.method_call(Receiver::Object(node.object), &node.method);
         walk_null_safe_method_call_mut(self, node, context);
     }
 
     fn walk_static_method_call(&mut self, node: &'ast StaticMethodCall<'arena>, context: &mut ()) {
-        let receiver = Receiver::Class(node.class);
-        self.call(|own, namespace| own.called_as_method(receiver, &node.method, namespace));
+        self.method_call(Receiver::Class(node.class), &node.method);
         walk_static_method_call_mut(self, node, context);
     }
 
     fn walk_instantiation(&mut self, node: &'ast Instantiation<'arena>, context: &mut ()) {
-        let own_self = self.frames.len() > self.class_frames;
+        let own_self = self.own_self();
         self.call(|own, namespace| own.instantiated_by(node.class, namespace, own_self));
         walk_instantiation_mut(self, node, context);
     }
