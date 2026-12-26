@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `browser/no-shared-array-mutation` also says what to do with an array that is
+  already new: name it, then sort or reverse it as its own statement. Its other
+  suggestion, a spread copy, fails `unicorn/no-useless-spread` there
+  ([#102](https://github.com/NavHur/actions/issues/102)).
 - `max-props/template-ternaries.mjs` leaves out the files an override's
   `excludeFiles` names, as Oxlint does. Before, it applied the override to
   them ([#76](https://github.com/NavHur/actions/issues/76)).
@@ -13,7 +17,12 @@
   or `.astro`; the others already failed. `--git-files` still checks the files
   you name beside those Git lists.
 - Without `--git-files`, the command also fails when given no files. Before, it
-  passed without checking any.
+  passed without checking any. With `--git-files`, it fails when the current
+  directory holds no `.svelte` or `.astro` file, such as a run from the wrong
+  folder.
+- Without `--native-lint`, the command fails on a named file that is neither
+  `.svelte` nor `.astro`, such as a `.tsx` file. Before, it passed without
+  checking it ([#112](https://github.com/NavHur/actions/issues/112)).
 - The command asks Oxlint which `no-nested-ternary` options each template file
   gets, instead of matching `overrides` itself
   ([#97](https://github.com/NavHur/actions/issues/97)). It now agrees with

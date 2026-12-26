@@ -49,8 +49,11 @@ max-props:
 	cd $(MAX_PROPS) && node test.mjs "$(CURDIR)/$(MAX_PROPS)/node_modules/.bin/oxlint" max-props.ts
 
 # The rules' node:test suites against their fixtures, with the max-props package's oxlint.
+# `node --test` passes when it finds no tests, so make looks for them first.
+RULE_TESTS := $(wildcard oxlint-rules/test/*.test.mjs)
 rules:
-	node --test "oxlint-rules/test/*.test.mjs"
+	$(if $(RULE_TESTS),,$(error no oxlint-rules/test/*.test.mjs to run))
+	node --test $(RULE_TESTS)
 
 plugin-typecheck:
 	$(MAX_PROPS)/node_modules/.bin/tsc -p $(MAX_PROPS)/tsconfig.json

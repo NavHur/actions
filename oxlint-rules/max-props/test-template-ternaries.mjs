@@ -286,6 +286,33 @@ function checkDirectoryArgument() {
   }
   checkMissingArgument(run)
   checkGitFilesArguments(run)
+  checkNothingListed(run)
+  checkOtherFile(run)
+}
+
+// Git lists the current directory only, so elsewhere in the repository there may be nothing to check.
+function checkNothingListed(run) {
+  const empty = join(scratch, 'repository', 'empty')
+  mkdirSync(empty)
+  for (const flags of [['--git-files'], ['--git-files', '--native-lint']]) {
+    const result = run(flags, empty)
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes(`no .svelte or .astro files in ${empty}`), result.stderr)
+  }
+}
+
+// Only the native lint can check a file without a template.
+function checkOtherFile(run) {
+  const file = join(scratch, 'Nested.tsx')
+  writeFileSync(file, 'export const Nested = () => <p>{a ? (b ? 1 : 2) : 3}</p>\n')
+  const config = join(scratch, 'other-file.json')
+  writeFileSync(config, JSON.stringify({ rules: { 'no-nested-ternary': 'error' } }))
+  const alone = run([file])
+  assert.equal(alone.status, 1)
+  assert.ok(alone.stderr.includes(`${file} is not a .svelte or .astro file`), alone.stderr)
+  const native = run(['--native-lint', '--native-config', config, file])
+  assert.equal(native.status, 1)
+  assert.match(native.stderr, /Nested\.tsx:1: error: Do not nest ternary/)
 }
 
 function checkMissingArgument(run) {

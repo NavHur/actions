@@ -435,9 +435,15 @@ if (
   const directory = positionals.find((file) => statSync(file).isDirectory())
   if (directory)
     throw new Error(`${directory} is a directory; pass files, or --git-files for every tracked one`)
+  // Only the native lint can check a file without a template.
+  const unchecked = values['native-lint'] ? undefined : positionals.find((file) => !isFrameworkFile(file))
+  if (unchecked)
+    throw new Error(`${unchecked} is not a .svelte or .astro file; lint it with oxlint, or pass --native-lint`)
   const files = values['git-files']
     ? [...new Set([...positionals, ...gitFiles()].map((file) => resolve(file)))]
     : positionals
+  if (!files.length)
+    throw new Error(`no .svelte or .astro files in ${process.cwd()}; run from the project's root`)
   const usedDirectives = values['native-lint'] ? new Map() : undefined
   const props = frameworkProps(files, {
     oxlint: resolve(values.oxlint),
