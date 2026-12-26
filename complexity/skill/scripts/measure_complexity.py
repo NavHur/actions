@@ -40,9 +40,10 @@ Languages and how each is measured:
   node_modules must be installed, and any plugin needs all submodules.
   Otherwise, or on missing entrypoints or plugin load failures, the group's
   scored files are unmeasured and fail --check, as with other oxlint errors.
-- Python (`.py`, `.pyw`, or no suffix and a Python shebang), PHP, Rust: NavHur/actions' pbp-complexity (PBP_COMPLEXITY, PATH, or
-  an actions checkout's target/release); GDScript: godot-guard's `complexity --json`
-  (0.6+; PBP_GODOT_GUARD, the repository's .venv, or PATH). See the NavHur/actions
+- Python (`.py`, `.pyw`, or no suffix and a Python shebang), PHP, Rust:
+  NavHur/actions' pbp-complexity (PBP_COMPLEXITY, PATH, or an actions checkout's
+  target/release); GDScript: godot-guard's `complexity --json` (0.6+;
+  PBP_GODOT_GUARD, the repository's .venv, or PATH). See the NavHur/actions
   README for installation.
   Tagged `[not lint-checked]`. Python limits in ruff/flake8
   (`max-complexity`) or complexipy (`max-complexity-allowed`) config count as
@@ -314,7 +315,7 @@ def comparison_base(root: Path, base: str, head: str | None) -> str:
 def group_languages(files: list[str]) -> dict[str, list[str]]:
     by_language: dict[str, list[str]] = {}
     for path in files:
-        # changed_files keeps a file without a known suffix only for its Python shebang.
+        # changed_files keeps unknown suffixes only for Python shebangs.
         by_language.setdefault(language_of(path) or "python", []).append(path)
     return by_language
 

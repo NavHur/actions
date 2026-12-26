@@ -21,7 +21,11 @@ LANGUAGES = {
 }
 
 
-PYTHON_SHEBANG = re.compile(rb"#![^\n]*\b(?:python[\d.]*|uv run)(?:\s|$)")
+# The interpreter itself, or the command after `env`, its options and assignments; never a later argument.
+PYTHON_SHEBANG = re.compile(
+    rb"#![ \t]*(?:\S*/)?"
+    rb"(?:env[ \t]+(?:-S(?=[\w/])|-[uC][ \t]+\S+[ \t]+|-\S*[ \t]+|\w+=\S*[ \t]+)*(?:\S*/)?)?"
+    rb"(?:(?:python|pypy)[\d.]*t?|uv(?:[ \t]+-\S+)*[ \t]+run)(?!\S)")
 
 
 def language_of(path: str) -> str | None:
@@ -121,8 +125,14 @@ def python_scripts(root: Path, head: str | None, paths: list[str]) -> set[str]:
         entries = tree_entries(root, head)
         contents = read_blobs(root, [entries[path][1] for path in paths])
     else:
-        contents = [read_file_bytes(root, None, path) or b"" for path in paths]
+        contents = [first_line(root / path) for path in paths]
     return {path for path, content in zip(paths, contents) if PYTHON_SHEBANG.match(content)}
+
+
+def first_line(path: Path) -> bytes:
+    """An unreadable file raises, so it cannot pass as having no shebang."""
+    with path.open("rb") as script:
+        return script.readline()
 
 
 EXEMPT_ATTRIBUTE = "complexity-exempt"

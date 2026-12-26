@@ -76,15 +76,38 @@ class Languages(ScratchRepo):
             "env": "#!/usr/bin/env python3\n",
             "direct": "#!/usr/bin/python3.12 -I\n",
             "uv": "#!/usr/bin/env -S uv run --script\n",
+            "spaced": "#! /usr/bin/env -S uv  run --script\n",
+            "quiet": "#!/usr/bin/env -S uv --quiet run --script\n",
+            "threaded": "#!/usr/bin/python3.13t\n",
+            "pypy": "#!/usr/bin/env pypy3\n",
+            "assigned": "#!/usr/bin/env -S PYTHONUTF8=1 python3\n",
         }
-        other = {"shell": "#!/bin/sh\n# python3\n", "plain": "", "late": "\n#!/usr/bin/env python3\n"}
+        other = {
+            "shell": "#!/bin/sh\n# python3\n",
+            "plain": "",
+            "late": "\n#!/usr/bin/env python3\n",
+            "node": "#!/usr/bin/env -S node --title=python\n",
+            "bash": "#!/usr/bin/env -S bash -e # python3\n",
+            "argument": "#!/bin/sh /usr/bin/python3\n",
+        }
         self.commit_all({name: shebang + OVER_THE_LIMIT for name, shebang in (python | other).items()})
         (self.repo / "env").write_text("the measured commit's shebang counts, not this one's\n")
         self.assert_over(list(python))
 
     def test_an_uncommitted_script_without_a_suffix_is_measured(self):
         (self.repo / "tool").write_text("#!/usr/bin/env python3\n" + OVER_THE_LIMIT)
-        self.assertIn("1 changed source files (1 python)", self.measure_working_tree().stdout)
+        result = self.measure_working_tree()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("tool:2 nested: cognitive 10", result.stdout)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a file whatever its mode")
+    def test_an_unreadable_script_without_a_suffix_fails_the_check(self):
+        script = self.repo / "tool"
+        script.write_text("#!/usr/bin/env python3\n" + OVER_THE_LIMIT)
+        script.chmod(0)
+        result = self.measure_working_tree()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertRegex(result.stderr, "PermissionError: .*tool")
 
     def test_a_python_repository_limit_applies(self):
         self.commit_all({"ruff.toml": "[lint.mccabe]\nmax-complexity = 3\n", "at.py": AT_THE_LIMIT})
@@ -92,6 +115,14 @@ class Languages(ScratchRepo):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("ruff.toml: repository cyclomatic max 3", result.stdout)
         self.assertIn("nested: cyclomatic 4 > 3", result.stdout)
+
+    def test_a_complexipy_repository_limit_applies(self):
+        config = "[tool.complexipy]\nmax-complexity-allowed = 5\n"
+        self.commit_all({"pyproject.toml": config, "at.py": AT_THE_LIMIT})
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("pyproject.toml: repository cognitive max 5", result.stdout)
+        self.assertIn("nested: cognitive 6 > 5", result.stdout)
 
     def test_a_godot_guard_limit_applies_to_a_file_named_like_an_option(self):
         self.commit_all({".godot-guard.yml": "limits: {cognitive: 5}\n", "--at.gd": GDSCRIPT_AT_THE_LIMIT})
