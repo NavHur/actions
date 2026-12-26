@@ -713,7 +713,6 @@ dependencies = [
  "mago-database",
  "mago-span",
  "mago-syntax",
- "mago-syntax-core",
  "proc-macro2",
  "ruff_python_ast",
  "ruff_python_parser",

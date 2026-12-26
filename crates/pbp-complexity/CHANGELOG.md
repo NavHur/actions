@@ -33,6 +33,23 @@ property with hooks no longer hides the class member after it, which went
 unscored. Each hook with a body is scored as a function, `Class::$name::get`.
 That includes the hooks on a constructor's promoted parameters.
 
+PHP is scored from the syntax tree of the parser that checks the file, not by a
+second parser over its tokens
+([#95](https://github.com/NavHur/actions/issues/95)). These names and scores
+change:
+
+- `function &name()` is reported as `name`, not `&`, and its recursion counts.
+- Methods of `new readonly class` and `new #[Attr] class` are named
+  `class@anonymous::name`, not `<closure>`.
+- The arguments of `new class(...)` are scored. They were skipped.
+- A label no longer hides the statement after it.
+- Two boolean chains joined by another operator count as two operator runs:
+  `($a && $b) == ($c && $d)`, `($a && $b) . ($c && $d)`, and an assignment
+  inside a chain.
+- The comma before `=>` in a `match` arm no longer adds a decision.
+- `use A\{function b}` no longer reports a closure or hides the code after it.
+- `break 010`, a legacy octal level, no longer fails the file.
+
 Known PHP limit: a `final &get` hook, which is valid PHP 8.4, makes the whole
 file fail with a `ParseError`, so none of its functions are scored. The syntax
 check's parser, mago-syntax 1.58.2, rejects it.
