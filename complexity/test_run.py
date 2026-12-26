@@ -99,6 +99,7 @@ class Action(ScratchRepo):
         oxlint.chmod(0o755)
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("Result:", result.stdout)
         summary = result.stdout.split("Result:", 1)[1]
         rows = [line.strip().split(": cognitive", 1)[0] for line in summary.splitlines() if ": cognitive" in line]
         self.assertEqual(rows, ["a.js:1 nested", "a.js:11 later", "b.js:1 nested"])
