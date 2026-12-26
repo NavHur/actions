@@ -17,11 +17,12 @@ That push may remain untagged rather than publishing a newer version on
 older code.
 
 `file-size`, `complexity` and `checks` compare a pull request with its base.
-They compare a push with the newest earlier commit whose push run of the same
-workflow passed on that branch, so a push that failed or was cancelled is
-checked again with the next one. In a private repository this needs
-`actions: read` in the job's `permissions`, next to `contents: read`. Without
-it they warn, and compare with the commit the push replaced.
+They compare a branch push with the newest earlier ancestor whose push run of
+the same workflow passed on that branch, so a push that failed or was
+cancelled is checked again with the next one. In a private repository this
+needs `actions: read` in the job's `permissions`, next to `contents: read`.
+Without that permission, or with no usable passing ancestor, they warn and
+compare with the commit the push replaced, so earlier failures may be skipped.
 
 - `file-size`: fail when a change adds a file over 20,000 bytes (about 5,000
   tokens) or grows one already over. Check out with `fetch-depth: 0` first.
@@ -74,7 +75,8 @@ it they warn, and compare with the commit the push replaced.
   Use Git 2.40 or later and check out with `fetch-depth: 0` first.
 
   Input `scope` (default `diff`) picks what complexity measures. `diff`
-  checks what the pull request or push changed. `tree` measures every
+  checks the pull request's changes, or a push's changes from the base
+  described above. `tree` measures every
   tracked file at the same limits. It also runs on events without a base
   commit, such as manual runs. file-size checks only the change in both
   scopes, and it's skipped when there's no base commit. A scope other than

@@ -5,8 +5,11 @@ description: >-
   owners: 8 and 16; a stricter repository limit wins), or changes a file it
   cannot measure. Files that don't parse are listed but don't fail it.
   Functions the change does not touch never fail it, so excesses already on
-  the base don't block a pull request. A push is compared with the last commit
-  whose run passed, which needs `actions: read` in a private repository. Runs
+  the base don't block a pull request. A branch push is compared with the newest
+  earlier ancestor whose push run of the same workflow passed on that branch,
+  which needs `actions: read` in a private repository. Without that permission
+  or a usable passing ancestor, it warns and compares with the replaced commit,
+  so earlier failures may be skipped. Runs
   complexity/skill's measure_complexity.py with the analyzers pinned in binaries.json and the
   oxlint-rules cognitive-complexity rule. Use Git 2.40 or later and check out with
   fetch-depth 0 first.

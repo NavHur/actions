@@ -1,9 +1,11 @@
 name: file-size
 description: >-
   Fail when a pull request or push adds a file over 20,000 bytes (about 5,000
-  tokens) or grows one already over. A push is compared with the last commit
-  whose run passed, which needs `actions: read` in a private repository. Check
-  out with fetch-depth 0 first.
+  tokens) or grows one already over. A branch push is compared with the newest
+  earlier ancestor whose push run of the same workflow passed on that branch,
+  which needs `actions: read` in a private repository. Without that permission
+  or a usable passing ancestor, it warns and compares with the replaced commit,
+  so earlier failures may be skipped. Check out with fetch-depth 0 first.
 runs:
   using: composite
   steps:

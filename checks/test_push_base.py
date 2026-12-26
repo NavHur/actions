@@ -29,6 +29,8 @@ class RunsApi(HTTPServer):
         super().__init__(("127.0.0.1", 0), RunsHandler)
         self.passing: list[str] = []
         self.status = 200
+        self.error_headers: dict[str, str] = {}
+        self.error_message = "Resource not accessible by integration"
         self.requests: list[tuple[str, dict[str, list[str]], str]] = []
 
 
@@ -36,10 +38,16 @@ class RunsHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         api, url = self.server, urlsplit(self.path)
         assert isinstance(api, RunsApi)
-        api.requests.append((url.path, parse_qs(url.query), self.headers["Authorization"]))
+        query = parse_qs(url.query)
+        api.requests.append((url.path, query, self.headers["Authorization"]))
         self.send_response(api.status)
+        for name, value in api.error_headers.items():
+            self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(json.dumps({"workflow_runs": [{"head_sha": commit} for commit in api.passing]}).encode())
+        size, page = int(query["per_page"][0]), int(query.get("page", ["1"])[0])
+        runs = [{"head_sha": commit} for commit in api.passing[(page - 1) * size : page * size]]
+        body = {"workflow_runs": runs} if api.status == 200 else {"message": api.error_message}
+        self.wfile.write(json.dumps(body).encode())
 
     def log_message(self, format: str, *args: object) -> None:
         pass
@@ -90,6 +98,7 @@ class PushBase(unittest.TestCase):
             "GITHUB_EVENT_NAME": "push",
             "GITHUB_REF_TYPE": "branch",
             "GITHUB_REF_NAME": "main",
+            "GITHUB_REF": "refs/heads/main",
             "GITHUB_REPOSITORY": "NavHur/example",
             "GITHUB_WORKFLOW_REF": "NavHur/example/.github/workflows/test.yml@refs/heads/main",
             "GITHUB_API_URL": f"http://127.0.0.1:{self.api.server_port}",
@@ -133,6 +142,28 @@ class PushBase(unittest.TestCase):
             {"branch": ["main"], "event": ["push"], "status": ["success"]},
         )
         self.assertEqual(authorization, "Bearer job-token")
+        self.assertEqual(len(self.api.requests), 3)  # one page for each action
+
+    def test_the_newest_of_two_passing_ancestors_is_chosen(self):
+        self.commit("newest")
+        self.api.passing = [self.failed, self.passed]
+        self.assert_base(self.failed, base=self.head)
+
+    def test_a_passing_ancestor_on_the_second_page_is_found(self):
+        self.git("checkout", "-q", self.failed)
+        self.api.passing = [self.head] * 100 + [self.passed]
+        self.assert_base(self.passed)
+
+    def test_an_at_sign_in_the_workflow_and_branch_names_is_kept(self):
+        self.assert_base(
+            self.passed,
+            GITHUB_REF_NAME="release@v2",
+            GITHUB_REF="refs/heads/release@v2",
+            GITHUB_WORKFLOW_REF="NavHur/example/.github/workflows/check@v2.yml@refs/heads/release@v2",
+        )
+        path, query, _ = self.api.requests[0]
+        self.assertEqual(path, "/repos/NavHur/example/actions/workflows/check%40v2.yml/runs")
+        self.assertEqual(query["branch"], ["release@v2"])
 
     def test_a_rerun_skips_its_own_commit_and_the_ones_after_it(self):
         self.git("checkout", "-q", self.failed)
@@ -143,22 +174,51 @@ class PushBase(unittest.TestCase):
         self.api.passing = ["d" * 40, self.passed]
         self.assert_base(self.passed)
 
-    def test_a_branch_that_never_passed_keeps_the_replaced_commit(self):
-        self.api.passing = []
-        self.assertIn("no earlier push run of this workflow passed", self.assert_base(self.failed))
+    def test_a_git_failure_fails_the_step_with_gits_message(self):
+        (self.repo / ".git" / "objects" / self.failed[:2] / self.failed[2:]).unlink()
+        result = self.run_step("file-size", self.failed)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("git merge-base --is-ancestor", result.stdout)
+        self.assertIn(f"Could not read {self.failed}", result.stdout)
+
+    def test_no_available_passing_ancestor_keeps_the_replaced_commit_and_warns(self):
+        for passing in ([], ["d" * 40]):
+            with self.subTest(passing=passing):
+                self.api.passing = passing
+                output = self.assert_base(self.failed)
+                self.assertIn("::warning title=push base::", output)
+                self.assertIn("earlier failures may be skipped", output)
+                self.assertIn("`fetch-depth: 0`", output)
 
     def test_a_token_that_cannot_read_runs_keeps_the_replaced_commit_and_warns(self):
         for status in (403, 404):
             self.api.status = status
             output = self.assert_base(self.failed)
-            self.assertIn("::warning title=checks::", output)
+            self.assertIn("::warning title=push base::", output)
             self.assertIn("`actions: read`", output)
+
+    def test_a_404_keeps_the_replaced_commit_even_with_no_requests_remaining(self):
+        self.api.status, self.api.error_headers = 404, {"x-ratelimit-remaining": "0"}
+        self.assertIn("::warning title=push base::", self.assert_base(self.failed))
 
     def test_an_api_failure_fails_the_step(self):
         self.api.status = 500
         result = self.run_step("file-size", self.failed)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("HTTP Error 500", result.stdout)
+
+    def test_a_rate_limited_403_fails_the_step(self):
+        self.api.status = 403
+        for headers, message in (
+            ({"x-ratelimit-remaining": "0"}, "Forbidden"),
+            ({"retry-after": "60"}, "Forbidden"),
+            ({}, "You have exceeded a secondary rate limit."),
+        ):
+            with self.subTest(headers=headers, message=message):
+                self.api.error_headers, self.api.error_message = headers, message
+                result = self.run_step("file-size", self.failed)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("HTTP Error 403", result.stdout)
 
     def test_other_events_keep_their_base_and_ask_nothing(self):
         self.assert_base(self.failed, GITHUB_EVENT_NAME="pull_request")
