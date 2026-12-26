@@ -60,6 +60,13 @@ change:
 - A grouped receiver or closure variable, `($this)->walk()` or `($f)()`, counts
   as recursion.
 
+PHP closures in parameter defaults, class constants and property defaults, which
+PHP 8.5 allows, are scored
+([#101](https://github.com/NavHur/actions/issues/101)). They were left out of
+the report. Such a value scores in the scope around its declaration, as a Python
+parameter default does, so an `A ?: B` default on a closure counts toward the
+function that contains the closure.
+
 A `ParseError` in a file with lone `\r` line endings now names the right line.
 
 Known PHP limit: a `final &get` hook, which is valid PHP 8.4, makes the whole

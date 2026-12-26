@@ -333,6 +333,7 @@ function nested() {
             ("A::$y::set", 7, Some(2), 3),
             ("A::$z::get", 11, Some(0), 1),
             ("A::last", 12, Some(1), 2),
+            ("<closure>", 13, Some(0), 1),
             ("A::afterClosure", 14, Some(1), 2),
             ("nested", 20, Some(2), 1),
             ("class@anonymous::$x::get", 21, None, 1),
@@ -357,6 +358,7 @@ class A {
         scores(&analyze("promoted_hooks", source)),
         expected(&[
             ("A::$x::get", 4, Some(1), 2),
+            ("<closure>", 5, Some(0), 1),
             ("A::$y::set", 6, Some(1), 2),
             ("A::__construct", 3, Some(1), 2),
             ("A::after", 8, Some(1), 2),
@@ -417,5 +419,62 @@ function f($a, $b, $c, $d) { for ($i = $a && $b; $c && $d; $i++) {} }
     assert_eq!(
         scores(&analyze("for_clauses", source)),
         expected(&[("f", 2, Some(3), 4)])
+    );
+}
+
+#[test]
+fn closures_in_constant_expressions_are_scored() {
+    let source = "<?php
+class Rules {
+    const A = 1, CHECK = static function ($a) { if ($a) {} };
+    public $check = static function ($a) { if ($a) {} };
+    public $hooked = static function ($a) { if ($a) {} } { get => 1; }
+    function run($check = static function ($a) { if ($a) {} }) {}
+}
+interface Runs {
+    function run($check = static function ($a) { if ($a) {} });
+}
+function run($check = static function ($a) { if ($a) {} }) {}
+";
+    assert_eq!(
+        scores(&analyze("constant_closures", source)),
+        expected(&[
+            ("<closure>", 3, Some(1), 2),
+            ("<closure>", 4, Some(1), 2),
+            ("<closure>", 5, Some(1), 2),
+            ("Rules::$hooked::get", 5, Some(0), 1),
+            ("<closure>", 6, Some(1), 2),
+            ("Rules::run", 6, Some(0), 1),
+            ("<closure>", 9, Some(1), 2),
+            ("<closure>", 11, Some(1), 2),
+            ("run", 11, Some(0), 1),
+        ])
+    );
+}
+
+#[test]
+fn defaults_score_in_the_scope_around_the_declaration() {
+    let source = "<?php
+function own($a = A ?: B) {}
+function closure() {
+    return function ($a = A ?: B) {};
+}
+function arrow() {
+    return fn ($a = A ? B : C) => $a;
+}
+function anonymous() {
+    return new class { public $a = A ? B : C; };
+}
+";
+    assert_eq!(
+        scores(&analyze("default_scope", source)),
+        expected(&[
+            ("own", 2, Some(0), 1),
+            ("closure", 3, Some(0), 2),
+            ("<closure>", 4, None, 1),
+            ("arrow", 6, Some(1), 2),
+            ("<arrow>", 7, None, 1),
+            ("anonymous", 9, Some(1), 2),
+        ])
     );
 }

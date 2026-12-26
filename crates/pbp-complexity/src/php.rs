@@ -16,8 +16,8 @@
 //!   unqualified, fully qualified, or through `namespace\`; a method through `$this->`, `self::`,
 //!   `static::`, or its class's name, and a constructor also through `new self` or `new Class`; a closure
 //!   assigned to `$f` through `$f()` when it captures `&$f`.
-//! - Attributes, parameter defaults, and the values of properties, class constants, and enum cases are not
-//!   scored.
+//! - Parameter defaults and the values of properties and class constants score in the enclosing scope, so a
+//!   closure there is a function of its own. Attributes and enum case values are not scored.
 
 mod grammar;
 mod heredoc;

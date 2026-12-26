@@ -109,13 +109,20 @@ impl Walk {
 
     // Declarations
 
-    /// Methods and property hooks. Constants, enum cases, and property defaults are not scored.
+    /// Methods, property hooks, and the values of constants and properties. Enum case values are not scored.
     fn members(&mut self, class: String, members: &Sequence<ClassLikeMember>) {
         let enclosing = std::mem::replace(&mut self.class, class);
         for member in members {
             match member {
                 ClassLikeMember::Method(method) => self.method(method),
+                ClassLikeMember::Constant(constant) => {
+                    self.walk_class_like_constant(constant, &mut ());
+                }
+                ClassLikeMember::Property(Property::Plain(property)) => {
+                    self.walk_plain_property(property, &mut ());
+                }
                 ClassLikeMember::Property(Property::Hooked(property)) => {
+                    self.walk_property_item(&property.item, &mut ());
                     self.hooks(property.item.variable().name, &property.hook_list);
                 }
                 _ => {}
@@ -125,7 +132,7 @@ impl Walk {
     }
 
     fn method(&mut self, method: &Method) {
-        self.promoted_hooks(&method.parameter_list);
+        self.parameters(&method.parameter_list);
         let MethodBody::Concrete(body) = &method.body else {
             return;
         };
@@ -136,9 +143,13 @@ impl Walk {
         self.function(qualified, span, own, |walk| walk.walk_block(body, &mut ()));
     }
 
-    /// The hooks of a constructor's promoted parameters. Default values are not scored.
-    fn promoted_hooks(&mut self, parameters: &FunctionLikeParameterList) {
+    /// Default values, which score in the scope around the function, and the hooks of a constructor's
+    /// promoted parameters.
+    fn parameters(&mut self, parameters: &FunctionLikeParameterList) {
         for parameter in &parameters.parameters {
+            if let Some(default) = &parameter.default_value {
+                self.walk_expression(default.value, &mut ());
+            }
             if let Some(hooks) = &parameter.hooks {
                 self.hooks(parameter.variable.name, hooks);
             }
@@ -164,6 +175,7 @@ impl Walk {
 
     /// A closure, and the variable it can call itself through.
     fn closure(&mut self, closure: &Closure, variable: Option<String>) {
+        self.parameters(&closure.parameter_list);
         let span = closure.function.span.join(closure.body.span());
         let own = Own::Closure { variable };
         self.function("<closure>".to_owned(), span, own, |walk| {
@@ -305,6 +317,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Walk {
     }
 
     fn walk_function(&mut self, node: &'ast FunctionDeclaration<'arena>, context: &mut ()) {
+        self.parameters(&node.parameter_list);
         let name = text(node.name.value);
         let own = Own::function(&self.namespace, &name);
         let span = node.function.span.join(node.body.span());
@@ -316,6 +329,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Walk {
     }
 
     fn walk_arrow_function(&mut self, node: &'ast ArrowFunction<'arena>, context: &mut ()) {
+        self.parameters(&node.parameter_list);
         let span = node.r#fn.span.join(node.expression.span());
         self.function("<arrow>".to_owned(), span, Own::Arrow, |walk| {
             walk.walk_expression(node.expression, context);
