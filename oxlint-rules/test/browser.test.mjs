@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fixtureTestTimeoutMs, lintConfig, lintFixture } from './fixture-runner.mjs'
+import { FRESH_ARRAY_ADVICE } from './preset-samples.mjs'
 
 const config = lintConfig(
   { browser: 'browser/index.mjs' },
@@ -99,4 +100,12 @@ test('suggests the matching operation on a copy', { timeout: fixtureTestTimeoutM
     assert.match(message, /Chrome 107 to 109/)
     assert.ok(message.includes(hints[line - 1]), message)
   }
+})
+
+// test-package.mjs checks that the advice passes the whole preset.
+test('suggests a copy for a shared array and a statement for a new one', { timeout: fixtureTestTimeoutMs }, () => {
+  const { diagnostics } = lintFixture('sample.ts', config, { source: "export const parts = text.split(',').sort()\n" })
+  assert.equal(diagnostics.length, 1)
+  for (const advice of ['[...items].sort()', FRESH_ARRAY_ADVICE])
+    assert.ok(diagnostics[0].message.includes(advice), diagnostics[0].message)
 })

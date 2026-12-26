@@ -5,6 +5,9 @@ export const next = [items.toSorted(), items.reverse()]
 export const first = items.sort()
 `
 
+// What the report on a used `sort()` suggests for an array that is already new.
+export const FRESH_ARRAY_ADVICE = "const parts = text.split(','); parts.sort();"
+
 // One file per framework, and what each group reports in it.
 export const PRESET_SAMPLES = {
   'core.ts': `export const pick = (a: boolean, b: boolean) => (a ? () => (b ? 1 : 2) : null)
@@ -56,6 +59,15 @@ it('Adds', () => expect(1).toBe(1))
   'runes.svelte.ts': 'export const count = $state(0)\n',
   'src/copies.ts': `declare const items: string[]
 export const copies = [[...items].sort(), [...items].reverse()]
+`,
+  'src/fresh.ts': `export function sortedParts(text: string) {
+  ${FRESH_ARRAY_ADVICE}
+  return parts
+}
+`,
+  'src/fresh-copy.ts': `export function sortedParts(text: string) {
+  return [...text.split(',')].sort()
+}
 `,
   // The same code where it ships to a browser, and where it does not.
   'src/list.ts': BROWSER_SAMPLE,

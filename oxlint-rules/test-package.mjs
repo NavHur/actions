@@ -206,6 +206,9 @@ function checkBrowserPreset(core) {
   const unicorn = ['unicorn(no-array-reverse)', 'unicorn(no-array-sort)']
   const ownRules = ['browser(no-es2023-array-methods)', 'browser(no-shared-array-mutation)']
   assert.deepEqual(reports(browser, 'src/copies.ts'), [])
+  // Following the advice for an array that is already new passes the whole preset; a spread copy of it does not.
+  assert.deepEqual(reports(browser, 'src/fresh.ts'), [])
+  assert.deepEqual(reports(browser, 'src/fresh-copy.ts'), expected('src/fresh-copy.ts', ['unicorn(no-useless-spread)']))
   assert.deepEqual(reports(browser, 'src/list.ts'), expected('src/list.ts', ownRules))
   for (const file of ['src/list.test.ts', 'src/list.bench.ts', 'src/server/list.ts', 'scripts/list.ts'])
     assert.deepEqual(reports(browser, file), expected(file, unicorn))

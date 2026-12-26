@@ -63,7 +63,10 @@ published to npm from this directory of NavHur/actions. It also holds the
   such as Temporal also use, so check for it by hand.
   `no-shared-array-mutation` reports `sort()` and `reverse()` where the result
   is used, unless the array is a spread copy such as `[...items]`. A call
-  used as a statement passes.
+  used as a statement passes, so sort an array that is already new, such as
+  the result of `split()` or `filter()`, by naming it first:
+  `const parts = text.split(','); parts.sort();`. `unicorn/no-useless-spread`
+  rejects a spread copy of one.
 - `guards` sends code to a shared helper: `no-hand-rolled-sql-escape` reports
   `.replace`/`.replaceAll` calls that double single quotes (`"'"` or `/'/` to
   `"''"`); `helper` names the helper the report points to. Exempt the
@@ -142,7 +145,12 @@ as well as native images.
 The repo needs `vite-plus`, and a Svelte repo needs `eslint-plugin-svelte`. It
 keeps its ignores, its framework plugins such as `nextjs`, and the settings of
 its own local rules. Its own entry for a preset rule replaces the preset's
-whole entry, options included.
+whole entry, options included. A repo that lists its own constructors for
+`new-cap`, for example, must repeat the preset's names:
+
+```ts
+'new-cap': ['error', { capIsNewExceptionPattern: '^(Config|Context|Data|Schema|Mine)\\.' }],
+```
 
 `sveltePreset` turns `no-undef` off in `.svelte` files because it rejects store
 subscriptions such as `$count`, and `$$props`, `$$restProps` and `$$slots`.
@@ -193,17 +201,22 @@ that reproduces the preset and your local plugins, rules and overrides.
 Vite transpiles syntax and adds no polyfills. Firefox 114, in Vite 8's default
 build target, and Chrome 107 to 109, in Vite 7's, lack `toSorted`,
 `toReversed`, `toSpliced` and `with`, so a call throws there although typecheck
-and tests pass. `browserPreset` reports the first three in the files that ship to a
-browser:
+and tests pass. Astro builds its client code with the target `esnext`, so it
+keeps newer syntax too, and adds no polyfills either: load the group there for
+the browsers you support, whatever Vite's default target is. `browserPreset`
+reports the first three methods in the files that ship to a browser:
 
 ```ts
 extends: [
   webPreset,
-  browserPreset({ files: ['src/**'], excludeFiles: ['src/server/**'] }),
+  browserPreset({ files: ['src/**'], excludeFiles: ['src/pages/api/**'] }),
 ],
 ```
 
-`files` and `excludeFiles` are globs from the config file's directory.
+`files` and `excludeFiles` are globs from the config file's directory. Exclude
+only modules that the client never imports. A folder's name does not say so: a
+client bundle can import from `src/server/`, and excluding that folder would
+leave the shipped code unchecked.
 `*.test.*`, `*.spec.*`, `*.bench.*` and `__tests__/` are always left out. In `.svelte`
 files only script blocks are checked, so check markup expressions by hand. In
 the files it covers, `browser/no-shared-array-mutation` replaces `unicorn/no-array-sort`
