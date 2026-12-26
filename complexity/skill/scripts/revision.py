@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -21,11 +22,10 @@ LANGUAGES = {
 }
 
 
-# The interpreter itself, or the command after `env`, its options and assignments; never a later argument.
-PYTHON_SHEBANG = re.compile(
-    rb"#![ \t]*(?:\S*/)?"
-    rb"(?:env[ \t]+(?:-S(?=[\w/])|-[uC][ \t]+\S+[ \t]+|-\S*[ \t]+|\w+=\S*[ \t]+)*(?:\S*/)?)?"
-    rb"(?:(?:python|pypy)[\d.]*t?|uv(?:[ \t]+-\S+)*[ \t]+run)(?!\S)")
+PYTHON_COMMAND = re.compile(r"(?:\S*/)?(?:(?:python|pypy)[\d.]*t?|uv(?: -\S+)* run)(?!\S)")
+ENV_SPLIT_STRING = re.compile(r"^(?:-[i0v]*S|--split-string=?)")
+# The `env` options that take the next word as their value.
+ENV_TAKES_VALUE = re.compile(r"-[i0v]*[uCa]|--(?:unset|chdir|argv0)")
 
 
 def language_of(path: str) -> str | None:
@@ -126,7 +126,34 @@ def python_scripts(root: Path, head: str | None, paths: list[str]) -> set[str]:
         contents = read_blobs(root, [entries[path][1] for path in paths])
     else:
         contents = [first_line(root / path) for path in paths]
-    return {path for path, content in zip(paths, contents) if PYTHON_SHEBANG.match(content)}
+    return {path for path, content in zip(paths, contents) if runs_python(content)}
+
+
+def runs_python(content: bytes) -> bool:
+    """Whether the first line is a shebang that runs Python, directly or through `env`."""
+    line = content.split(b"\n", 1)[0]
+    if not line.startswith(b"#!"):
+        return False
+    text = line[2:].decode(errors="replace").strip()
+    words = text.split()
+    if words and PurePosixPath(words[0]).name == "env":
+        words = env_command(text.removeprefix(words[0]))
+    return bool(PYTHON_COMMAND.match(" ".join(words)))
+
+
+def env_command(arguments: str) -> list[str]:
+    """The command that follows `env`'s options and assignments, with its arguments; empty if quoting is broken."""
+    try:
+        words = iter(shlex.split(arguments))
+    except ValueError:
+        return []
+    for word in words:
+        word = ENV_SPLIT_STRING.sub("", word)
+        if ENV_TAKES_VALUE.fullmatch(word):
+            next(words, None)
+        elif word and not word.startswith("-") and "=" not in word:
+            return [word, *words]
+    return []
 
 
 def first_line(path: Path) -> bytes:

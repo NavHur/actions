@@ -81,6 +81,8 @@ class Languages(ScratchRepo):
             "threaded": "#!/usr/bin/python3.13t\n",
             "pypy": "#!/usr/bin/env pypy3\n",
             "assigned": "#!/usr/bin/env -S PYTHONUTF8=1 python3\n",
+            "quoted": '#!/usr/bin/env -S "python3"\n',
+            "argv0": "#!/usr/bin/env -S --argv0 py python3\n",
         }
         other = {
             "shell": "#!/bin/sh\n# python3\n",
@@ -89,6 +91,7 @@ class Languages(ScratchRepo):
             "node": "#!/usr/bin/env -S node --title=python\n",
             "bash": "#!/usr/bin/env -S bash -e # python3\n",
             "argument": "#!/bin/sh /usr/bin/python3\n",
+            "unset": "#!/usr/bin/env -S -u python3 sh\n",
         }
         self.commit_all({name: shebang + OVER_THE_LIMIT for name, shebang in (python | other).items()})
         (self.repo / "env").write_text("the measured commit's shebang counts, not this one's\n")
