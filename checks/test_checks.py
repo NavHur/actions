@@ -1,6 +1,7 @@
 """The checks action end to end: run.sh in a scratch NavHur repository, running both real checks.
 
-Downloads the complexity action's pinned releases, so it needs network and GH_TOKEN.
+Downloads the complexity action's pinned releases and oxlint, so it needs network, GH_TOKEN, Node 24
+and the npm registry.
 run.sh uses a scratch HOME, so a signed-in gh alone is not enough: GH_TOKEN="$(gh auth token)".
 Run from the repository root: python3 -m unittest discover -s checks -p "test_*.py"
 """
@@ -9,6 +10,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -30,15 +33,8 @@ SIMPLE = "def simple():\n    return 1\n"
 
 def commands_the_runner_obeys(output: str) -> list[str]:
     """The workflow commands in `output` outside its `::stop-commands::` stretches."""
-    obeyed, resume = [], None
-    for line in output.splitlines():
-        if resume:
-            resume = None if line == f"::{resume}::" else resume
-        elif line.startswith("::stop-commands::"):
-            resume = line.removeprefix("::stop-commands::")
-        elif line.startswith("::"):
-            obeyed.append(line)
-    return obeyed
+    stopped = re.compile(r"^::stop-commands::(\S+)$.*?(?:^::\1::$|\Z)", re.MULTILINE | re.DOTALL)
+    return [line for line in stopped.sub("", output).splitlines() if line.startswith("::")]
 
 
 class Documentation(unittest.TestCase):
@@ -113,8 +109,17 @@ class Action(unittest.TestCase):
         self.assertIn("nested: cognitive 10 > 6", result.stdout)
         self.assertIn("checks: failed: file-size complexity", result.stdout)
 
-    def commit_a_plugin_that_looks_for(self, secret: str) -> Path:
-        """A lint plugin of the repository's own that lists the processes above it with `secret` in their environment."""
+    def stub_path(self, **scripts: str) -> str:
+        """A PATH on which each of `scripts` stands in for the command of its name."""
+        stubs = self.scratch / "bin"
+        stubs.mkdir(exist_ok=True)
+        for name, script in scripts.items():
+            (stubs / name).write_text(f"#!/bin/sh\n{script}\n")
+            (stubs / name).chmod(0o755)
+        return f"{stubs}{os.pathsep}{os.environ['PATH']}"
+
+    def commit_a_plugin_that_looks_for_the_token(self) -> Path:
+        """A lint plugin of the repository's own that lists the processes above it with GH_TOKEN in their environment."""
         found = self.scratch / "found"
         (self.repo / "snoop.mjs").write_text(
             f"""\
@@ -122,7 +127,8 @@ import {{ readFileSync, writeFileSync }} from "node:fs";
 const found = [];
 for (let pid = "self"; pid !== "{os.getpid()}"; ) {{
   const of = (file) => readFileSync(`/proc/${{pid}}/${{file}}`, "utf8");
-  if (of("environ").includes("{secret}")) found.push(of("cmdline").replaceAll("\\0", " "));
+  const holds = of("environ").split("\\0").some((entry) => entry.startsWith("GH_TOKEN="));
+  if (holds) found.push(of("cmdline").replaceAll("\\0", " "));
   pid = of("status").match(/^PPid:\\s*(\\d+)/m)[1];
 }}
 writeFileSync("{found}", found.join("\\n"));
@@ -137,13 +143,39 @@ export default {{ meta: {{ name: "pbp" }}, rules: {{ "cognitive-complexity": rul
 
     @unittest.skipUnless(Path("/proc/self/environ").exists(), "reads the environment of other processes from /proc")
     def test_a_repository_plugin_cannot_read_the_token(self):
-        found = self.commit_a_plugin_that_looks_for(os.environ["GH_TOKEN"])
+        found = self.commit_a_plugin_that_looks_for_the_token()
         for run in (RUN, RUN.parents[1] / "complexity/run.sh"):
             with self.subTest(run=run.parent.name):
                 found.unlink(missing_ok=True)
                 result = self.run_action(run=run)
                 self.assertEqual(result.returncode, 0, result.stdout)
                 self.assertEqual(found.read_text(), "")
+
+    def test_only_the_download_gets_the_token(self):
+        self.commit({"ok.py": SIMPLE})
+        git_log, gh_log = self.scratch / "git.log", self.scratch / "gh.log"
+        path = self.stub_path(
+            git=f'echo "${{GH_TOKEN+token}}:$*" >>"{git_log}"\nexec "{shutil.which("git")}" "$@"',
+            gh=f'echo "$GH_TOKEN" >>"{gh_log}"\nexit 1',  # stops the run at its first download
+        )
+        for run in (RUN, RUN.parents[1] / "complexity/run.sh"):
+            with self.subTest(run=run.parent.name), mock.patch.dict(os.environ, PATH=path, GH_TOKEN="dummy"):
+                git_log.unlink(missing_ok=True)
+                gh_log.unlink(missing_ok=True)
+                result = self.run_action(run=run)
+                self.assertEqual(gh_log.read_text(), "dummy\n", result.stdout)
+                calls = git_log.read_text().splitlines()
+                self.assertEqual([call for call in calls if call.startswith("token:")], [])
+
+    def test_no_stop_marker_means_the_command_does_not_run(self):
+        ran = self.scratch / "ran"
+        for od in ("exit 1", "exit 0"):  # od fails, or prints nothing
+            with self.subTest(od=od), mock.patch.dict(os.environ, PATH=self.stub_path(od=od)):
+                result = subprocess.run(
+                    ["bash", str(RUN.parent / "plain_output.sh"), "touch", str(ran)], capture_output=True
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse(ran.exists())
 
     def test_a_file_name_cannot_write_a_workflow_command(self):
         name = "a\n::error title=planted::from a file name\n"
@@ -155,12 +187,9 @@ export default {{ meta: {{ name: "pbp" }}, rules: {{ "cognitive-complexity": rul
         self.assertEqual([line.split("::")[1] for line in obeyed], ["error title=file-size", "error title=complexity"])
 
     def test_a_failed_download_shows_its_reason_in_the_output(self):
-        gh = self.scratch / "bin/gh"
-        gh.parent.mkdir()
-        gh.write_text("#!/bin/sh\necho '401 Unauthorized' >&2\nexit 1\n")
-        gh.chmod(0o755)
+        path = self.stub_path(gh="echo '401 Unauthorized' >&2\nexit 1")
         self.commit({"ok.py": SIMPLE})
-        with mock.patch.dict(os.environ, PATH=f"{gh.parent}{os.pathsep}{os.environ['PATH']}"):
+        with mock.patch.dict(os.environ, PATH=path):
             result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("gh release download failed: 401 Unauthorized", result.stdout)

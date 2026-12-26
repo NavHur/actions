@@ -3,7 +3,10 @@
 set -uo pipefail
 
 exec 2>&1
-resume="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+if ! resume="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" || [[ ! $resume =~ ^[0-9a-f]{32}$ ]]; then
+  echo "::error title=plain-output::could not generate the marker that turns workflow commands back on"
+  exit 1
+fi
 echo "::stop-commands::$resume"
 "$@"
 status=$?
