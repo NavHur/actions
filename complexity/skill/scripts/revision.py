@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -14,14 +15,24 @@ from pathlib import Path, PurePosixPath
 HOST_CHECK = os.path.expanduser("~/.local/bin/host-check")
 LANGUAGES = {
     "js": {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".svelte", ".vue", ".astro"},
-    "python": {".py"},
+    "python": {".py", ".pyw"},
     "gdscript": {".gd"},
     "php": {".php"},
     "rust": {".rs"},
 }
 
 
+PYTHON_COMMAND = re.compile(r"(?:\S*/)?(?:(?:python|pypy)[\d.]*t?|uv(?: -\S+)* run)(?!\S)")
+ENV_SPLIT_STRING = re.compile(r"^(?:-[i0v]*S|--split-string=?)")
+# The `env` options that take the next word as their value.
+ENV_TAKES_VALUE = re.compile(r"-[i0v]*[uCa]|--(?:unset|chdir|argv0)")
+# Quoted text and other escapes are `kept`. The rest is an unquoted `\_` separator, a `\c` that ends the string,
+# or a comment that starts a word.
+ENV_SPACING = re.compile(r"""(?P<kept>'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\\[^_c])|\\_(?:#.*)?|\\c.*|(?<!\S)#.*""")
+
+
 def language_of(path: str) -> str | None:
+    """The language a file's suffix names; `python_scripts` finds the Python files without one."""
     suffix = PurePosixPath(path).suffix
     return next((name for name, suffixes in LANGUAGES.items() if suffix in suffixes), None)
 
@@ -104,7 +115,58 @@ def changed_paths(root: Path, base: str, head: str | None) -> list[str]:
 
 
 def changed_files(root: Path, base: str, head: str | None) -> list[str]:
-    return [f for f in changed_paths(root, base, head) if language_of(f)]
+    paths = changed_paths(root, base, head)
+    scripts = python_scripts(root, head, [path for path in paths if not PurePosixPath(path).suffix])
+    return [path for path in paths if language_of(path) or path in scripts]
+
+
+def python_scripts(root: Path, head: str | None, paths: list[str]) -> set[str]:
+    """The files among `paths` whose shebang runs Python."""
+    if not paths:
+        return set()
+    if head:
+        entries = tree_entries(root, head)
+        contents = read_blobs(root, [entries[path][1] for path in paths])
+    else:
+        contents = [first_line(root / path) for path in paths]
+    return {path for path, content in zip(paths, contents) if runs_python(content)}
+
+
+def runs_python(content: bytes) -> bool:
+    """Whether the first line is a shebang that runs Python, directly or through `env`."""
+    line = content.split(b"\n", 1)[0]
+    if not line.startswith(b"#!"):
+        return False
+    text = line[2:].decode(errors="replace").strip()
+    words = text.split()
+    if words and PurePosixPath(words[0]).name == "env":
+        words = env_command(text.removeprefix(words[0]))
+    return bool(PYTHON_COMMAND.match(" ".join(words)))
+
+
+def keep_or_space(match: re.Match[str]) -> str:
+    return match["kept"] or " "
+
+
+def env_command(arguments: str) -> list[str]:
+    """The command that follows `env`'s options and assignments, with its arguments; empty if quoting is broken."""
+    try:
+        words = iter(shlex.split(ENV_SPACING.sub(keep_or_space, arguments)))
+    except ValueError:
+        return []
+    for word in words:
+        word = ENV_SPLIT_STRING.sub("", word)
+        if ENV_TAKES_VALUE.fullmatch(word):
+            next(words, None)
+        elif word and not word.startswith("-") and "=" not in word:
+            return [word, *words]
+    return []
+
+
+def first_line(path: Path) -> bytes:
+    """An unreadable file raises, so it cannot pass as having no shebang."""
+    with path.open("rb") as script:
+        return script.readline()
 
 
 EXEMPT_ATTRIBUTE = "complexity-exempt"
