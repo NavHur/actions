@@ -15,13 +15,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Publish
+  # Runs dependencies, builds and tests, so it must never hold the publishing token.
+  test:
+    name: Test
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,16 +42,33 @@ jobs:
       - run: rustup show active-toolchain
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
-          version: 10
+          version: 10.34.10
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+        working-directory: oxlint-rules/max-props
+      # Every rule's tests and the packed-package check, on the commit the next job publishes.
+      - run: make parity rules max-props plugin-typecheck
+
+  # Any code in this job can publish the package. It packs a fresh checkout and takes nothing from the test job.
+  publish:
+    name: Publish
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
       # Trusted publishing needs npm 11.5.1 or later.
-      - run: npm install --global npm@11.21.3
-      - run: pnpm install --frozen-lockfile
-        working-directory: oxlint-rules/max-props
-      # Every rule's tests and the packed-package check, on the exact files being published.
-      - run: make parity rules max-props plugin-typecheck
-      - run: npm publish --provenance --access public
+      - run: npm install --global --ignore-scripts npm@11.21.3
+      - run: npm publish --ignore-scripts --provenance --access public
         working-directory: oxlint-rules
