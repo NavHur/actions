@@ -86,6 +86,8 @@ class Languages(ScratchRepo):
             "comment": "#!/usr/bin/env -S python3 -I # don't import local modules\n",
             "separator": "#!/usr/bin/env -S python3\\_-I\n",
             "separated-comment": "#!/usr/bin/env -S python3\\_# don't\n",
+            "stop": "#!/usr/bin/env -S python3\\c\n",
+            "stopped-quote": "#!/usr/bin/env -S python3 -I \\c don't\n",
         }
         other = {
             "shell": "#!/bin/sh\n# python3\n",

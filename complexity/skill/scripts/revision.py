@@ -26,8 +26,9 @@ PYTHON_COMMAND = re.compile(r"(?:\S*/)?(?:(?:python|pypy)[\d.]*t?|uv(?: -\S+)* r
 ENV_SPLIT_STRING = re.compile(r"^(?:-[i0v]*S|--split-string=?)")
 # The `env` options that take the next word as their value.
 ENV_TAKES_VALUE = re.compile(r"-[i0v]*[uCa]|--(?:unset|chdir|argv0)")
-# Quoted text and other escapes are `kept`. The rest is an unquoted `\_` separator or a comment that starts a word.
-ENV_SPACING = re.compile(r"""(?P<kept>'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\\[^_])|\\_(?:#.*)?|(?<!\S)#.*""")
+# Quoted text and other escapes are `kept`. The rest is an unquoted `\_` separator, a `\c` that ends the string,
+# or a comment that starts a word.
+ENV_SPACING = re.compile(r"""(?P<kept>'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\\[^_c])|\\_(?:#.*)?|\\c.*|(?<!\S)#.*""")
 
 
 def language_of(path: str) -> str | None:
