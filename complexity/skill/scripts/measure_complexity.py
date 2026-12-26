@@ -14,8 +14,9 @@ Usage: measure_complexity.py BASE [HEAD] [--all | --over-only] [--repo DIR]
   --cognitive-limit, --cyclomatic-limit
                a stricter limit the repository documents (AGENTS.md, a custom
                check script). A value looser than Pedro's limit is ignored.
-  --check      exit 1 when a changed function is over a limit or an analyzer
-               is missing or fails (CI); without it the exit status is 0. A
+  --check      exit 1 when a changed function is over a limit or a file is
+               unmeasured (CI): an analyzer is missing, fails, or leaves it
+               out, or the repository's lint fails after scoring. A
                file that does not parse is listed, not failed: the
                repository's compiler or linter owns syntax.
 
@@ -39,7 +40,7 @@ Languages and how each is measured:
   node_modules needs those packages installed first. String jsPlugins, or named
   ones with a complexity rule, need all submodules. Otherwise, or on missing
   entrypoints or plugin load failures, the group is unmeasured and fails
-  --check. Other oxlint errors can stop the run.
+  --check, as with other oxlint errors.
 - Python, PHP, Rust: NavHur/actions' pbp-complexity (PBP_COMPLEXITY, PATH, or
   an actions checkout's target/release); GDScript: godot-guard's `complexity --json`
   (0.6+; PBP_GODOT_GUARD, the repository's .venv, or PATH). See the NavHur/actions
@@ -54,10 +55,8 @@ Files marked `complexity-exempt` are listed under `Exempt by` and skipped.
 Git reads .gitattributes from HEAD (Git 2.40+) or the working tree if omitted.
 Local .git/info/attributes overrides rules and core.attributesFile supplies defaults.
 The script never edits the repository: files are copied (or extracted from
-HEAD) into a temporary tree. Exit status is 0 when the run completes. Under --check it is 1 when a changed
-function is over a limit or an analyzer is missing or fails (the INCOMPLETE line
-names those files; UNPARSED names files that do not parse and UNSCORED files where no function got a score, which
-do not fail it). Any other nonzero exit means the tool itself failed.
+HEAD) into a temporary tree. Exit status is 0 when the run completes, or 1 under --check as above (INCOMPLETE names
+the unmeasured files). Any other nonzero exit means the tool itself failed.
 """
 
 from __future__ import annotations
@@ -265,6 +264,8 @@ def measure(root: Path, merge_base: str, head: str | None, files: list[str], str
         return found
     file_changes = diff_changes(root, merge_base, head, files)
     measure_languages(root, head, by_language, limits, found, pedro)
+    if guard is None and read_file(root, head, godot_guard.CONFIG) is not None:
+        found.unmeasure_scored(by_language.get("gdscript", []), godot_guard.UNREAD)
     tag_with_guard(found.functions, guard)
     found.changed = [f for f in found.functions if is_changed(f, file_changes)]
     return found

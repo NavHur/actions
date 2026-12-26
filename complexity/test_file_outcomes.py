@@ -54,9 +54,20 @@ class FileOutcomes(unittest.TestCase):
         }
         for outcome, fails in cases.items():
             with self.subTest(outcome=outcome):
-                self.assertIs(measurement([FileOutcome("a.py", outcome, "why")]).fails(), fails)
+                reason = "why" if outcome in (Outcome.UNPARSED, Outcome.UNMEASURED) else ""
+                self.assertIs(measurement([FileOutcome("a.py", outcome, reason)]).fails(), fails)
         excess = [scored("a.py", 9)]
         self.assertTrue(measurement(read_outcomes(["a.py"], excess), excess).fails())
+
+    def test_only_an_unparsed_or_unmeasured_file_has_a_reason(self):
+        for outcome, reason in (
+            (Outcome.SCORED, "why"),
+            (Outcome.UNSCORED, "why"),
+            (Outcome.UNPARSED, ""),
+            (Outcome.UNMEASURED, ""),
+        ):
+            with self.subTest(outcome=outcome), self.assertRaises(ValueError):
+                FileOutcome("a.py", outcome, reason)
 
     def test_an_excess_in_an_untouched_function_passes(self):
         function = scored("a.py", 9)

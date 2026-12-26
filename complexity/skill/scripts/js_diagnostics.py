@@ -6,7 +6,7 @@ import json
 import os
 import re
 import subprocess
-import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple, NoReturn
 
@@ -19,19 +19,18 @@ MAXIMUM = re.compile(r"(?:Maximum allowed is|limit of|to the) (\d+)")
 NAME = re.compile(r"`([^`]*)`")
 
 
-def report_oxlint_failure(result: subprocess.CompletedProcess, config: Path) -> NoReturn:
+def report_oxlint_failure(result: subprocess.CompletedProcess) -> NoReturn:
     output = plain_report(result.stdout + result.stderr)
     if "Failed to load JS plugin:" in output:
         raise PluginPathError(output.strip()) from None
     if "Failed to setup JS plugin options:" in output:
         raise GroupUnmeasurable(output.strip()) from None
-    sys.stderr.write(output)
-    sys.exit(f"oxlint did not return JSON (exit {result.returncode}) for config {config}")
+    raise GroupUnmeasurable(f"oxlint did not return JSON (exit {result.returncode}): {output.strip()[:600]}") from None
 
 
 class Report(NamedTuple):
     diagnostics: list[dict]
-    files_read: int  # includes files oxlint cannot parse, and leaves out those the config ignores
+    files_read: int  # counts unparsable files, not ignored or minified ones
 
 
 def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> Report:
@@ -42,7 +41,7 @@ def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> Report:
         output = json.loads(result.stdout[result.stdout.find("{"):])
         report = Report(output["diagnostics"], output["number_of_files"])
     except (json.JSONDecodeError, KeyError):
-        report_oxlint_failure(result, config)
+        report_oxlint_failure(result)
     # oxlint names files relative to its working directory, the config's directory, which is
     # not the tree root when the config sits in a subdirectory (apps/web): make them absolute.
     for diagnostic in report.diagnostics:
@@ -53,6 +52,9 @@ def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> Report:
 
 def ignored_files(oxlint: Path, config: Path, files: list[Path], files_read: int) -> list[Path]:
     """The `files` a run that read `files_read` of them left out. Oxlint only counts them, so rerun it on halves."""
+    # Outside this range the halving never ends, and oxlint given no files lints its whole working directory.
+    if not 0 <= files_read <= len(files):
+        raise GroupUnmeasurable(f"oxlint reports reading {files_read} of {len(files)} file(s)")
     if files_read == len(files):
         return []
     if files_read == 0:
@@ -114,11 +116,14 @@ def codeless_errors(diagnostics: list[dict]) -> list[dict]:
     return [d for d in diagnostics if d.get("severity") == "error" and not d.get("code")]
 
 
-def failures(diagnostics: list[dict], tree: Path) -> dict[str, list[str]]:
-    """The messages of each file's codeless errors, by path."""
+def failures(diagnostics: list[dict], tree: Path, files: Iterable[str]) -> dict[str, list[str]]:
+    """The messages of each file's codeless errors, by path. Each must name one of `files`, those oxlint was given."""
     by_path: dict[str, set[str]] = {}
     for diagnostic in codeless_errors(diagnostics):
         by_path.setdefault(failed_path(diagnostic, tree), set()).add(diagnostic["message"])
+    if unknown := sorted(by_path.keys() - set(files)):
+        messages = sorted(set().union(*(by_path[path] for path in unknown)))
+        raise GroupUnmeasurable(f"oxlint reported errors in {', '.join(unknown)}, not given to it: {'; '.join(messages)}")
     return {path: sorted(messages) for path, messages in sorted(by_path.items())}
 
 
@@ -153,7 +158,7 @@ def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict 
     temp_config.write_text(json.dumps(enforced, indent=2))
     try:
         diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in scored]).diagnostics
-        failed = failures(diagnostics, tree)
+        failed = failures(diagnostics, tree, scored)
     except GroupUnmeasurable as error:
         return unmeasured_outcomes(scored, f"{label}: the repository's own lint failed after scoring: {error}")
     apply_verdicts(found, collect(diagnostics, tree), set(failed))

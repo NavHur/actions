@@ -83,6 +83,10 @@ class FileOutcome:
     # Why an unparsed or unmeasured file is one. Files that share a reason share a coverage note.
     reason: str = ""
 
+    def __post_init__(self) -> None:
+        if bool(self.reason) != (self.outcome in (Outcome.UNPARSED, Outcome.UNMEASURED)):
+            raise ValueError(f"only an unparsed or unmeasured file has a reason, and it must: {self}")
+
 
 def read_outcomes(paths: Iterable[str], functions: Iterable[Function]) -> list[FileOutcome]:
     """The outcomes of files read without problems: scored where one of `functions` is, else unscored."""
@@ -123,6 +127,11 @@ class Measurement:
         self.outcomes += analysis.outcomes
         self.outcomes += unmeasured_outcomes(missing, f"the analyzer's answer left out {', '.join(missing)}")
         self.functions += analysis.functions
+
+    def unmeasure_scored(self, paths: list[str], reason: str) -> None:
+        """The repository's lint could not check `paths` after scoring: their scores stay, as information only."""
+        self.outcomes = [FileOutcome(o.path, Outcome.UNMEASURED, reason)
+                         if o.outcome is Outcome.SCORED and o.path in paths else o for o in self.outcomes]
 
     def paths(self, outcome: Outcome) -> list[str]:
         return sorted(o.path for o in self.outcomes if o.outcome is outcome)

@@ -31,8 +31,9 @@ older code.
   owners: 8 and 16), or when an analyzer is missing, fails, or leaves out a
   file. Excesses in untouched functions never fail it. Files that don't parse
   (`UNPARSED`) and files where no function got a score (`UNSCORED`) are listed
-  without failing it. A file hidden by a config's `ignorePatterns` counts as
-  left out. Files marked `complexity-exempt`, such as deliberately complex
+  without failing it. A file hidden by a config's `ignorePatterns`, or skipped by
+  oxlint itself (such as `*.min.js`), counts as left out. Symlinks and
+  submodules hold no code and are not checked. Files marked `complexity-exempt`, such as deliberately complex
   test fixtures, are listed and skipped. Git reads `.gitattributes` from the
   measured commit. Local `.git/info/attributes` can override its rules, and
   `core.attributesFile` can supply defaults for unspecified paths. A

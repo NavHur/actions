@@ -26,6 +26,7 @@ CONFIG = ".godot-guard.yml"
 BASELINE = ".godot-guard-baseline.json"
 MINIMUM = (0, 2)
 FORMAT = 1
+UNREAD = f"GDScript: the repository's own lint failed after scoring: no godot-guard verdicts on {CONFIG}"
 SEVERITY = {"error": "error", "warn": "warning"}
 VERSION = re.compile(r"(\d+)\.(\d+)")
 

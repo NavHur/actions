@@ -313,9 +313,10 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
           + ", ".join(sorted(set(measured["rules"]) | {n for o in measured["overrides"] for n in o["rules"]})))
     paths = [tree / p for p in group]
     report = run_oxlint(oxlint, temp_config, paths)
-    failed = [scoring_failure(path, messages, label) for path, messages in failures(report.diagnostics, tree).items()]
+    failed = [scoring_failure(path, messages, label) for path, messages in failures(report.diagnostics, tree, group).items()]
     ignored = [str(path.relative_to(tree)) for path in ignored_files(oxlint, temp_config, paths, report.files_read)]
-    failed += unmeasured_outcomes(ignored, f"{label}: `ignorePatterns` hides {', '.join(ignored)} from oxlint")
+    failed += unmeasured_outcomes(ignored, f"{label}: oxlint left out {', '.join(ignored)}: hidden by `ignorePatterns`, "
+                                  "or skipped by oxlint itself (as *.min.js is); mark a deliberate one `complexity-exempt`")
     found = collect(report.diagnostics, tree)
     unchecked = tag_with_oxlint(found, enforced, oxlint, temp_config, tree, label)
     # A file that fails both runs keeps the scoring run's outcome.
