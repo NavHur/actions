@@ -114,7 +114,8 @@ same warning and fallback apply when no usable ancestor is within that cap.
 
 - `run-parallel`: run `name=command` lines (input `commands`) at once, wait
   for all of them, print each in its own log group with its exit status and
-  time, annotate each failure, and fail when any lane did.
+  time, annotate each failure, and fail when any lane did. A failure anywhere
+  in a lane's pipe fails the lane.
 
 - `setup-vp-ci`: `voidzero-dev/setup-vp` plus `vp install --frozen-lockfile`
   in `working-directory`. `cache` defaults to `'false'` for Blacksmith; public

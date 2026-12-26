@@ -39,6 +39,11 @@ class RunParallelTest(unittest.TestCase):
         self.assertIn("::error title=bad failed::exit 3; expand its group above for the output", result.stdout)
         self.assertIn("::group::slow (exit 0, ", result.stdout)
 
+    def test_a_failure_before_a_pipe_fails_the_lane(self) -> None:
+        result = run("piped=false | cat\n")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("::error title=piped failed::exit 1", result.stdout)
+
     def test_lanes_run_in_parallel(self) -> None:
         # Each lane waits for the other's marker: run one after the other, the first lane gives up and fails.
         with tempfile.TemporaryDirectory() as scratch:

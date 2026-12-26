@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs each `name=command` line of $COMMANDS in its own subshell, all at once, and waits for every lane.
+# Runs each `name=command` line of $COMMANDS in its own shell with pipefail, all at once, and waits for every lane.
 # Each lane's output is printed in a log group; a failing lane gets an error annotation. Exits 1 when any lane
 # failed, 2 when $COMMANDS is malformed or empty.
 set -uo pipefail
@@ -36,7 +36,7 @@ pids=()
 for i in "${!names[@]}"; do
   (
     start=$SECONDS
-    bash -c "${commands[$i]}" >"$scratch/$i.log" 2>&1
+    bash -o pipefail -c "${commands[$i]}" >"$scratch/$i.log" 2>&1
     status=$?
     echo "$status $((SECONDS - start))" >"$scratch/$i.status"
   ) &
