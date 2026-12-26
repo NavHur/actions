@@ -16,6 +16,13 @@ if the highest stable tag's commit is not an ancestor of the pushed commit.
 That push may remain untagged rather than publishing a newer version on
 older code.
 
+`file-size`, `complexity` and `checks` compare a pull request with its base.
+They compare a push with the newest earlier commit whose push run of the same
+workflow passed on that branch, so a push that failed or was cancelled is
+checked again with the next one. In a private repository this needs
+`actions: read` in the job's `permissions`, next to `contents: read`. Without
+it they warn, and compare with the commit the push replaced.
+
 - `file-size`: fail when a change adds a file over 20,000 bytes (about 5,000
   tokens) or grows one already over. Check out with `fetch-depth: 0` first.
 

@@ -18,9 +18,12 @@ runs:
   steps:
     - shell: bash
       env:
-        # A pull request is checked against its base; a push, against the commit it replaced.
+        # push_base.py moves a push's base from the commit it replaced back to the last one that passed.
         BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         GH_TOKEN: ${{ github.token }}
+        PUSH_BASE: ${{ github.action_path }}/../checks/push_base.py
         RUN: ${{ github.action_path }}/run.sh
         SCOPE: ${{ inputs.scope }}
-      run: bash "$RUN"
+      run: |
+        BASE="$(python3 -I "$PUSH_BASE")"
+        bash "$RUN"
