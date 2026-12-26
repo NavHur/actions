@@ -269,7 +269,7 @@ function checkSeveralNamespaces(file, { config, command, options }, rule) {
   assert.equal(result.stderr.trim(), [1, 2].map((line) => `${file}:${line}: ${NESTED_MESSAGE}`).join('\n'))
 }
 
-function checkDirectoryArgument() {
+function checkFileArguments() {
   const directory = join(scratch, 'components')
   mkdirSync(directory)
   const link = join(scratch, 'linked-components')
@@ -294,6 +294,8 @@ function checkDirectoryArgument() {
 function checkNothingListed(run) {
   const empty = join(scratch, 'repository', 'empty')
   mkdirSync(empty)
+  // An eligible sibling, so a listing that widens to the repository root finds a file.
+  writeFileSync(join(scratch, 'repository', 'src', 'Other.svelte'), '<p>hello</p>\n')
   for (const flags of [['--git-files'], ['--git-files', '--native-lint']]) {
     const result = run(flags, empty)
     assert.equal(result.status, 1)
@@ -439,7 +441,7 @@ function checkTemplateTernariesAcrossFunctions(extension) {
 try {
   checkClientScriptTernaries()
   checkWithoutMapGroupBy()
-  checkDirectoryArgument()
+  checkFileArguments()
   checkNoArguments()
   checkTemplateTernaries('svelte')
   checkTemplateTernaries('astro')

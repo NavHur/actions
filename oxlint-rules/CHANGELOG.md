@@ -17,9 +17,8 @@
   or `.astro`; the others already failed. `--git-files` still checks the files
   you name beside those Git lists.
 - Without `--git-files`, the command also fails when given no files. Before, it
-  passed without checking any. With `--git-files`, it fails when the current
-  directory holds no `.svelte` or `.astro` file, such as a run from the wrong
-  folder.
+  passed without checking any. With `--git-files`, it fails if Git lists
+  no `.svelte` or `.astro` files and you name no files to check.
 - Without `--native-lint`, the command fails on a named file that is neither
   `.svelte` nor `.astro`, such as a `.tsx` file. Before, it passed without
   checking it ([#112](https://github.com/NavHur/actions/issues/112)).

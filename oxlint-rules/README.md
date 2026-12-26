@@ -201,9 +201,9 @@ that reproduces the preset and your local plugins, rules and overrides.
 Vite transpiles syntax and adds no polyfills. Firefox 114, in Vite 8's default
 build target, and Chrome 107 to 109, in Vite 7's, lack `toSorted`,
 `toReversed`, `toSpliced` and `with`, so a call throws there although typecheck
-and tests pass. Astro builds its client code with the target `esnext`, so it
-keeps newer syntax too, and adds no polyfills either: load the group there for
-the browsers you support, whatever Vite's default target is. `browserPreset`
+and tests pass. Astro builds its client code with the target `esnext` and
+adds no polyfills. Whatever Vite's default target is, load the group in an Astro
+repo if a browser you support lacks these methods. `browserPreset`
 reports the first three methods in the files that ship to a browser:
 
 ```ts
