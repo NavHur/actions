@@ -141,11 +141,12 @@ checks that the tag names the version on that commit:
   already published.
 - `oxlint-rules-vX.Y.Z`: bump `oxlint-rules/package.json`'s version, merge,
   and push the tag. `.github/workflows/publish-oxlint-rules.yml` runs
-  `make parity rules max-props plugin-typecheck`, then publishes
-  `@navhur/oxlint-rules` through npm trusted publishing (OIDC, with
-  provenance); no npm token is stored here. The npm trusted publisher entry
-  names this repository and workflow file. Check whether the version was
-  published before retrying a failed run.
+  `make parity rules max-props plugin-typecheck` in one job. A second job,
+  which installs no dependencies, publishes `@navhur/oxlint-rules` from a
+  fresh checkout through npm trusted publishing (OIDC, with provenance); no
+  npm token is stored here. The npm trusted publisher entry names this
+  repository and workflow file. Check whether the version was published
+  before retrying a failed run.
 
 These tags never count toward the actions' own `vX.Y.Z` versions.
 
