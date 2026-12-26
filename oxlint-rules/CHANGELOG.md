@@ -18,7 +18,8 @@
   gets, instead of matching `overrides` itself
   ([#97](https://github.com/NavHur/actions/issues/97)). It now agrees with
   Oxlint on `../` globs, on a `**` inside braces or beside other wildcards, and
-  on `./!name`. This adds one Oxlint run for each config that sets the rule.
+  on `./!name`. This adds one Oxlint run for each config that sets
+  `acrossFunctions: true`.
 - `max-props/template-ternaries.mjs` no longer exports `acrossFunctionsOption`.
 
 ## 0.6.0
