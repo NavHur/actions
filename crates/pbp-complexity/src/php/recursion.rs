@@ -87,11 +87,18 @@ impl Own {
         owner && called.value.eq_ignore_ascii_case(own.name.as_bytes())
     }
 
-    /// Whether `new class` runs this constructor. `new static` may build a subclass, so it does not count.
-    pub(super) fn instantiated_by(&self, class: &Expression, namespace: &str) -> bool {
+    /// Whether `new class` runs this constructor; `own_self` says `self` there is its class.
+    /// `new static` may build a subclass, so it does not count.
+    pub(super) fn instantiated_by(
+        &self,
+        class: &Expression,
+        namespace: &str,
+        own_self: bool,
+    ) -> bool {
         match self {
             Own::Method(own) if own.name == "__construct" => {
-                matches!(class, Expression::Self_(_)) || own.belongs_to(class, namespace)
+                (own_self && matches!(class, Expression::Self_(_)))
+                    || own.belongs_to(class, namespace)
             }
             _ => false,
         }

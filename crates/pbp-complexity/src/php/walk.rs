@@ -30,6 +30,7 @@ pub(super) fn score(source: &str, program: &Program) -> Vec<Function> {
         frames: Vec::new(),
         namespace: String::new(),
         class: String::new(),
+        class_frames: 0,
     };
     walk.walk_program(program, &mut ());
     walk.scorer.functions
@@ -44,6 +45,8 @@ struct Walk {
     namespace: String,
     /// The class whose members are being walked.
     class: String,
+    /// How many of `frames` were open around that class: its `self` is none of those.
+    class_frames: usize,
 }
 
 /// The text of a name; the source is UTF-8, and mago splits it only at ASCII bytes.
@@ -112,6 +115,7 @@ impl Walk {
     /// Methods, property hooks, and the values of constants and properties. Enum case values are not scored.
     fn members(&mut self, class: String, members: &Sequence<ClassLikeMember>) {
         let enclosing = std::mem::replace(&mut self.class, class);
+        let enclosing_frames = std::mem::replace(&mut self.class_frames, self.frames.len());
         for member in members {
             match member {
                 ClassLikeMember::Method(method) => self.method(method),
@@ -129,6 +133,7 @@ impl Walk {
             }
         }
         self.class = enclosing;
+        self.class_frames = enclosing_frames;
     }
 
     fn method(&mut self, method: &Method) {
@@ -483,7 +488,8 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Walk {
     }
 
     fn walk_instantiation(&mut self, node: &'ast Instantiation<'arena>, context: &mut ()) {
-        self.call(|own, namespace| own.instantiated_by(node.class, namespace));
+        let own_self = self.frames.len() > self.class_frames;
+        self.call(|own, namespace| own.instantiated_by(node.class, namespace, own_self));
         walk_instantiation_mut(self, node, context);
     }
 }

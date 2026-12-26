@@ -158,3 +158,27 @@ class Tree {
         ])
     );
 }
+
+#[test]
+fn new_self_in_a_nested_class_default_names_that_class() {
+    let source = "<?php
+class A { function __construct() { new class { function f($x = new self) {} }; } }
+class B { function __construct() { class In { function __construct($x = new self) {} } } }
+class C { function __construct() { new class { function f($x = new C) {} }; } }
+class D { function __construct() { new class {}; new self; } }
+class E { function __construct() { new class(new self) {}; } }
+";
+    assert_eq!(
+        scores(&analyze("nested_self", source)),
+        expected(&[
+            ("class@anonymous::f", 2, None, 1),
+            ("A::__construct", 2, Some(0), 1),
+            ("In::__construct", 3, None, 1),
+            ("B::__construct", 3, Some(0), 1),
+            ("class@anonymous::f", 4, None, 1),
+            ("C::__construct", 4, Some(1), 1),
+            ("D::__construct", 5, Some(1), 1),
+            ("E::__construct", 6, Some(1), 1),
+        ])
+    );
+}

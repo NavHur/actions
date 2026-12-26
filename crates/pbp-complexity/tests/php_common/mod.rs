@@ -15,6 +15,7 @@ pub fn run(path: &Path) -> Value {
         .arg(path)
         .output()
         .expect("run pbp-complexity");
+    assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
     report[path.to_str().unwrap()].clone()
 }
@@ -32,7 +33,7 @@ pub fn scores(report: &Value) -> Scores {
     let functions = report
         .as_array()
         .unwrap_or_else(|| panic!("not rejected: {report}"));
-    functions
+    let rows: Scores = functions
         .iter()
         .map(|function| {
             let key = (
@@ -45,7 +46,9 @@ pub fn scores(report: &Value) -> Scores {
             );
             (key, value)
         })
-        .collect()
+        .collect();
+    assert_eq!(rows.len(), functions.len(), "rows share a key: {report}");
+    rows
 }
 
 pub fn expected(rows: &[(&str, u64, Option<u64>, u64)]) -> Scores {

@@ -478,3 +478,20 @@ function anonymous() {
         ])
     );
 }
+
+#[test]
+fn attributes_and_enum_case_values_are_not_scored() {
+    let source = "<?php
+function outer() {
+    class A {
+        #[Attr(static function ($a) { if ($a) {} })] const C = 1;
+        #[Attr(X ?: Y)] public $p;
+    }
+    enum E: int { case B = X ?: Y; case F = X && Y ? 1 : 2; }
+}
+";
+    assert_eq!(
+        scores(&analyze("unscored", source)),
+        expected(&[("outer", 2, Some(0), 1)])
+    );
+}
