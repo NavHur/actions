@@ -150,14 +150,42 @@ class CiCacheTest(unittest.TestCase):
                 before = self.restored_key({**scene, **script})
                 self.assertNotEqual(self.restored_key({"tools/post.gd": "two"}), before)
 
+    def test_spacing_and_quoted_keys_still_name_the_import_script(self):
+        self.restored_key({"tools/post.gd": "0"})
+        lines = ('import_script/path = "res://tools/post.gd"', '"import_script/path"="res://tools/post.gd"')
+        for number, line in enumerate(lines, 1):
+            with self.subTest(line=line):
+                before = self.restored_key({"hero.glb": "glb", "hero.glb.import": f"[params]\n{line}\n"})
+                self.assertNotEqual(self.restored_key({"tools/post.gd": str(number)}), before)
+
+    def test_a_relative_import_script_is_found_beside_its_import_file(self):
+        scene = {"models/hero.glb": "glb", "models/hero.glb.import": '[params]\nimport_script/path="post.gd"\n'}
+        before = self.restored_key({**scene, "models/post.gd": "one"})
+        self.assertNotEqual(self.restored_key({"models/post.gd": "two"}), before)
+
+    def test_malformed_gltf_fields_keep_their_valid_siblings_in_the_key(self):
+        valid = {"uri": "skin.ktx2"}
+        shapes = {
+            "null array": {"buffers": None, "images": [valid]},
+            "number array": {"buffers": 1, "images": [valid]},
+            "number part": {"images": [1, valid]},
+            "string part": {"images": ["uri", valid]},
+            "null uri": {"images": [{"uri": None}, valid]},
+            "number uri": {"images": [{"uri": 1}, valid]},
+        }
+        for number, (shape, scene) in enumerate(shapes.items()):
+            with self.subTest(shape=shape):
+                before = self.restored_key({"hero.gltf": json.dumps(scene), "skin.ktx2": f"{number} one"})
+                self.assertNotEqual(self.restored_key({"skin.ktx2": f"{number} two"}), before)
+
     def test_a_changed_gltf_buffer_or_image_changes_the_key(self):
         parts = {
             "buffers": [{"uri": "hero%20mesh.bin"}, {"uri": "data:;base64,AA=="}],
-            "images": [{"uri": "../skin.ktx2"}],
+            "images": [{"uri": "../skin.ktx2"}, {"uri": "tex\\a.ktx2"}, {"uri": "tex%5Cb.ktx2"}],
         }
-        scene = {"models/hero.gltf": json.dumps(parts), "models/hero mesh.bin": "one", "skin.ktx2": "one"}
-        before = self.restored_key(scene)
-        for part in ("models/hero mesh.bin", "skin.ktx2"):
+        files = ("models/hero mesh.bin", "skin.ktx2", "models/tex/a.ktx2", "models/tex/b.ktx2")
+        before = self.restored_key({"models/hero.gltf": json.dumps(parts), **dict.fromkeys(files, "one")})
+        for part in files:
             with self.subTest(part=part):
                 after = self.restored_key({part: "two"})
                 self.assertNotEqual(after, before)

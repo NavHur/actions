@@ -36,7 +36,7 @@ STAGING_MAX_AGE_S = 3600
 # Godot re-imports any source whose modification time moved, so restore pins them.
 IMPORTED = re.compile(r"\.(png|jpe?g|webp|svg|wav|ogg|mp3|ttf|otf|woff2?|glb|gltf|fbx|obj)$", re.I)
 # The script a scene's `.import` file names, which Godot runs on the imported scene.
-IMPORT_SCRIPT = re.compile(r'^import_script/path="(?:res://(?P<path>[^"]+)|(?P<uid>uid://[^"]+))"', re.M)
+IMPORT_SCRIPT = re.compile(r'^[ \t]*(?P<quote>"?)import_script/path(?P=quote)[ \t]*=[ \t]*"(?P<value>[^"]+)"', re.M)
 
 
 def state_root():
@@ -81,14 +81,24 @@ def pinned_assets(tracked):
 
 
 def import_script(import_file, tracked):
-    """The script the `.import` file names by its path, or by the id in the script's `.uid` file."""
+    """The script the `.import` file names by `res://` or relative path, or by the id in its `.uid` file."""
     named = IMPORT_SCRIPT.search(Path(import_file).read_text(errors="replace"))
     if not named:
         return None
-    if named["path"]:
-        return named["path"]
-    ids = (path for path in tracked if path.endswith(".uid"))
-    return next((path.removesuffix(".uid") for path in ids if Path(path).read_text().strip() == named["uid"]), None)
+    value = named["value"]
+    if value.startswith("uid://"):
+        ids = (path for path in tracked if path.endswith(".uid"))
+        return next((path.removesuffix(".uid") for path in ids if Path(path).read_text().strip() == value), None)
+    if value.startswith("res://"):
+        return value.removeprefix("res://")
+    return os.path.normpath(os.path.join(os.path.dirname(import_file), value))
+
+
+def gltf_uris(scene):
+    """The `uri` strings of a glTF scene's buffers and images."""
+    arrays = (scene.get("buffers"), scene.get("images"))
+    parts = [part for array in arrays if isinstance(array, list) for part in array if isinstance(part, dict)]
+    return [part["uri"] for part in parts if isinstance(part.get("uri"), str)]
 
 
 def gltf_side_files(gltf):
@@ -97,14 +107,16 @@ def gltf_side_files(gltf):
         scene = json.loads(Path(gltf).read_bytes())
     except ValueError:
         return []  # Godot cannot import it either, so it has no imported data to go stale
-    parts = [*scene.get("buffers", []), *scene.get("images", [])] if isinstance(scene, dict) else []
-    uris = [part["uri"] for part in parts if "uri" in part]
-    folder = os.path.dirname(gltf)
-    return [os.path.normpath(os.path.join(folder, urllib.parse.unquote(uri))) for uri in uris if uri[:5] != "data:"]
+    if not isinstance(scene, dict):
+        return []
+    uris = gltf_uris(scene)
+    # As Godot does, read a decoded backslash as a path separator.
+    paths = [urllib.parse.unquote(uri).replace("\\", "/") for uri in uris if not uri.startswith("data:")]
+    return [os.path.normpath(os.path.join(os.path.dirname(gltf), path)) for path in paths]
 
 
 def side_files(pinned, tracked):
-    """The tracked files that an imported result depends on besides its source: import scripts and `.gltf` parts."""
+    """The tracked import scripts named by `.import` files, and the buffers and images named by `.gltf` files."""
     scripts = {import_script(path, tracked) for path in pinned if path.endswith(".import")}
     parts = {part for path in pinned if path.lower().endswith(".gltf") for part in gltf_side_files(path)}
     return (scripts | parts) & set(tracked) - pinned
