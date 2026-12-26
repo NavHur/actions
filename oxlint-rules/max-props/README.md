@@ -192,7 +192,12 @@ This repository has no oxfmt, so `build.mjs` runs with a consumer repo's:
    node tools/oxlint/template-ternaries.mjs --native-lint --git-files
    ```
 
-   It runs oxlint on component-only TypeScript inputs for max-props and checks
+   `--git-files` lists `.svelte` and `.astro` files in the current directory
+   and its subdirectories. If Git lists none, the command fails unless you
+   name files to check. Without `--native-lint`, naming any
+   other kind of file fails, because nothing would check it.
+
+   The companion runs oxlint on component-only TypeScript inputs for max-props and checks
    template ASTs for nested ternaries, resetting nesting at functions unless the
    project's `no-nested-ternary` rule sets `acrossFunctions: true`. It reads that
    option from `--native-config PATH`, or else from the nearest oxlint config

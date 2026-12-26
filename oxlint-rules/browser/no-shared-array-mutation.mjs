@@ -48,7 +48,10 @@ export const noSharedArrayMutation = {
         const { name, callee } = call;
         context.report({
           node: callee.property,
-          message: `\`${name}()\` changes the array it is called on. Copy it first: \`[...items].${name}()\`.`,
+          message:
+            `\`${name}()\` changes the array it is called on. Copy it first: \`[...items].${name}()\`. If the array ` +
+            `is already new, such as the result of \`split()\` or \`filter()\`, name it and call \`${name}()\` as its ` +
+            `own statement: \`const parts = text.split(','); parts.${name}();\`.`,
         });
       },
     };
