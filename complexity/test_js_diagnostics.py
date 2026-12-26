@@ -23,12 +23,12 @@ def report(tree: Path, source: str, reported: str, metric: str, score: int, **fi
     """oxlint's diagnostic on the first match of the pattern `reported` in `source`."""
     found = re.search(reported, source)
     assert found, (reported, source)
-    start, end = found.span()
+    start, end = (len(source[:at].encode()) for at in found.span())  # oxlint counts bytes
     code, message = {
         "cognitive": ("pbp(cognitive-complexity)", f"cognitive complexity {score}, above the limit of 0."),
         "cyclomatic": ("eslint(complexity)", f"complexity {score}. Maximum allowed is 0."),
     }[metric]
-    span = {"offset": start, "length": end - start, "line": source[:start].count("\n") + 1}
+    span = {"offset": start, "length": end - start, "line": source[: found.start()].count("\n") + 1}
     return {
         "filename": str(tree / "a.js"),
         "code": code,
@@ -107,6 +107,28 @@ class Verdicts(unittest.TestCase):
                 self.assert_name_matches(
                     f"class C {{ outer() {{ class D {{ foo{between}(a) {{}} }} }} }}\n", r"\(a\) \{\}"
                 )
+
+    def test_a_reported_name_matches_a_property_across_js_whitespace_and_grouping_parentheses(self):
+        spaces = (("\u00a0", ""), ("\ufeff\u2003", ""), ("\u2028", ""))
+        for opened, closed in (*spaces, (" (", ")"), ("\n(/* a */ (", "))")):
+            with self.subTest(opened=opened):
+                source = f"const o = {{ é: 1, foo:{opened}function () {{}}{closed} }};\n"
+                self.assert_name_matches(source, r"function \(\) \{\}")
+        self.assert_name_matches("const o = { foo: ((a) => a) };\n", r"\(a\) => a")
+
+    def test_a_reported_name_matches_no_argument_or_later_statement_in_parentheses(self):
+        for source in ("foo(function () {});\n", "let foo\n(function () {});\n", "foo\u2028function f() {}\n"):
+            with self.subTest(source=source):
+                functions = self.scored(source, (r"function f? ?\(\) \{\}", "cyclomatic", 1))
+                with self.assertRaisesRegex(js_diagnostics.GroupUnmeasurable, "where no function was scored"):
+                    self.judge(source, functions, ("foo", "cognitive", "error", 1))
+
+    def test_a_reported_arrow_token_flags_its_arrow_not_the_one_it_returns(self):
+        source = "const f = a =>\n  (b) => a + b;\n"
+        spans = (r"(?s)a =>.*b(?=;)", "cyclomatic", 1), (r"\(b\) => a \+ b", "cyclomatic", 1)
+        outer, inner = self.scored(source, *spans)
+        self.judge(source, [outer, inner], ("=>", "cognitive", "error", 1))
+        self.assertEqual((list(outer.lint), inner.lint), (["cognitive"], {}))
 
     def assert_name_matches(self, source: str, function_span: str) -> None:
         [function] = self.scored(source, (function_span, "cyclomatic", 1))

@@ -130,6 +130,44 @@ class CheckConfiguredJavaScript(JavaScriptCheckFixture):
         (self.repo / "c.js").write_text("function other() { return 1; }\n")
         self.assert_fails_with("b.js:3 foo: cognitive not scored, but the repository's own cognitive rule rejects it")
 
+    def test_a_report_on_a_returning_arrows_token_fails_an_edit_to_its_first_line(self):
+        reported = (
+            "ArrowFunctionExpression(node) { if (node.body.type === 'ArrowFunctionExpression') "
+            "report(context.sourceCode.getTokenBefore(node.body, { filter: (token) => token.value === '=>' })); }"
+        )
+        self.configure_plugin(REPORTING_PLUGIN.replace("REPORTED", reported))
+        source = "const f = a =>\n  (b) => a + b;\n"
+        (self.repo / "b.js").write_text(source)
+        self.git("add", "b.js")
+        self.git("commit", "-qm", "curried")
+        (self.repo / "b.js").write_text(source.replace("const f", "const g"))
+        self.assert_fails_with("b.js:1 <anonymous>: cognitive not scored, but the repository's own cognitive rule")
+
+    def test_a_property_value_after_unicode_space_or_in_parentheses_is_still_matched(self):
+        self.configure_plugin(REPORTING_PLUGIN.replace("REPORTED", "Property(node) { report(node.key); }"))
+        spaced, grouped = "\u00a0function (a) { return a; }", " (function (a) { return a; })"
+        for value, name in ((spaced, "foo"), (grouped, "<anonymous>")):
+            with self.subTest(value=value):
+                (self.repo / "b.js").write_text(f"export const o = {{ foo:{value} }};\n")
+                (self.repo / "c.js").write_text("function other() { return 1; }\n")
+                self.assert_fails_with(f"b.js:1 {name}: cognitive not scored")
+
+    def test_a_config_that_is_not_utf8_keeps_every_score(self):
+        (self.repo / "app").mkdir()
+        (self.repo / "app/.oxlintrc.json").write_text("{}")
+        (self.repo / ".oxlintrc.json").write_bytes(b"{\xff}")
+        for name in ("b.js", "app/c.js"):
+            (self.repo / name).write_text(CYCLOMATIC_21)
+        uncommitted = self.check()
+        self.git("add", ".")
+        self.git("commit", "-qm", "bad config")
+        for result in (uncommitted, self.check("HEAD~1", "HEAD")):
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("the config is not UTF-8", result.stdout, result.stderr)
+            self.assertIn("INCOMPLETE: 1 changed file(s) not measured (b.js)", result.stdout)
+            self.assertIn("b.js:1 flat: cyclomatic 21 > 16", result.stdout)
+            self.assertIn("app/c.js:1 flat: cyclomatic 21 > 16", result.stdout)
+
     def test_a_nested_functions_verdict_fails_only_an_edit_inside_it(self):
         reported = "FunctionDeclaration(node) { if (node.id.name === 'inner') report(node.id); }"
         self.configure_plugin(REPORTING_PLUGIN.replace("REPORTED", reported))

@@ -27,7 +27,7 @@ from js_plugin_paths import (
     use_plugin_paths,
 )
 from measured_function import Analysis, FileOutcome, Outcome, read_outcomes, unmeasured_outcomes
-from revision import git, in_node_modules, materialize, read_file
+from revision import git, in_node_modules, materialize, read_file_bytes
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -212,11 +212,13 @@ def repository_configs(root: Path, head: str | None) -> list[str]:
 
 
 def read_config(root: Path, head: str | None, path: str) -> dict:
-    text = read_file(root, head, path)
-    if text is None:
+    content = read_file_bytes(root, head, path)
+    if content is None:
         raise GroupUnmeasurable("the config could not be read")
     try:
-        config = json.loads(strip_jsonc(text))
+        config = json.loads(strip_jsonc(content.decode()))
+    except UnicodeDecodeError as error:
+        raise GroupUnmeasurable(f"the config is not UTF-8: {error}") from error
     except json.JSONDecodeError as error:
         raise GroupUnmeasurable(f"invalid JSON: {error}") from error
     check_shape(config)

@@ -7,7 +7,7 @@ import os
 import re
 import subprocess
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import NamedTuple, NoReturn
 
@@ -22,9 +22,10 @@ NAME = re.compile(r"`(.*)`", re.DOTALL)
 # Disable directives in comment openers only: elsewhere a rewrite changes code, such as a plugin's import path.
 # A str pattern, as oxlint also skips Unicode spaces that a bytes `\s` does not match.
 DISABLE_DIRECTIVE = re.compile(r"((?://|/\*|<!--|-->)\s*(?:eslint|oxlint))-disable")
+LINE_BREAK = re.compile("[\n\r\u2028\u2029]")
 # What can stand between a method's or property's name and its function: `]` of a computed key, `?` of an optional
-# method, `:` of a property, whitespace and comments.
-NAME_GAP = re.compile(rb"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*\n|[\]?:])*")
+# method, `:` of a property, comments and JS whitespace, which counts U+FEFF.
+NAME_GAP = re.compile(r"(?:[\s\ufeff\]?:]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n\r\u2028\u2029]*[\n\r\u2028\u2029])*")
 CYCLOMATIC_RULES = ("complexity", "eslint/complexity")
 SEVERITY_RANK = {"warning": 1, "error": 2}
 
@@ -263,7 +264,12 @@ def judged_function(finding: Finding, functions: list[Function], tree: Path) -> 
     """
     in_file = [f for f in functions if f.path == finding.path]
     exact = [f for f in in_file if (f.offset, f.end_offset) == (finding.offset, finding.end)]
-    candidates = exact or named_function(finding, in_file, tree) or functions_around(finding, in_file)
+    if exact:
+        return exact[0]
+    source = (tree / finding.path).read_bytes()
+    # An arrow token names nothing: the function after it is the one its arrow returns.
+    named = [] if source[finding.offset:finding.end] == b"=>" else named_function(finding, in_file, source)
+    candidates = named or functions_around(finding, in_file)
     if not candidates:
         raise GroupUnmeasurable(f"its {finding.metric} rule reported {finding.path}:{finding.line}, "
                                 "where no function was scored")
@@ -274,12 +280,30 @@ def functions_around(finding: Finding, in_file: list[Function]) -> list[Function
     return [f for f in in_file if f.offset <= finding.offset and finding.end <= f.end_offset]
 
 
-def named_function(finding: Finding, in_file: list[Function], tree: Path) -> list[Function]:
+def named_function(finding: Finding, in_file: list[Function], source: bytes) -> list[Function]:
     """The method or property function whose name was reported: its own span starts after the name."""
-    source = (tree / finding.path).read_bytes()
-    gap = NAME_GAP.match(source, finding.end).group()
-    start = finding.end + len(gap)
-    # On a later line, only parameters or a property's value belong to the name; other code is the next statement.
-    if b"\n" in gap and b":" not in gap and not source.startswith((b"(", b"<"), start):
-        return []
-    return [f for f in in_file if f.offset == start]
+    after = as_text(source[finding.end:])
+    for position in function_starts(after):
+        start = finding.end + len(after[:position].encode(errors="surrogateescape"))
+        if found := [f for f in in_file if f.offset == start]:
+            return found
+    return []
+
+
+def function_starts(after: str) -> Iterator[int]:
+    """Where in `after`, the source that follows a reported name, the name's function may start: nearest first."""
+    position = NAME_GAP.match(after).end()
+    if ":" not in after[:position]:
+        # Not a property, so a `(` here opens parameters or a call, never parentheses around the function.
+        if not is_next_statement(after, position):
+            yield position
+        return
+    yield position
+    while after.startswith("(", position):  # a property's value may be in parentheses
+        position = NAME_GAP.match(after, position + 1).end()
+        yield position
+
+
+def is_next_statement(after: str, position: int) -> bool:
+    """Whether the code at `position` is a later line's, which only parameters carry on from a name."""
+    return bool(LINE_BREAK.search(after, 0, position)) and not after.startswith(("(", "<"), position)
