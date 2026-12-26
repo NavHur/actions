@@ -77,10 +77,15 @@ EXECUTABLE_MODE = "100755"
 
 
 def holds_no_code(raw_entry: str) -> bool:
-    """A submodule, or a file replaced by a symlink: diffing the link would count the target's functions as changed."""
+    """A submodule or a symlink. A link has no code of its own: its target is measured when the target changes."""
     # --raw prints ":<old mode> <new mode> <old id> <new id> <status>".
-    _, new_mode, _, _, status = raw_entry.split(" ")
-    return new_mode == GITLINK_MODE or (new_mode == SYMLINK_MODE and status == "T")
+    return raw_entry.split(" ")[1] in (GITLINK_MODE, SYMLINK_MODE)
+
+
+def untracked_files(root: Path) -> list[str]:
+    others = git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
+    # A trailing slash is a nested repository.
+    return [path for path in others if not path.endswith("/") and not (root / path).is_symlink()]
 
 
 def changed_paths(root: Path, base: str, head: str | None) -> list[str]:
@@ -90,8 +95,7 @@ def changed_paths(root: Path, base: str, head: str | None) -> list[str]:
     # -z prints each entry, then its path.
     files = [path for entry, path in zip(fields[0::2], fields[1::2]) if not holds_no_code(entry)]
     if head is None:
-        others = git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
-        files += [path for path in others if not path.endswith("/")]  # a trailing slash is a nested repository
+        files += untracked_files(root)
     return sorted({f for f in files if f and "node_modules/" not in f})
 
 

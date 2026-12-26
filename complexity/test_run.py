@@ -81,7 +81,9 @@ class Action(ScratchRepo):
         ]
         oxlint = self.repo / "node_modules/.bin/oxlint"
         oxlint.parent.mkdir(parents=True)
-        oxlint.write_text("#!/bin/sh\ncat <<'JSON'\n" + json.dumps({"diagnostics": diagnostics}) + "\nJSON\n")
+        oxlint.write_text(
+            "#!/bin/sh\ncat <<'JSON'\n" + json.dumps({"diagnostics": diagnostics, "number_of_files": 2}) + "\nJSON\n"
+        )
         oxlint.chmod(0o755)
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

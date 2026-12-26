@@ -14,8 +14,9 @@ Usage: measure_complexity.py BASE [HEAD] [--all | --over-only] [--repo DIR]
   --cognitive-limit, --cyclomatic-limit
                a stricter limit the repository documents (AGENTS.md, a custom
                check script). A value looser than Pedro's limit is ignored.
-  --check      exit 1 when a changed function is over a limit or an analyzer
-               is missing or fails (CI); without it the exit status is 0. A
+  --check      exit 1 when a changed function is over a limit or a file is
+               unmeasured (CI): an analyzer is missing, fails, or leaves it
+               out, or the repository's lint fails after scoring. A
                file that does not parse is listed, not failed: the
                repository's compiler or linter owns syntax.
 
@@ -39,7 +40,7 @@ Languages and how each is measured:
   node_modules needs those packages installed first. String jsPlugins, or named
   ones with a complexity rule, need all submodules. Otherwise, or on missing
   entrypoints or plugin load failures, the group is unmeasured and fails
-  --check. Other oxlint errors can stop the run.
+  --check, as with other oxlint errors.
 - Python, PHP, Rust: NavHur/actions' pbp-complexity (PBP_COMPLEXITY, PATH, or
   an actions checkout's target/release); GDScript: godot-guard's `complexity --json`
   (0.6+; PBP_GODOT_GUARD, the repository's .venv, or PATH). See the NavHur/actions
@@ -54,9 +55,8 @@ Files marked `complexity-exempt` are listed under `Exempt by` and skipped.
 Git reads .gitattributes from HEAD (Git 2.40+) or the working tree if omitted.
 Local .git/info/attributes overrides rules and core.attributesFile supplies defaults.
 The script never edits the repository: files are copied (or extracted from
-HEAD) into a temporary tree. Exit status is 0 when the run completes. Under --check it is 1 when a changed
-function is over a limit or an analyzer is missing or fails (the INCOMPLETE line
-names those files; UNPARSED names files that do not parse, which do not fail it). Any other nonzero exit means the tool itself failed.
+HEAD) into a temporary tree. Exit status is 0 when the run completes, or 1 under --check as above (INCOMPLETE names
+the unmeasured files). Any other nonzero exit means the tool itself failed.
 """
 
 from __future__ import annotations
@@ -72,7 +72,8 @@ from pathlib import Path
 
 import godot_guard
 from measure_js import measure_js
-from measured_function import LINT_UNCHECKED, Function, Measurement, pedro_limits
+from measured_function import (LINT_UNCHECKED, Analysis, FileOutcome, Function, Measurement, Outcome, pedro_limits,
+                               read_outcomes, unmeasured_outcomes)
 from revision import (LANGUAGES, EXEMPT_ATTRIBUTE, FileChanges, changed_files, diff_changes, exempt_files, git,
                       github_owner, language_of, materialize, read_file, run)
 
@@ -123,37 +124,33 @@ def record_python_limits(name: str, text: str, patterns: dict[str, str], limits:
 
 
 def measure_external(language: str, root: Path, head: str | None, files: list[str], tree: Path,
-                     into: Measurement) -> list[Function]:
+                     analyzers: list[str]) -> Analysis:
     command, missing = analyzer(language, root)
     if command is None:
-        into.notes.append(f"{LANGUAGE_NAMES[language]}: {missing}; {len(files)} file(s) not measured; {INSTALL}")
-        into.unmeasured += files
-        return []
+        return Analysis(unmeasured_outcomes(files, f"{LANGUAGE_NAMES[language]}: {missing} ({INSTALL})"))
     materialize(root, head, files, tree)
     result = run([*command, *[str(tree / f) for f in files]], tree)
     try:
         report = json.loads(result.stdout)
     except json.JSONDecodeError:
-        into.notes.append(f"{language}: analyzer failed ({result.stderr.strip()[:300]}); "
-                          f"{len(files)} file(s) not measured")
-        into.unmeasured += files
-        return []
-    into.analyzers.append(f"Analyzer: {language} -> {len(files)} file(s) with {command[0]}")
-    return external_functions(report, tree, into)
+        return Analysis(unmeasured_outcomes(files, f"{language}: analyzer failed ({result.stderr.strip()[:300]})"))
+    analyzers.append(f"Analyzer: {language} -> {len(files)} file(s) with {command[0]}")
+    return external_analysis(report, tree)
 
 
-def external_functions(report: dict, tree: Path, into: Measurement) -> list[Function]:
-    functions = []
+def external_analysis(report: dict, tree: Path) -> Analysis:
+    analysis = Analysis([])
     for absolute, value in report.items():
         path = str(Path(absolute).relative_to(tree))
         if isinstance(value, dict):
-            into.notes.append(f"{path}: does not parse ({value.get('error')}); not measured")
-            into.unparsed.append(path)
+            analysis.outcomes.append(
+                FileOutcome(path, Outcome.UNPARSED, f"{path}: does not parse ({value.get('error')})"))
             continue
-        for item in value:
-            functions.append(Function(path, item["name"], item["line"], item["end_line"],
-                                      item["cognitive"], item["cyclomatic"]))
-    return functions
+        functions = [Function(path, item["name"], item["line"], item["end_line"], item["cognitive"],
+                              item["cyclomatic"]) for item in value]
+        analysis.functions += functions
+        analysis.outcomes += read_outcomes([path], functions)
+    return analysis
 
 
 # Report
@@ -224,9 +221,9 @@ def tag_with_guard(functions: list[Function], guard: godot_guard.Verdicts | None
             function.lint = guard_lint(function, guard)
 
 
-def print_result(changed: list[Function], files: list[str], by_language: dict[str, list[str]],
-                 unmeasured: list[str], unparsed: list[str]) -> list[Function]:
-    """Print the summary line, the INCOMPLETE note, and each changed function over a limit; return those."""
+def print_result(found: Measurement) -> None:
+    """Print the summary line, the files without scores, and each changed function over a limit."""
+    changed, by_language = found.changed, found.by_language
     over = [f for f in changed if f.over()]
     tags = [f.lint_tag() for f in over]
     failing = sum(tag.startswith(" [lint:") for tag in tags)
@@ -234,17 +231,12 @@ def print_result(changed: list[Function], files: list[str], by_language: dict[st
     unchecked = tags.count(f" {LINT_UNCHECKED}")
     counts = ", ".join(f"{len(group)} {language}" for language, group in sorted(by_language.items()))
     print(f"Result: {len(over)} function{'s' if len(over) != 1 else ''} over threshold among {len(changed)} "
-          f"changed functions in {len(files)} changed source files ({counts}): {failing} fail the repository's "
-          f"lint, {passing} pass it, {unchecked} not lint-checked.")
-    if unmeasured:
-        print(f"INCOMPLETE: {len(unmeasured)} changed file(s) not measured ({', '.join(sorted(unmeasured))}); "
-              "see the coverage notes.")
-    if unparsed:
-        print(f"UNPARSED: {len(unparsed)} changed file(s) do not parse ({', '.join(sorted(unparsed))}); the "
-              "repository's own compiler or linter owns syntax, so --check does not fail them.")
+          f"changed functions in {sum(map(len, by_language.values()))} changed source files ({counts}): "
+          f"{failing} fail the repository's lint, {passing} pass it, {unchecked} not lint-checked.")
+    for line in found.outcome_lines():
+        print(line)
     for function in over:
         print(f"  {function.path}:{function.line} {function.name}: {'; '.join(function.over())}{function.lint_tag()}")
-    return over
 
 
 def arguments() -> argparse.Namespace:
@@ -257,7 +249,9 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--repo", default=".")
     parser.add_argument("--cognitive-limit", type=int)
     parser.add_argument("--cyclomatic-limit", type=int)
-    parser.add_argument("--check", action="store_true", help="exit 1 when something fails the limits")
+    parser.add_argument("--check", action="store_true",
+                        help="exit 1 when a changed function is over a limit or a file is unmeasured "
+                             "(analyzer missing, failed, left it out, or repository lint failed after scoring)")
     return parser.parse_args()
 
 
@@ -266,12 +260,14 @@ def measure(root: Path, merge_base: str, head: str | None, files: list[str], str
     """Score `files` between merge_base and head; `stricter` maps a metric to a limit tighter than Pedro's, or None."""
     by_language = group_languages(files)
     found = Measurement(by_language)
-    guard = godot_guard.check(root, head, by_language.get("gdscript", []), found.notes)
-    limits = effective_limits(stricter, pedro, root, head, "python" in by_language, found.notes, guard)
+    guard = godot_guard.check(root, head, by_language.get("gdscript", []), found.config_notes)
+    limits = effective_limits(stricter, pedro, root, head, "python" in by_language, found.config_notes, guard)
     if not files:
         return found
     file_changes = diff_changes(root, merge_base, head, files)
     measure_languages(root, head, by_language, limits, found, pedro)
+    if guard is None and read_file(root, head, godot_guard.CONFIG) is not None:
+        found.unmeasure_scored(by_language.get("gdscript", []), godot_guard.UNREAD)
     tag_with_guard(found.functions, guard)
     found.changed = [f for f in found.functions if is_changed(f, file_changes)]
     return found
@@ -305,8 +301,8 @@ def report_measurement(args: argparse.Namespace, found: Measurement, files: list
     print_functions(shown, unchanged)
     print_notes(found.notes)
     print("\n'-' cognitive: score 0, or counted inside the enclosing function (nested functions).")
-    over = print_result(found.changed, files, found.by_language, found.unmeasured, found.unparsed)
-    return 1 if args.check and (over or found.unmeasured) else 0
+    print_result(found)
+    return 1 if args.check and found.fails() else 0
 
 
 def comparison_base(root: Path, base: str, head: str | None) -> str:
@@ -343,12 +339,12 @@ def measure_languages(root: Path, head: str | None, by_language: dict[str, list[
         tree = Path(tmp)
         for language, group in sorted(by_language.items()):
             if language == "js":
-                measured = measure_js(root, head, group, tree, into, pedro)
+                analysis = measure_js(root, head, group, tree, into.config_notes, pedro)
             else:
-                measured = measure_external(language, root, head, group, tree, into)
-            for function in measured:
+                analysis = measure_external(language, root, head, group, tree, into.analyzers)
+            for function in analysis.functions:
                 function.limits = dict(limits[language])
-            into.functions += measured
+            into.add(group, analysis)
 
 
 def is_changed(function: Function, file_changes: dict[str, FileChanges]) -> bool:

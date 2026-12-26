@@ -7,14 +7,14 @@ import os
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from js_diagnostics import collect, note_parse_failures, run_oxlint, tag_with_oxlint
+from js_diagnostics import collect, failures, ignored_files, run_oxlint, scoring_failure, tag_with_oxlint
 from jsonc import strip_jsonc
 from js_plugin_paths import (
     GroupUnmeasurable,
     prepare_plugins,
     use_plugin_paths,
 )
-from measured_function import Function, Measurement
+from measured_function import Analysis, read_outcomes, unmeasured_outcomes
 from revision import git, read_file
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -236,23 +236,24 @@ def find_oxlint(root: Path, config_dir: Path) -> Path | None:
     return own if own.exists() else None
 
 
-def measure_js(root: Path, head: str | None, files: list[str], tree: Path, into: Measurement,
-               limits: dict[str, int]) -> list[Function]:
+def measure_js(root: Path, head: str | None, files: list[str], tree: Path, notes: list[str],
+               limits: dict[str, int]) -> Analysis:
     configs = repository_configs(root, head)
     groups: dict[str | None, list[str]] = {}
     for path in files:
         groups.setdefault(owning_config(path, configs), []).append(path)
-    functions: list[Function] = []
+    analysis = Analysis([])
     for config_path, group in groups.items():
         # A previous config's dependency links must not shadow a later config's archived paths.
         with tempfile.TemporaryDirectory(dir=tree) as group_tree:
             try:
-                functions += measure_group(root, head, config_path, group, Path(group_tree), into, limits)
+                measured = measure_group(root, head, config_path, group, Path(group_tree), notes, limits)
             except GroupUnmeasurable as error:
                 label = config_path or "(no .oxlintrc.json)"
-                into.notes.append(f"{label}: {error}; {len(group)} JS/TS file(s) not measured")
-                into.unmeasured += group
-    return functions
+                measured = Analysis(unmeasured_outcomes(group, f"{label}: {error}"))
+        analysis.outcomes += measured.outcomes
+        analysis.functions += measured.functions
+    return analysis
 
 
 def repository_configs(root: Path, head: str | None) -> list[str]:
@@ -293,10 +294,10 @@ def select_analyzer(root: Path, config_dir: str, measured: dict) -> tuple[Path |
 
 
 def measure_group(root: Path, head: str | None, config_path: str | None, group: list[str], tree: Path,
-                  into: Measurement, limits: dict[str, int]) -> list[Function]:
+                  notes: list[str], limits: dict[str, int]) -> Analysis:
     config_dir, config, label = group_config(root, head, config_path)
     measured, enforced, specifiers, config_notes = measure_config(config, limits)
-    into.notes += [f"{label}: {note}" for note in config_notes]
+    notes += [f"{label}: {note}" for note in config_notes]
     oxlint, reason = select_analyzer(root, config_dir, measured)
     if oxlint is None:
         raise GroupUnmeasurable(reason)
@@ -310,19 +311,17 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
         temp_config = Path(config_file.name)
     print(f"Config: {label} -> {len(group)} JS-family file(s); rules: "
           + ", ".join(sorted(set(measured["rules"]) | {n for o in measured["overrides"] for n in o["rules"]})))
-    diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in group])
-    found = collect(diagnostics, tree)
-    enforced_diagnostics = tag_with_oxlint(found, enforced, oxlint, temp_config, tree)
-    note_parse_failures(diagnostics + enforced_diagnostics, tree, label, into)
-    note_unscored(group, found, label, into.notes)
+    paths = [tree / p for p in group]
+    report = run_oxlint(oxlint, temp_config, paths)
+    failed = [scoring_failure(path, messages, label) for path, messages in failures(report.diagnostics, tree, group).items()]
+    ignored = [str(path.relative_to(tree)) for path in ignored_files(oxlint, temp_config, paths, report.files_read)]
+    failed += unmeasured_outcomes(ignored, f"{label}: oxlint left out {', '.join(ignored)}: hidden by `ignorePatterns`, "
+                                  "or skipped by oxlint itself (as *.min.js is); mark a deliberate one `complexity-exempt`")
+    found = collect(report.diagnostics, tree, group)
+    unchecked = tag_with_oxlint(found, enforced, oxlint, temp_config, tree, label)
+    # A file that fails both runs keeps the scoring run's outcome.
+    failures_by_path = {outcome.path: outcome for outcome in [*unchecked, *failed]}
     # oxlint lints files on parallel threads, so its diagnostics arrive in no fixed order: return source order.
-    return [found[key] for key in sorted(found)]
-
-
-def note_unscored(group: list[str], found: dict[tuple[str, int, int], Function], label: str,
-                  notes: list[str]) -> None:
-    scored_paths = {f.path for f in found.values()}
-    unscored = [path for path in group if path not in scored_paths]
-    if unscored:
-        notes.append(f"{label}: {len(unscored)} file(s) got no scores (outside the config's complexity scope, "
-                     f"e.g. ignored tests, or no functions): {', '.join(unscored)}")
+    functions = [found[key] for key in sorted(found)]
+    read = read_outcomes([path for path in group if path not in failures_by_path], functions)
+    return Analysis([*failures_by_path.values(), *read], functions)

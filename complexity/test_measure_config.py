@@ -101,25 +101,6 @@ class MeasureConfig(unittest.TestCase):
             ],
         )
 
-    def test_a_crash_is_not_listed_twice_when_the_group_gives_up(self):
-        crash = {"severity": "error", "filename": "a.js", "message": "Error running JS plugin: boom"}
-        into = measure_js.Measurement({})
-        with self.assertRaises(measure_js.GroupUnmeasurable):
-            js_diagnostics.note_parse_failures(
-                [crash, {"severity": "error", "message": "mystery"}], Path("."), "c", into
-            )
-        self.assertEqual((into.unmeasured, into.notes), ([], []))
-
-    def test_every_crash_on_a_file_is_noted_once(self):
-        first, second = (
-            {"severity": "error", "filename": "a.js", "message": f"Error running JS plugin: {name}"}
-            for name in ("one", "two")
-        )
-        into = measure_js.Measurement({})
-        js_diagnostics.note_parse_failures([first, second, first], Path("."), "c", into)
-        self.assertEqual(into.unmeasured, ["a.js"])
-        self.assertEqual(len(into.notes), 2)
-
     def test_collect_merges_metrics_at_the_same_span(self):
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
@@ -139,10 +120,21 @@ class MeasureConfig(unittest.TestCase):
                 },
                 {**common, "code": "other", "message": "unrelated"},
             ]
-            [function] = js_diagnostics.collect(diagnostics, tree).values()
+            [function] = js_diagnostics.collect(diagnostics, tree, ["a.js"]).values()
             self.assertEqual((function.path, function.name, function.line, function.end_line), ("a.js", "f", 1, 3))
             self.assertEqual((function.cognitive, function.cyclomatic), (3, 4))
             self.assertEqual(function.lint, {"cognitive": ("warning", 0), "cyclomatic": ("warning", 2)})
+
+    def test_a_repository_lint_score_outside_the_tree_leaves_the_scored_file_unmeasured(self):
+        span = {"offset": 0, "length": 0, "line": 1}
+        score = {"message": "complexity of 1", "labels": [{"span": span}], "filename": "/outside/x.js"}
+        found = {("a.js", 0, 0): js_diagnostics.Function("a.js", "f", 1, 1)}
+        report = js_diagnostics.Report([score], 1)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(js_diagnostics, "run_oxlint", return_value=report):
+            tree = Path(tmp)
+            [outcome] = js_diagnostics.tag_with_oxlint(found, {}, tree / "oxlint", tree / "config", tree, "label")
+        self.assertEqual(outcome.path, "a.js")
+        self.assertIn("outside/x.js, not given to it", outcome.reason)
 
 
 class MissingOxlint(unittest.TestCase):
@@ -186,7 +178,7 @@ class MissingOxlint(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
             f"  (no .oxlintrc.json): no oxlint in the repository or in this skill (run `pnpm install` in "
-            f"{self.skill}); 1 JS/TS file(s) not measured\n",
+            f"{self.skill}); 1 file(s) not measured\n",
             result.stdout,
         )
         self.assertIn("INCOMPLETE: 1 changed file(s) not measured (a.js); see the coverage notes.\n", result.stdout)
