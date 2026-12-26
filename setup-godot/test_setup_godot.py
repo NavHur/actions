@@ -89,7 +89,8 @@ class SetupGodotTest(unittest.TestCase):
         """Downloads a fixture zip; pin_fixture swaps the step's x86_64 checksum for the fixture's."""
         fixture = cwd / "fixture.zip"
         with zipfile.ZipFile(fixture, "w") as archive:
-            archive.writestr("Godot_v4.7.1-stable_linux.x86_64", "#!/bin/sh\n")
+            # A bare ZipInfo has a fixed date, so every call builds a zip with the same checksum.
+            archive.writestr(zipfile.ZipInfo("Godot_v4.7.1-stable_linux.x86_64"), "#!/bin/sh\n")
         script = self.step_running("godot-builds")
         if pin_fixture:
             script = script.replace(GODOT_SUMS["x86_64"], sha256(fixture))
@@ -134,7 +135,8 @@ class SetupGodotTest(unittest.TestCase):
     def test_a_cached_godot_with_its_checksum_is_not_downloaded(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             cwd = Path(scratch)
-            self.godot_download(cwd, pin_fixture=True)
+            first = self.godot_download(cwd, pin_fixture=True)
+            self.assertEqual(first.returncode, 0, first.stderr)
             (cwd / "download-url").unlink()
             result = self.godot_download(cwd, pin_fixture=True)
             self.assertEqual(result.returncode, 0, result.stderr)
