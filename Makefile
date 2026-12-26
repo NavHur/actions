@@ -50,10 +50,9 @@ max-props:
 
 # The rules' node:test suites against their fixtures, with the max-props package's oxlint.
 # `node --test` passes when it finds no tests, so make looks for them first.
-RULE_TESTS := $(wildcard oxlint-rules/test/*.test.mjs)
 rules:
-	$(if $(RULE_TESTS),,$(error no oxlint-rules/test/*.test.mjs to run))
-	node --test $(RULE_TESTS)
+	$(if $(wildcard oxlint-rules/test/*.test.mjs),,$(error no oxlint-rules/test/*.test.mjs to run))
+	node --test "oxlint-rules/test/*.test.mjs"
 
 plugin-typecheck:
 	$(MAX_PROPS)/node_modules/.bin/tsc -p $(MAX_PROPS)/tsconfig.json
