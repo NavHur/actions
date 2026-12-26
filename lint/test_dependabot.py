@@ -42,7 +42,7 @@ class Dependabot(unittest.TestCase):
         self.assertLessEqual(actions | {("github-actions", "/")}, self.covered)
 
     def test_covers_every_lockfile(self) -> None:
-        lockfiles = {(LOCKFILES[path.name], folder(path)) for path in tracked("*Cargo.lock", "*pnpm-lock.yaml")}
+        lockfiles = {(LOCKFILES[path.name], folder(path)) for path in tracked(*(f"*{name}" for name in LOCKFILES))}
         self.assertTrue(lockfiles)
         self.assertLessEqual(lockfiles, self.covered)
 
