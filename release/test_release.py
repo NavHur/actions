@@ -42,7 +42,10 @@ if command == ["release", "view"]:
     sys.exit()
 if command == ["release", "download"]:
     name = option("--pattern")
-    shutil.copy(assets / name, option("--output") if "--output" in args else pathlib.Path(option("--dir"), name))
+    target = pathlib.Path(option("--output")) if "--output" in args else pathlib.Path(option("--dir"), name)
+    if target.exists() and "--clobber" not in args:
+        sys.exit(f"{target} already exists (use `--clobber` to overwrite file)")
+    shutil.copy(assets / name, target)
 elif command == ["release", "delete-asset"]:
     del release["assets"][args[1]]
 elif command == ["release", "upload"]:
@@ -92,12 +95,15 @@ class VerifyTag(ScratchCheckout):
         ("pbp-complexity-v", step("release-pbp-complexity.yml", "verify", "The tag names")),
         ("oxlint-rules-v", step("publish-oxlint-rules.yml", "test", "The tag names")),
     )
+    # Each package's committed version, in RELEASES order. They differ so that reading the other manifest fails.
+    VERSIONS = ("1.2.3", "4.5.6")
 
     def setUp(self):
         super().setUp()
-        (self.repo / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.3"\n')
+        cargo, oxlint = self.VERSIONS
+        (self.repo / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{cargo}"\n')
         (self.repo / "oxlint-rules").mkdir()
-        (self.repo / "oxlint-rules/package.json").write_text('{"version": "1.2.3"}')
+        (self.repo / "oxlint-rules/package.json").write_text(json.dumps({"version": oxlint}))
         self.git("init", "-q")
         self.on_main = self.commit()
         self.git("update-ref", "refs/remotes/origin/main", self.on_main)
@@ -111,21 +117,22 @@ class VerifyTag(ScratchCheckout):
         self.git("commit", "-q", "--allow-empty", "-m", "change")
         return self.git("rev-parse", "HEAD").strip()
 
-    def assert_answers(self, version: str, commit: str, status: int, message: str) -> None:
-        for prefix, verify in self.RELEASES:
+    def assert_answers(self, tagged: tuple[str, str], commit: str, status: int, message: str) -> None:
+        """Tags each release with its `tagged` version. `{own}` in `message` is the version its manifest holds."""
+        for (prefix, verify), version, own in zip(self.RELEASES, tagged, self.VERSIONS, strict=True):
             with self.subTest(prefix=prefix):
                 result = self.run_step(verify, TAG=prefix + version, GITHUB_SHA=commit)
                 self.assertEqual(result.returncode, status, result.stdout)
-                self.assertIn(message, result.stdout)
+                self.assertIn(message.format(own=own), result.stdout)
 
     def test_the_committed_version_on_main_passes(self):
-        self.assert_answers("1.2.3", self.on_main, 0, "")
+        self.assert_answers(self.VERSIONS, self.on_main, 0, "")
 
-    def test_another_version_is_refused(self):
-        self.assert_answers("1.2.4", self.on_main, 1, "'s version 1.2.3")
+    def test_the_other_packages_version_is_refused(self):
+        self.assert_answers(self.VERSIONS[::-1], self.on_main, 1, "'s version {own}")
 
     def test_a_commit_off_main_is_refused(self):
-        self.assert_answers("1.2.3", self.off_main, 1, f"points to {self.off_main}, which is not on main")
+        self.assert_answers(self.VERSIONS, self.off_main, 1, f"points to {self.off_main}, which is not on main")
 
 
 class PublishBinaries(ScratchCheckout):
@@ -143,7 +150,8 @@ class PublishBinaries(ScratchCheckout):
 
     def publish(self, build: str) -> subprocess.CompletedProcess:
         dist = self.repo / "dist"
-        shutil.rmtree(dist, ignore_errors=True)
+        if dist.exists():
+            shutil.rmtree(dist)
         dist.mkdir()
         for name in self.ARCHIVES:
             (dist / name).write_text(f"{name} from {build}")
@@ -153,15 +161,25 @@ class PublishBinaries(ScratchCheckout):
             publish, PATH=path, FAKE_GH=str(self.gh), TAG=TAG, GITHUB_SHA="built", GH_REPO="NavHur/actions"
         )
 
+    def publish_first(self) -> None:
+        result = self.publish("first")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
     def release(self) -> dict:
         return json.loads((self.gh / "release.json").read_text())
+
+    def save_release(self, release: dict) -> None:
+        (self.gh / "release.json").write_text(json.dumps(release))
+
+    def asset_contents(self) -> dict[str, str]:
+        return {path.name: path.read_text() for path in (self.gh / "assets").iterdir()}
 
     def assert_published(self, builds: dict[str, str]) -> None:
         """The release holds each archive from the named build, and its checksums and notes agree with them."""
         contents = {name: f"{name} from {build}" for name, build in builds.items()}
         sums = "".join(f"{hashlib.sha256(text.encode()).hexdigest()}  {name}\n" for name, text in contents.items())
         contents["SHA256SUMS"] = sums
-        self.assertEqual({path.name: path.read_text() for path in (self.gh / "assets").iterdir()}, contents)
+        self.assertEqual(self.asset_contents(), contents)
         self.assertEqual(self.release(), {"body": sums.strip(), "assets": dict.fromkeys(contents, "uploaded")})
 
     def test_a_first_run_publishes_every_archive_and_its_checksum(self):
@@ -170,7 +188,7 @@ class PublishBinaries(ScratchCheckout):
         self.assert_published(dict.fromkeys(self.ARCHIVES, "first"))
 
     def test_a_rerun_keeps_what_is_published(self):
-        self.publish("first")
+        self.publish_first()
         result = self.publish("rebuild")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assert_published(dict.fromkeys(self.ARCHIVES, "first"))
@@ -179,20 +197,40 @@ class PublishBinaries(ScratchCheckout):
         kept, interrupted = self.ARCHIVES
         (self.gh / "assets" / kept).write_text(f"{kept} from first")
         state = {"body": "", "assets": {kept: "uploaded", interrupted: "starter"}}
-        (self.gh / "release.json").write_text(json.dumps(state))
+        self.save_release(state)
         result = self.publish("rebuild")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assert_published({kept: "first", interrupted: "rebuild"})
 
-    def test_archives_that_cannot_match_the_published_checksums_are_refused(self):
-        self.publish("first")
+    def test_archives_that_cannot_match_the_release_notes_are_refused(self):
+        self.publish_first()
         release = self.release()
         del release["assets"][self.ARCHIVES[1]]
-        (self.gh / "release.json").write_text(json.dumps(release))
+        self.save_release(release)
         result = self.publish("rebuild")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("cannot satisfy existing release notes", result.stdout)
         self.assertEqual(self.release(), release)
+
+    def test_a_rerun_writes_the_notes_that_match_the_published_checksums(self):
+        self.publish_first()
+        self.save_release(self.release() | {"body": ""})
+        result = self.publish("rebuild")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assert_published(dict.fromkeys(self.ARCHIVES, "first"))
+
+    def test_archives_that_cannot_match_the_published_checksums_are_refused(self):
+        self.publish_first()
+        release = self.release()
+        release["body"] = ""
+        del release["assets"][self.ARCHIVES[1]]
+        self.save_release(release)
+        assets = self.asset_contents()
+        result = self.publish("rebuild")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("--- published-sums", result.stdout)
+        self.assertEqual(self.release(), release)
+        self.assertEqual(self.asset_contents(), assets)
 
     def test_a_tag_moved_since_the_build_publishes_nothing(self):
         (self.gh / "tag_sha").write_text("moved")
@@ -206,6 +244,14 @@ class Order(unittest.TestCase):
     def test_binaries_are_built_after_the_tag_is_verified_and_published_after_that(self):
         self.assertEqual(job("release-pbp-complexity.yml", "build")["needs"], "verify")
         self.assertEqual(job("release-pbp-complexity.yml", "publish")["needs"], "build")
+
+    def test_publish_checks_out_the_script_before_it_downloads_the_archives(self):
+        # Checkout cleans the workspace, so running it after the download would delete dist/.
+        checkout, download, publish = job("release-pbp-complexity.yml", "publish")["steps"]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        self.assertNotIn("ref", checkout.get("with", {}))
+        self.assertTrue(download["uses"].startswith("actions/download-artifact@"))
+        self.assertEqual(publish["run"], "bash release/publish_binaries.sh")
 
 
 if __name__ == "__main__":

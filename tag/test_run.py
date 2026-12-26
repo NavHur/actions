@@ -156,6 +156,7 @@ class Workflow(unittest.TestCase):
     def test_tags_the_commit_that_test_passed_on_main(self):
         workflow = yaml.safe_load(WORKFLOW.read_text())
         # YAML 1.1 reads the key `on` as true.
+        self.assertEqual(workflow[True]["workflow_run"]["workflows"], ["Test"])
         self.assertEqual(workflow[True]["workflow_run"]["branches"], ["main"])
         checkout, tag = workflow["jobs"]["tag"]["steps"]
         self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
