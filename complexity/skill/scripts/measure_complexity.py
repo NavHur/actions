@@ -35,7 +35,8 @@ Languages and how each is measured:
   by the repository's oxlint or this skill's own. A second pass with the
   repository's real rules tags each excess `[lint: error]`, `[lint: warning]`,
   or `[lint passes]`, and reports functions the repository's stricter max
-  catches. A committed plugin path is read from the measured revision; a package
+  catches. Files its `ignorePatterns` skip are tagged `[not lint-checked]`.
+  A committed plugin path is read from the measured revision; a package
   name loads from disk. A .oxlintrc.json that loads jsPlugins from
   node_modules needs those packages installed first. String jsPlugins, or named
   ones with a complexity rule, need all submodules. Otherwise, or on missing

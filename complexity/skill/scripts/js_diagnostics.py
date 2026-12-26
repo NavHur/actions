@@ -18,8 +18,9 @@ from revision import run
 SCORE = re.compile(r"[Cc]omplexity (?:of |from )?(\d+)")
 MAXIMUM = re.compile(r"(?:Maximum allowed is|limit of|to the) (\d+)")
 NAME = re.compile(r"`([^`]*)`")
-# Starts every comment that hides functions from oxlint: a blanket one, `-next-line` and `-line`.
-DISABLE_DIRECTIVE = re.compile(rb"\b(eslint|oxlint)-disable")
+# A blanket, `-next-line` or `-line` directive. It hides functions only where it opens a comment, and
+# rewriting it elsewhere would change code, such as the import path in a plugin oxlint loads.
+DISABLE_DIRECTIVE = re.compile(rb"((?://|/\*|<!--|-->)\s*(?:eslint|oxlint))-disable")
 
 
 def report_oxlint_failure(result: subprocess.CompletedProcess) -> NoReturn:
@@ -56,7 +57,11 @@ def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> Report:
 @contextmanager
 def without_disable_comments(files: list[Path]) -> Iterator[None]:
     """Make oxlint report the functions that disable comments hide. `files` are the scratch copies, restored after."""
-    originals = {path: content for path in files if DISABLE_DIRECTIVE.search(content := path.read_bytes())}
+    originals: dict[Path, bytes] = {}
+    for path in files:
+        content = path.read_bytes()
+        if DISABLE_DIRECTIVE.search(content):
+            originals[path] = content
     try:
         for path, content in originals.items():
             replace_file(path, DISABLE_DIRECTIVE.sub(rb"\1_disable", content))  # the same length: no position moves

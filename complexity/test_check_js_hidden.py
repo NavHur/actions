@@ -34,6 +34,9 @@ class CheckHiddenJavaScript(JavaScriptCheckFixture):
             "named.js": f"/* oxlint-disable complexity */\n{CYCLOMATIC_21}",
             "next.js": f"// eslint-disable-next-line complexity\n{CYCLOMATIC_21}",
             "same.js": f"{header} // oxlint-disable-line complexity\n{body}",
+            "tight.js": f"//eslint-disable-next-line complexity\n{CYCLOMATIC_21}",
+            "wrapped.js": f"/*\n\toxlint-disable\n*/\n{CYCLOMATIC_21}",
+            "html.cjs": f"<!-- eslint-disable\n{CYCLOMATIC_21}",
         }
         for name, text in hidden.items():
             (self.repo / name).write_text(text)
@@ -43,10 +46,25 @@ class CheckHiddenJavaScript(JavaScriptCheckFixture):
             f"named.js:2 {PASSES_LINT}",
             f"next.js:2 {PASSES_LINT}",
             f"same.js:1 {PASSES_LINT}",
+            f"tight.js:2 {PASSES_LINT}",
+            f"wrapped.js:4 {PASSES_LINT}",
+            f"html.cjs:2 {PASSES_LINT}",
             "plain.js:1 flat: cyclomatic 21 > 16 [lint: error]",
         )
         for name, text in hidden.items():
             self.assertEqual((self.repo / name).read_text(), text)
+
+    def test_a_plugin_that_imports_a_path_naming_a_directive_still_loads(self):
+        self.configure(jsPlugins=["./plugin.mjs"], rules=LINT_ERRORS)
+        (self.repo / "rules").mkdir()
+        (self.repo / "rules/no-eslint-disable.mjs").write_text("export default { create() { return {}; } };\n")
+        (self.repo / "plugin.mjs").write_text(
+            'import rule from "./rules/no-eslint-disable.mjs";\n'
+            'export default { meta: { name: "local" }, rules: { "no-directive": rule } };\n'
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("INCOMPLETE", result.stdout)
 
     def test_a_read_only_file_with_a_disable_comment_is_scored(self):
         file = self.repo / "generated.js"
