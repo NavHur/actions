@@ -7,14 +7,14 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-mago-allocator = "=1.58.2"
-mago-database = "=1.58.2"
-mago-span = "=1.58.2"
-mago-syntax = "=1.58.2"
+mago-allocator = "=1.59.0"
+mago-database = "=1.59.0"
+mago-span = "=1.59.0"
+mago-syntax = "=1.59.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
-ruff_python_ast = "=0.0.18"
-ruff_python_parser = "=0.0.18"
-ruff_text_size = "=0.0.18"
-syn = { version = "2", features = ["full", "visit"] }
+ruff_python_ast = "=0.0.25"
+ruff_python_parser = "=0.0.25"
+ruff_text_size = "=0.0.25"
+syn = { version = "3", features = ["full", "visit"] }
