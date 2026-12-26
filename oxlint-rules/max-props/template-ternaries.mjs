@@ -98,13 +98,20 @@ const PROBE_PLUGIN = `export default {
 `
 
 // --print-config drops a glob's leading `./`, without which oxlint matches a bare name in any directory.
-const asPrinted = (globs) => (globs ?? []).map((glob) => `./${glob}`)
+const anchoredToConfigDir = (globs) => (globs ?? []).map((glob) => `./${glob}`)
+
+const hasAcrossOption = (entry) => [entry].flat().some((option) => option?.acrossFunctions === true)
+
+const mayReportAcross = ({ rules, overrides }) =>
+  [{ rules }, ...(overrides ?? [])].some((scope) =>
+    Object.values(pluginTernaries(scope)).some(hasAcrossOption),
+  )
 
 // Oxlint registers one plugin name per file, so each namespace gets its own copy of the probe.
 function probeConfig(scratch, { rules, overrides }) {
   const scopes = (overrides ?? []).map((override) => ({
-    files: asPrinted(override.files),
-    excludeFiles: asPrinted(override.excludeFiles),
+    files: anchoredToConfigDir(override.files),
+    excludeFiles: anchoredToConfigDir(override.excludeFiles),
     rules: pluginTernaries(override),
   }))
   const topLevel = pluginTernaries({ rules })
@@ -120,11 +127,11 @@ function probeConfig(scratch, { rules, overrides }) {
 
 // Lints an empty stub at each file's path, so that oxlint itself matches the config's overrides.
 function probeAcrossFunctions(files, root, oxlint, projectConfig) {
+  if (!mayReportAcross(projectConfig)) return []
   // Oxlint reports paths relative to its real working directory, and macOS links its temporary one.
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'template-options-')))
   try {
     const probe = probeConfig(scratch, projectConfig)
-    if (!probe.jsPlugins.length) return []
     const mirror = join(scratch, 'files')
     for (const file of files) {
       mkdirSync(dirname(join(mirror, file)), { recursive: true })
@@ -133,9 +140,15 @@ function probeAcrossFunctions(files, root, oxlint, projectConfig) {
     const config = join(mirror, root, '.oxlintrc.json')
     mkdirSync(dirname(config), { recursive: true })
     writeFileSync(config, JSON.stringify(probe))
+    // Named one by one, because Oxlint's directory walk skips .git and .jj, which a path may contain.
+    const stubs = files.map((file) => relative(mirror, join(mirror, file)))
     // Oxlint skips some names, such as *.min.svelte, and otherwise fails when it skips them all.
-    const diagnostics = lintDirectory(oxlint, config, mirror, ['--no-error-on-unmatched-pattern'])
-    const reported = new Set(diagnostics.map(({ filename }) => resolve(mirror, filename)))
+    const diagnostics = lintIn(oxlint, config, mirror, ['--no-error-on-unmatched-pattern', ...stubs])
+    const reported = new Set(
+      diagnostics
+        .filter(({ message }) => message === 'acrossFunctions')
+        .map(({ filename }) => resolve(mirror, filename)),
+    )
     return files.filter((file) => reported.has(join(mirror, file)))
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -146,10 +159,13 @@ function probeAcrossFunctions(files, root, oxlint, projectConfig) {
 function filesAcrossFunctions(files, oxlint, config, loadConfig) {
   const rootOf = (file) =>
     config ? dirname(resolve(config)) : configDirectory(file, process.cwd())
-  const byRoot = Map.groupBy(
-    files.filter(isFrameworkFile).map((file) => resolve(file)),
-    rootOf,
-  )
+  // A loop, because Map.groupBy needs Node 21 and Oxlint supports Node 20.
+  const byRoot = new Map()
+  for (const file of files.filter(isFrameworkFile).map((file) => resolve(file))) {
+    const root = rootOf(file)
+    if (!byRoot.has(root)) byRoot.set(root, [])
+    byRoot.get(root).push(file)
+  }
   return new Set(
     [...byRoot].flatMap(([root, governed]) =>
       probeAcrossFunctions(governed, root, oxlint, loadConfig(root)),
@@ -234,10 +250,10 @@ function reconcileUnused(diagnostic, exceptions, rule) {
   }))
 }
 
-function lintDirectory(oxlint, config, directory, flags = []) {
-  const args = ['-c', config, '-f', 'json', '--no-ignore', ...flags, directory]
+function lintIn(oxlint, config, cwd, targets = [cwd]) {
+  const args = ['-c', config, '-f', 'json', '--no-ignore', ...targets]
   const result = spawnSync(oxlint, args, {
-    cwd: directory,
+    cwd,
     encoding: 'utf8',
     maxBuffer: CHILD_OUTPUT_LIMIT_BYTES,
   })
@@ -260,7 +276,7 @@ function lintSynthetic(scratch, { oxlint, plugin, max, pluginNamespace }, enable
       })),
     }),
   )
-  return lintDirectory(oxlint, config, scratch)
+  return lintIn(oxlint, config, scratch)
 }
 
 function lintInputs(scratch, inputs, settings) {
