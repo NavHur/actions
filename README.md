@@ -16,12 +16,13 @@ if the highest stable tag's commit is not an ancestor of the pushed commit.
 That push may remain untagged rather than publishing a newer version on
 older code.
 
-`file-size`, `complexity` and `checks` compare a pull request with its base.
-They compare a branch push with the newest earlier ancestor whose push run of
-the same workflow passed on that branch, so a push that failed or was
-cancelled is checked again with the next one. In a private repository this
-needs `actions: read` in the job's `permissions`, next to `contents: read`.
-Without that permission, or with no usable passing ancestor, they warn and
+`file-size`, `complexity` and `checks` compare a pull request with its base,
+and a merge queue run with the commit it merges onto. They compare a branch
+push with the newest earlier ancestor whose push run of the same workflow
+passed on that branch, so a push that failed or was cancelled is checked again
+with the next one. In a private repository this needs `actions: read` in the
+job's `permissions`, next to `contents: read`. Without that permission, or with
+no usable passing ancestor, they warn and
 compare with the commit the push replaced, so earlier failures may be skipped.
 GitHub's filtered run search covers up to 1,000 successful push runs, so the
 same warning and fallback apply when no usable ancestor is within that cap.
@@ -114,8 +115,9 @@ same warning and fallback apply when no usable ancestor is within that cap.
 
 - `run-parallel`: run `name=command` lines (input `commands`) at once, wait
   for all of them, print each in its own log group with its exit status and
-  time, annotate each failure, and fail when any lane did. A failure anywhere
-  in a lane's pipe fails the lane.
+  time, annotate each failure, and fail when any lane did. Lanes run with
+  pipefail, so a pipeline fails when any of its stages does. A lane passes or
+  fails by its shell's exit status.
 
 - `setup-vp-ci`: `voidzero-dev/setup-vp` plus `vp install --frozen-lockfile`
   in `working-directory`. `cache` defaults to `'false'` for Blacksmith; public
@@ -171,8 +173,7 @@ These tags never count toward the actions' own `vX.Y.Z` versions.
 `make format` (ruff format at 120 columns), `make lint` (ruff check plus the
 nested-conditional AST check), `make typecheck` (ty check) and `make test` are
 the gate's steps, and CI runs them. The `complexity` and `checks` suites need
-`GH_TOKEN`; the `complexity` suite also needs Node 24 and the npm registry, for the
-pinned oxlint. Install PyYAML
+`GH_TOKEN`, Node 24 and the npm registry, for the pinned oxlint. Install PyYAML
 with `python3 -m pip install pyyaml==6.0.3` in the environment running
 `make test`.
 
