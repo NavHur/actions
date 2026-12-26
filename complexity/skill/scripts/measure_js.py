@@ -317,7 +317,7 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
     ignored = [str(path.relative_to(tree)) for path in ignored_files(oxlint, temp_config, paths, report.files_read)]
     failed += unmeasured_outcomes(ignored, f"{label}: oxlint left out {', '.join(ignored)}: hidden by `ignorePatterns`, "
                                   "or skipped by oxlint itself (as *.min.js is); mark a deliberate one `complexity-exempt`")
-    found = collect(report.diagnostics, tree)
+    found = collect(report.diagnostics, tree, group)
     unchecked = tag_with_oxlint(found, enforced, oxlint, temp_config, tree, label)
     # A file that fails both runs keeps the scoring run's outcome.
     failures_by_path = {outcome.path: outcome for outcome in [*unchecked, *failed]}

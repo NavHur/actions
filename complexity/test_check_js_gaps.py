@@ -305,6 +305,11 @@ class CheckJavaScriptGaps(JavaScriptCheckFixture):
         self.fake_oxlint([{"severity": "error", "message": "boom", "filename": "/outside/x.js"}])
         self.assert_group_unmeasured("outside/x.js, not given to it: boom")
 
+    def test_a_score_for_a_file_oxlint_was_not_given_leaves_the_group_unmeasured(self):
+        score = {"message": "complexity of 1", "labels": [{"span": {}}], "filename": "../outside/x.js"}
+        self.fake_oxlint([score])
+        self.assert_group_unmeasured("outside/x.js, not given to it")
+
     def test_an_error_naming_no_file_gives_the_group_up_without_partial_notes(self):
         crash = {"severity": "error", "message": "Error running JS plugin: boom", "filename": "b.js"}
         self.fake_oxlint([crash, {"severity": "error", "message": "mystery"}])

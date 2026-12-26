@@ -66,10 +66,12 @@ def ignored_files(oxlint: Path, config: Path, files: list[Path], files_read: int
             + ignored_files(oxlint, config, second, files_read - first_read))
 
 
-def collect(diagnostics: list[dict], tree: Path) -> dict[tuple[str, int, int], Function]:
+def collect(diagnostics: list[dict], tree: Path, files: Iterable[str]) -> dict[tuple[str, int, int], Function]:
+    """The scored functions. Each score must name one of `files`, those oxlint was given."""
+    given = set(files)
     functions: dict[tuple[str, int, int], Function] = {}
     for diagnostic in diagnostics:
-        parsed = scored_span(diagnostic, tree)
+        parsed = scored_span(diagnostic, tree, given)
         if parsed is None:
             continue
         path, span, score, name = parsed
@@ -82,13 +84,14 @@ def collect(diagnostics: list[dict], tree: Path) -> dict[tuple[str, int, int], F
     return functions
 
 
-def scored_span(diagnostic: dict, tree: Path) -> tuple[str, dict, re.Match[str], str] | None:
+def scored_span(diagnostic: dict, tree: Path, given: set[str]) -> tuple[str, dict, re.Match[str], str] | None:
     message = diagnostic.get("message", "")
     score, name, labels = SCORE.search(message), NAME.search(message), diagnostic.get("labels") or []
     if not score or not labels:
         return None
-    file = Path(diagnostic["filename"])
-    path = str(file.relative_to(tree)) if file.is_absolute() else diagnostic["filename"]
+    path = tree_path(diagnostic.get("filename", ""), tree)
+    if path not in given:
+        raise GroupUnmeasurable(f"oxlint reported a score in {path}, not given to it")
     return path, labels[0]["span"], score, name.group(1) if name else "<anonymous>"
 
 
@@ -139,7 +142,11 @@ def failed_path(diagnostic: dict, tree: Path) -> str:
     unread = re.match("Failed to open file (.+) with error ", diagnostic["message"])
     if not unread and not diagnostic.get("filename"):
         raise GroupUnmeasurable(diagnostic["message"])
-    name = unread.group(1) if unread else diagnostic["filename"]
+    return tree_path(unread.group(1) if unread else diagnostic["filename"], tree)
+
+
+def tree_path(name: str, tree: Path) -> str:
+    """`name` relative to the tree, which oxlint may name by its resolved path."""
     real = tree.resolve()
     return os.path.relpath(tree / name, real if name.startswith(str(real)) else tree)
 
@@ -159,9 +166,10 @@ def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict 
     try:
         diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in scored]).diagnostics
         failed = failures(diagnostics, tree, scored)
+        real = collect(diagnostics, tree, scored)
     except GroupUnmeasurable as error:
         return unmeasured_outcomes(scored, f"{label}: the repository's own lint failed after scoring: {error}")
-    apply_verdicts(found, collect(diagnostics, tree), set(failed))
+    apply_verdicts(found, real, set(failed))
     return [FileOutcome(path, Outcome.UNMEASURED,
                         f"{label}: the repository's own lint failed on {path} after scoring: {'; '.join(messages)}")
             for path, messages in failed.items()]

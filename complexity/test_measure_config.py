@@ -120,10 +120,21 @@ class MeasureConfig(unittest.TestCase):
                 },
                 {**common, "code": "other", "message": "unrelated"},
             ]
-            [function] = js_diagnostics.collect(diagnostics, tree).values()
+            [function] = js_diagnostics.collect(diagnostics, tree, ["a.js"]).values()
             self.assertEqual((function.path, function.name, function.line, function.end_line), ("a.js", "f", 1, 3))
             self.assertEqual((function.cognitive, function.cyclomatic), (3, 4))
             self.assertEqual(function.lint, {"cognitive": ("warning", 0), "cyclomatic": ("warning", 2)})
+
+    def test_a_repository_lint_score_outside_the_tree_leaves_the_scored_file_unmeasured(self):
+        span = {"offset": 0, "length": 0, "line": 1}
+        score = {"message": "complexity of 1", "labels": [{"span": span}], "filename": "/outside/x.js"}
+        found = {("a.js", 0, 0): js_diagnostics.Function("a.js", "f", 1, 1)}
+        report = js_diagnostics.Report([score], 1)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(js_diagnostics, "run_oxlint", return_value=report):
+            tree = Path(tmp)
+            [outcome] = js_diagnostics.tag_with_oxlint(found, {}, tree / "oxlint", tree / "config", tree, "label")
+        self.assertEqual(outcome.path, "a.js")
+        self.assertIn("outside/x.js, not given to it", outcome.reason)
 
 
 class MissingOxlint(unittest.TestCase):

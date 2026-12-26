@@ -249,7 +249,9 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--repo", default=".")
     parser.add_argument("--cognitive-limit", type=int)
     parser.add_argument("--cyclomatic-limit", type=int)
-    parser.add_argument("--check", action="store_true", help="exit 1 when something fails the limits")
+    parser.add_argument("--check", action="store_true",
+                        help="exit 1 when a changed function is over a limit or a file is unmeasured "
+                             "(analyzer missing, failed, left it out, or repository lint failed after scoring)")
     return parser.parse_args()
 
 
