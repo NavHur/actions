@@ -39,17 +39,18 @@ runs:
           X64) echo "godot=x86_64" >> "$GITHUB_OUTPUT"; echo "target=x86_64-unknown-linux-gnu" >> "$GITHUB_OUTPUT" ;;
           *) echo "::error title=setup-godot::unsupported runner.arch $ARCH"; exit 1 ;;
         esac
-    - id: godot-cache
-      if: inputs.install-godot == 'true'
+    - if: inputs.install-godot == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/godot-bin
-        key: godot-bin-${{ runner.os }}-${{ runner.arch }}-${{ inputs.godot-version }}
-    - if: inputs.install-godot == 'true' && steps.godot-cache.outputs.cache-hit != 'true'
+        path: ${{ runner.temp }}/godot-zip
+        key: godot-zip-${{ runner.os }}-${{ runner.arch }}-${{ inputs.godot-version }}
+    # The cache holds the release's zip, so the same checksum covers a download and a restore.
+    - if: inputs.install-godot == 'true'
       shell: bash
       env:
         VERSION: ${{ inputs.godot-version }}
         GODOT_ARCH: ${{ steps.arch.outputs.godot }}
+        ZIPS: ${{ runner.temp }}/godot-zip
         DEST: ${{ runner.temp }}/godot-bin
       run: |
         declare -A sums=(
@@ -62,14 +63,17 @@ runs:
           exit 1
         fi
         zip="Godot_v${VERSION}_linux.${GODOT_ARCH}.zip"
-        curl -sSfL --retry 3 -o "$RUNNER_TEMP/$zip" \
-          "https://github.com/godotengine/godot-builds/releases/download/$VERSION/$zip"
-        echo "$expected  $RUNNER_TEMP/$zip" | sha256sum -c -
+        matches() { echo "$expected  $ZIPS/$zip" | sha256sum -c -; }
+        if [[ ! -f $ZIPS/$zip ]] || ! matches; then
+          mkdir -p "$ZIPS"
+          curl -sSfL --retry 3 -o "$ZIPS/$zip" \
+            "https://github.com/godotengine/godot-builds/releases/download/$VERSION/$zip"
+          matches
+        fi
         mkdir -p "$DEST"
-        unzip -q -o "$RUNNER_TEMP/$zip" -d "$DEST"
+        unzip -q -o "$ZIPS/$zip" -d "$DEST"
         mv "$DEST/Godot_v${VERSION}_linux.${GODOT_ARCH}" "$DEST/godot"
         chmod +x "$DEST/godot"
-        rm "$RUNNER_TEMP/$zip"
     - if: inputs.install-godot == 'true'
       shell: bash
       run: echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
@@ -78,7 +82,8 @@ runs:
         TARGET: ${{ steps.arch.outputs.target }}
         BINARIES: ${{ github.action_path }}/../complexity/binaries.json
       run: |
-        pinned=$(python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["binaries"]["godot-guard"]
+        # -I keeps a json.py in the checkout from being imported.
+        pinned=$(python3 -I -c 'import json,sys; e=json.load(open(sys.argv[1]))["binaries"]["godot-guard"]
         print(e["tag"][1:], e["sha256"][sys.argv[2]])' "$BINARIES" "$TARGET")
         read -r pinned_version expected <<<"$pinned"
         VERSION=$pinned_version
