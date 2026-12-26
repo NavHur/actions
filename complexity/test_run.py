@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from scratch_repo import AT_THE_LIMIT, JS_OVER_THE_LIMIT, OVER_THE_LIMIT, RUN, ScratchRepo
 
@@ -45,19 +46,30 @@ class Action(ScratchRepo):
     def test_a_function_at_the_limit_passes(self):
         self.commit("ok.py", AT_THE_LIMIT)
         result = self.run_action()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("Pedro's limits for NavHur: cognitive > 6, cyclomatic > 18", result.stdout)
 
     def test_a_changed_function_over_the_limit_fails(self):
         self.commit("over.py", OVER_THE_LIMIT)
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("nested: cognitive 10 > 6", result.stdout)
+
+    def test_a_failed_download_shows_its_reason_in_the_output(self):
+        gh = self.scratch / "bin/gh"
+        gh.parent.mkdir()
+        gh.write_text("#!/bin/sh\necho '401 Unauthorized' >&2\nexit 1\n")
+        gh.chmod(0o755)
+        self.commit("ok.py", AT_THE_LIMIT)
+        with mock.patch.dict(os.environ, PATH=f"{gh.parent}{os.pathsep}{os.environ['PATH']}"):
+            result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gh release download failed: 401 Unauthorized", result.stdout)
 
     def test_a_js_function_over_the_limit_fails_through_the_installed_oxlint(self):
         self.commit("over.js", JS_OVER_THE_LIMIT)
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
         self.assertIn("measured with @navhur/oxlint-rules' pbp plugin", result.stdout)
 
@@ -86,7 +98,8 @@ class Action(ScratchRepo):
         )
         oxlint.chmod(0o755)
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("Result:", result.stdout)
         summary = result.stdout.split("Result:", 1)[1]
         rows = [line.strip().split(": cognitive", 1)[0] for line in summary.splitlines() if ": cognitive" in line]
         self.assertEqual(rows, ["a.js:1 nested", "a.js:11 later", "b.js:1 nested"])
@@ -96,7 +109,7 @@ class Action(ScratchRepo):
         self.commit("apps/web/.oxlintrc.json", '{"rules": {"complexity": ["error", {"max": 2}]}}')
         self.commit("apps/web/src/over.js", JS_OVER_THE_LIMIT)
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("apps/web/src/over.js", result.stdout)
         self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
 
@@ -116,7 +129,7 @@ class Action(ScratchRepo):
         entry.write_text(FIXTURE_PLUGIN)
         self.commit("over.js", JS_OVER_THE_LIMIT)
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
 
     def test_a_plugin_missing_from_node_modules_is_reported_not_measured(self):
@@ -146,7 +159,7 @@ class Action(ScratchRepo):
         target = self.commit_plugin_symlink()
         self.commit("over.js", JS_OVER_THE_LIMIT)
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
 
         target.unlink()
@@ -160,7 +173,7 @@ class Action(ScratchRepo):
         self.commit("over.js", JS_OVER_THE_LIMIT)
         target.unlink()
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
 
     def test_a_committed_plugin_through_a_directory_symlink_is_loaded_from_head(self):
@@ -180,7 +193,7 @@ class Action(ScratchRepo):
                 if not installed:
                     target.unlink()
                 result = self.run_action()
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
 
     def test_a_committed_directory_link_preserves_the_plugin_package(self):
@@ -203,7 +216,7 @@ class Action(ScratchRepo):
                 if not installed:
                     shared.unlink()
                 result = self.run_action()
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
 
     def test_an_installed_plugin_symlink_is_loaded_beside_an_archived_plugin(self):
@@ -215,7 +228,7 @@ class Action(ScratchRepo):
         self.git("commit", "-qm", "commit a sibling plugin")
         self.commit("over.js", JS_OVER_THE_LIMIT)
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
 
     def test_an_installed_plugin_through_a_directory_link_beside_an_archived_plugin(self):
@@ -242,10 +255,8 @@ class Action(ScratchRepo):
         revision_entry.unlink()
 
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn(
-            "nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout, result.stderr
-        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
         self.assertFalse(revision_entry.exists())
         live_entry.unlink()
         self.assert_plugin_not_measured("packages/live/cache/../modules/other.mjs")
@@ -293,11 +304,11 @@ class Action(ScratchRepo):
 
     def assert_plugin_not_measured(self, entrypoints: str):
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         note = f"missing installed plugin entrypoints: {entrypoints} (run the package manager's install)"
         self.assertIn(f".oxlintrc.json: {note};", result.stdout)
         self.assertIn("INCOMPLETE: 1 changed file(s) not measured (over.js)", result.stdout)
-        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn("Traceback", result.stdout)
 
     def test_a_committed_plugin_under_node_modules_is_loaded_from_head(self):
         self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY})
@@ -323,7 +334,7 @@ class Action(ScratchRepo):
         self.commit("over.js", JS_OVER_THE_LIMIT)
         entry.unlink()
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
         self.assertIn("installed: cognitive 24, cyclomatic 6  OVER: cognitive 24 > 6 [lint: error]", result.stdout)
         self.assertFalse(entry.exists())
@@ -335,7 +346,7 @@ class Action(ScratchRepo):
         self.commit("fixtures/true.py", OVER_THE_LIMIT)
         self.commit("over.js", JS_OVER_THE_LIMIT)
         result = self.run_action()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("Exempt by .gitattributes complexity-exempt: fixtures/probe.py, fixtures/true.py", result.stdout)
         self.assertNotIn("cognitive 10", result.stdout)
         self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
