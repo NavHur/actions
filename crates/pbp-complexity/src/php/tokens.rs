@@ -13,7 +13,6 @@ use mago_syntax::settings::LexerSettings;
 use mago_syntax::token::TokenKind as K;
 use mago_syntax_core::input::Input;
 
-use super::heredoc::Document;
 use super::names::name;
 
 /// One token as the parser reads it: PHP's token name, its text, and the line it starts on.
@@ -37,7 +36,7 @@ enum Scope {
     Brace,
 }
 
-/// Tokenize `source`, or fail with mago's lexer error or a heredoc indented less than its marker.
+/// Tokenize `source`, or fail with mago's lexer error.
 pub fn tokenize(source: &str) -> Result<Vec<Token<'_>>, String> {
     let raw = lex(source)?;
     let significant: Vec<usize> = (0..raw.len())
@@ -64,41 +63,17 @@ fn lex(source: &str) -> Result<Vec<Raw<'_>>, String> {
     };
     let mut lexer = Lexer::new(Input::new(FileId::zero(), source.as_bytes()), settings);
     let mut raw = Vec::new();
-    let mut documents: Vec<Document> = Vec::new();
     while let Some(token) = lexer.advance() {
         let token = token.map_err(|error| format!("ParseError: {error}"))?;
         let offset = token.start.offset as usize;
         let text = source.get(offset..offset + token.value.len()).unwrap_or("");
-        let token = Raw {
+        raw.push(Raw {
             kind: token.kind,
             text,
             offset,
-        };
-        track_documents(&mut documents, source, &token)?;
-        raw.push(token);
+        });
     }
     Ok(raw)
-}
-
-fn track_documents(
-    documents: &mut Vec<Document>,
-    source: &str,
-    raw: &Raw<'_>,
-) -> Result<(), String> {
-    match raw.kind {
-        K::DocumentStart(_) => documents.push(Document::new(raw.offset + raw.text.len())),
-        K::DocumentEnd => {
-            if let Some(document) = documents.pop() {
-                document.check(source, raw.offset, raw.text)?;
-            }
-        }
-        kind => {
-            if let Some(document) = documents.last_mut() {
-                document.see(kind, raw.offset);
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Offsets where lines start; PHP ends a line at `\n`, `\r\n`, or a lone `\r`.

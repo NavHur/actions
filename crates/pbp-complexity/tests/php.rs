@@ -140,6 +140,22 @@ fn a_legacy_octal_break_level_fails_like_python_int() {
 }
 
 #[test]
+fn heredoc_lines_inside_an_interpolation_need_no_indentation() {
+    let source = "<?php
+function f($a) {
+    return <<<EOT
+        x {$a[
+0]}
+        EOT;
+}
+";
+    assert_eq!(
+        scores(&analyze("heredoc_interpolation", source)),
+        expected(&[("f", 2, Some(0), 1)])
+    );
+}
+
+#[test]
 fn a_close_tag_swallows_its_newline_without_shifting_lines() {
     let report = analyze(
         "close_tag",

@@ -31,11 +31,15 @@ mod recursion;
 mod syntax;
 pub mod tokens;
 
+use mago_allocator::LocalArena;
+
 use crate::scorer::Function;
 
 /// Score every function in a PHP file, or fail with its syntax error.
 pub fn analyze(source: &str) -> Result<Vec<Function>, String> {
-    syntax::check(source)?;
+    let arena = LocalArena::new();
+    let program = syntax::parse(&arena, source)?;
+    heredoc::check(source, program)?;
     let tokens = tokens::tokenize(source)?;
     parser::Parser::new(tokens).run()
 }
