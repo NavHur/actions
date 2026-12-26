@@ -154,6 +154,13 @@ class PushBase(unittest.TestCase):
         self.api.passing = [self.head] * 100 + [self.passed]
         self.assert_base(self.passed)
 
+    def test_a_passing_ancestor_past_githubs_search_cap_keeps_the_replaced_commit_and_warns(self):
+        self.api.passing = [self.head] * 1000 + [self.passed]
+        output = self.assert_base(self.failed)
+        self.assertIn("::warning title=push base::", output)
+        self.assertIn(f"replaced commit {self.failed}", output)
+        self.assertEqual(max(int(query["page"][0]) for _, query, _ in self.api.requests), 10)
+
     def test_an_at_sign_in_the_workflow_and_branch_names_is_kept(self):
         self.assert_base(
             self.passed,

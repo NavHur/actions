@@ -23,6 +23,8 @@ cancelled is checked again with the next one. In a private repository this
 needs `actions: read` in the job's `permissions`, next to `contents: read`.
 Without that permission, or with no usable passing ancestor, they warn and
 compare with the commit the push replaced, so earlier failures may be skipped.
+GitHub's filtered run search covers up to 1,000 successful push runs, so the
+same warning and fallback apply when no usable ancestor is within that cap.
 
 - `file-size`: fail when a change adds a file over 20,000 bytes (about 5,000
   tokens) or grows one already over. Check out with `fetch-depth: 0` first.

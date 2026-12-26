@@ -9,7 +9,6 @@ Only the commit goes to stdout; messages and annotations go to stderr.
 
 from __future__ import annotations
 
-import itertools
 import json
 import os
 import subprocess
@@ -22,6 +21,7 @@ from collections.abc import Iterator
 NO_COMMIT = "0" * 40
 API_TIMEOUT_SECONDS = 30
 RUNS_PER_PAGE = 100  # GitHub's maximum; the wanted run is nearly always among the first few
+MAX_SEARCH_RESULTS = 1000  # GitHub returns no more than this for a filtered run search
 
 
 class RunsUnreadable(Exception):
@@ -59,7 +59,7 @@ def passing_commits() -> Iterator[str]:
     repository = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}"
     url = f"{repository}/actions/workflows/{urllib.parse.quote(workflow)}/runs?{query}"
     # Page numbers, not the Link header, so the token only goes to GITHUB_API_URL.
-    for page in itertools.count(1):
+    for page in range(1, MAX_SEARCH_RESULTS // RUNS_PER_PAGE + 1):
         runs = fetch_runs(f"{url}&page={page}")
         yield from (run["head_sha"] for run in runs)
         if len(runs) < RUNS_PER_PAGE:
