@@ -18,9 +18,9 @@ from revision import run
 SCORE = re.compile(r"[Cc]omplexity (?:of |from )?(\d+)")
 MAXIMUM = re.compile(r"(?:Maximum allowed is|limit of|to the) (\d+)")
 NAME = re.compile(r"`([^`]*)`")
-# A blanket, `-next-line` or `-line` directive. It hides functions only where it opens a comment, and
-# rewriting it elsewhere would change code, such as the import path in a plugin oxlint loads.
-DISABLE_DIRECTIVE = re.compile(rb"((?://|/\*|<!--|-->)\s*(?:eslint|oxlint))-disable")
+# Disable directives in comment openers only: elsewhere a rewrite changes code, such as a plugin's import path.
+# A str pattern, as oxlint also skips Unicode spaces that a bytes `\s` does not match.
+DISABLE_DIRECTIVE = re.compile(r"((?://|/\*|<!--|-->)\s*(?:eslint|oxlint))-disable")
 
 
 def report_oxlint_failure(result: subprocess.CompletedProcess) -> NoReturn:
@@ -60,15 +60,20 @@ def without_disable_comments(files: list[Path]) -> Iterator[None]:
     originals: dict[Path, bytes] = {}
     for path in files:
         content = path.read_bytes()
-        if DISABLE_DIRECTIVE.search(content):
+        if DISABLE_DIRECTIVE.search(as_text(content)):
             originals[path] = content
     try:
         for path, content in originals.items():
-            replace_file(path, DISABLE_DIRECTIVE.sub(rb"\1_disable", content))  # the same length: no position moves
+            rewritten = DISABLE_DIRECTIVE.sub(r"\1_disable", as_text(content))  # the same length: no position moves
+            replace_file(path, rewritten.encode(errors="surrogateescape"))
         yield
     finally:
         for path, content in originals.items():
             replace_file(path, content)
+
+
+def as_text(content: bytes) -> str:
+    return content.decode(errors="surrogateescape")  # bytes that are not UTF-8 survive the round trip
 
 
 def replace_file(path: Path, content: bytes) -> None:

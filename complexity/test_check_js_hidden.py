@@ -37,6 +37,9 @@ class CheckHiddenJavaScript(JavaScriptCheckFixture):
             "tight.js": f"//eslint-disable-next-line complexity\n{CYCLOMATIC_21}",
             "wrapped.js": f"/*\n\toxlint-disable\n*/\n{CYCLOMATIC_21}",
             "html.cjs": f"<!-- eslint-disable\n{CYCLOMATIC_21}",
+            "close.cjs": f"--> eslint-disable\n{CYCLOMATIC_21}",
+            "nbsp-line.js": f"//\u00a0eslint-disable-next-line complexity\n{CYCLOMATIC_21}",
+            "nbsp-block.js": f"/*\u00a0eslint-disable */\n{CYCLOMATIC_21}",
         }
         for name, text in hidden.items():
             (self.repo / name).write_text(text)
@@ -49,6 +52,9 @@ class CheckHiddenJavaScript(JavaScriptCheckFixture):
             f"tight.js:2 {PASSES_LINT}",
             f"wrapped.js:4 {PASSES_LINT}",
             f"html.cjs:2 {PASSES_LINT}",
+            f"close.cjs:2 {PASSES_LINT}",
+            f"nbsp-line.js:2 {PASSES_LINT}",
+            f"nbsp-block.js:2 {PASSES_LINT}",
             "plain.js:1 flat: cyclomatic 21 > 16 [lint: error]",
         )
         for name, text in hidden.items():
