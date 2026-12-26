@@ -4,12 +4,12 @@
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::cst::{
     AnonymousClass, ArrowFunction, Assignment, AssignmentOperator, AttributeList, Binary,
-    BinaryOperator, Break, Class, ClassLikeMember, Closure, Conditional, Continue, DoWhile, Enum,
-    Expression, For, Foreach, Function as FunctionDeclaration, FunctionCall,
-    FunctionLikeParameterList, Goto, If, IfBody, IfColonDelimitedBody, IfStatementBody,
-    Instantiation, Interface, Literal, Match, MatchArm, Method, MethodBody, MethodCall, Namespace,
-    NullSafeMethodCall, Property, PropertyHookBody, PropertyHookList, Statement, StaticMethodCall,
-    Switch, SwitchCase, Trait, Try, While,
+    BinaryOperator, Break, Class, ClassLikeMember, ClassLikeMemberSelector, Closure, Conditional,
+    Continue, DoWhile, Enum, Expression, For, Foreach, Function as FunctionDeclaration,
+    FunctionCall, FunctionLikeParameterList, Goto, If, IfBody, IfColonDelimitedBody,
+    IfStatementBody, Instantiation, Interface, Literal, Match, MatchArm, Method, MethodBody,
+    MethodCall, Namespace, NullSafeMethodCall, Property, PropertyHookBody, PropertyHookList,
+    Statement, StaticMethodCall, Switch, SwitchCase, Trait, Try, While,
 };
 use mago_syntax::cst::{Program, Sequence};
 use mago_syntax::walker::{
@@ -30,6 +30,7 @@ pub(super) fn score(source: &str, program: &Program) -> Vec<Function> {
         frames: Vec::new(),
         namespace: String::new(),
         class: String::new(),
+        class_frames: 0,
     };
     walk.walk_program(program, &mut ());
     walk.scorer.functions
@@ -44,6 +45,8 @@ struct Walk {
     namespace: String,
     /// The class whose members are being walked.
     class: String,
+    /// How many of `frames` were open around that class: its `self` is none of those.
+    class_frames: usize,
 }
 
 /// The text of a name; the source is UTF-8, and mago splits it only at ASCII bytes.
@@ -109,23 +112,32 @@ impl Walk {
 
     // Declarations
 
-    /// Methods and property hooks. Constants, enum cases, and property defaults are not scored.
+    /// Methods, property hooks, and the values of constants and properties. Enum case values are not scored.
     fn members(&mut self, class: String, members: &Sequence<ClassLikeMember>) {
         let enclosing = std::mem::replace(&mut self.class, class);
+        let enclosing_frames = std::mem::replace(&mut self.class_frames, self.frames.len());
         for member in members {
             match member {
                 ClassLikeMember::Method(method) => self.method(method),
+                ClassLikeMember::Constant(constant) => {
+                    self.walk_class_like_constant(constant, &mut ());
+                }
+                ClassLikeMember::Property(Property::Plain(property)) => {
+                    self.walk_plain_property(property, &mut ());
+                }
                 ClassLikeMember::Property(Property::Hooked(property)) => {
+                    self.walk_property_item(&property.item, &mut ());
                     self.hooks(property.item.variable().name, &property.hook_list);
                 }
                 _ => {}
             }
         }
         self.class = enclosing;
+        self.class_frames = enclosing_frames;
     }
 
     fn method(&mut self, method: &Method) {
-        self.promoted_hooks(&method.parameter_list);
+        self.parameters(&method.parameter_list);
         let MethodBody::Concrete(body) = &method.body else {
             return;
         };
@@ -136,9 +148,13 @@ impl Walk {
         self.function(qualified, span, own, |walk| walk.walk_block(body, &mut ()));
     }
 
-    /// The hooks of a constructor's promoted parameters. Default values are not scored.
-    fn promoted_hooks(&mut self, parameters: &FunctionLikeParameterList) {
+    /// Default values, which score in the scope around the function, and the hooks of a constructor's
+    /// promoted parameters.
+    fn parameters(&mut self, parameters: &FunctionLikeParameterList) {
         for parameter in &parameters.parameters {
+            if let Some(default) = &parameter.default_value {
+                self.walk_expression(default.value, &mut ());
+            }
             if let Some(hooks) = &parameter.hooks {
                 self.hooks(parameter.variable.name, hooks);
             }
@@ -164,6 +180,7 @@ impl Walk {
 
     /// A closure, and the variable it can call itself through.
     fn closure(&mut self, closure: &Closure, variable: Option<String>) {
+        self.parameters(&closure.parameter_list);
         let span = closure.function.span.join(closure.body.span());
         let own = Own::Closure { variable };
         self.function("<closure>".to_owned(), span, own, |walk| {
@@ -267,6 +284,16 @@ impl Walk {
             self.scorer.recursive_call();
         }
     }
+
+    /// Whether `self` and `$this` here name the class of the innermost function.
+    fn own_self(&self) -> bool {
+        self.frames.len() > self.class_frames
+    }
+
+    fn method_call(&mut self, receiver: Receiver, selector: &ClassLikeMemberSelector) {
+        let own_self = self.own_self();
+        self.call(|own, namespace| own.called_as_method(receiver, selector, namespace, own_self));
+    }
 }
 
 impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Walk {
@@ -305,6 +332,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Walk {
     }
 
     fn walk_function(&mut self, node: &'ast FunctionDeclaration<'arena>, context: &mut ()) {
+        self.parameters(&node.parameter_list);
         let name = text(node.name.value);
         let own = Own::function(&self.namespace, &name);
         let span = node.function.span.join(node.body.span());
@@ -316,6 +344,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Walk {
     }
 
     fn walk_arrow_function(&mut self, node: &'ast ArrowFunction<'arena>, context: &mut ()) {
+        self.parameters(&node.parameter_list);
         let span = node.r#fn.span.join(node.expression.span());
         self.function("<arrow>".to_owned(), span, Own::Arrow, |walk| {
             walk.walk_expression(node.expression, context);
@@ -447,8 +476,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Walk {
     }
 
     fn walk_method_call(&mut self, node: &'ast MethodCall<'arena>, context: &mut ()) {
-        let receiver = Receiver::Object(node.object);
-        self.call(|own, namespace| own.called_as_method(receiver, &node.method, namespace));
+        self.method_call(Receiver::Object(node.object), &node.method);
         walk_method_call_mut(self, node, context);
     }
 
@@ -457,19 +485,18 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Walk {
         node: &'ast NullSafeMethodCall<'arena>,
         context: &mut (),
     ) {
-        let receiver = Receiver::Object(node.object);
-        self.call(|own, namespace| own.called_as_method(receiver, &node.method, namespace));
+        self.method_call(Receiver::Object(node.object), &node.method);
         walk_null_safe_method_call_mut(self, node, context);
     }
 
     fn walk_static_method_call(&mut self, node: &'ast StaticMethodCall<'arena>, context: &mut ()) {
-        let receiver = Receiver::Class(node.class);
-        self.call(|own, namespace| own.called_as_method(receiver, &node.method, namespace));
+        self.method_call(Receiver::Class(node.class), &node.method);
         walk_static_method_call_mut(self, node, context);
     }
 
     fn walk_instantiation(&mut self, node: &'ast Instantiation<'arena>, context: &mut ()) {
-        self.call(|own, namespace| own.instantiated_by(node.class, namespace));
+        let own_self = self.own_self();
+        self.call(|own, namespace| own.instantiated_by(node.class, namespace, own_self));
         walk_instantiation_mut(self, node, context);
     }
 }
