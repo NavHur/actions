@@ -96,11 +96,12 @@ def install(name: str, entry: dict, target: str, backup: Path, apply: bool) -> N
     link = BIN / name
     if link.is_symlink() and link.readlink() == binary and binary.exists():
         return
+    if apply:
+        fetch_binary(name, entry, target, binary)  # first, so a failed download leaves the old binary in place
     clear_link(link, backup, apply)
     say("binary", f"{name} {entry['tag']} ({target})")
     if not apply:
         return
-    fetch_binary(name, entry, target, binary)
     link.parent.mkdir(parents=True, exist_ok=True)
     link.symlink_to(binary)
 
