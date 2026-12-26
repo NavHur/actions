@@ -5,11 +5,43 @@ Run from the repository root: python3 -m unittest discover -s complexity -p "tes
 
 from __future__ import annotations
 
-from test_check_js import JavaScriptCheckFixture
-from test_check_js_gaps import CYCLOMATIC_21
+import json
+
+from test_check_js import JavaScriptCheckFixture, standalone_plugin
+from test_check_js_gaps import CYCLOMATIC_21, NESTED
+
+# Reports `REPORTED` of every function declaration or method, by the message sonarjs uses.
+REPORTING_PLUGIN = """\
+export default {
+  meta: { name: "local" },
+  rules: {
+    "cognitive-complexity": {
+      meta: { schema: false },
+      create: (context) => {
+        const report = (node) => context.report({
+          node, message: "Refactor this function to reduce its Cognitive Complexity from 9 to the 3 allowed.",
+        });
+        return { REPORTED };
+      },
+    },
+  },
+};
+"""
+MODIFIED_7 = {"complexity": ["error", {"max": 7, "variant": "modified"}]}
 
 
 class CheckConfiguredJavaScript(JavaScriptCheckFixture):
+    def configure(self, **config) -> None:
+        (self.repo / ".oxlintrc.json").write_text(json.dumps(config))
+
+    def configure_plugin(self, source: str | bytes, options: object = "error", **config) -> None:
+        plugin = self.repo / "plugin.mjs"
+        plugin.write_bytes(source if isinstance(source, bytes) else source.encode())
+        rules = {"local/cognitive-complexity": options}
+        self.configure(jsPlugins=[{"name": "local", "specifier": "./plugin.mjs"}], rules=rules, **config)
+        self.git("add", "plugin.mjs", ".oxlintrc.json")
+        self.git("commit", "-qm", "plugin")
+
     def assert_fails_with(self, *lines: str) -> str:
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -18,12 +50,85 @@ class CheckConfiguredJavaScript(JavaScriptCheckFixture):
             self.assertIn(line, result.stdout)
         return result.stdout
 
+    def test_a_complexity_rule_turned_off_or_loosened_still_scores(self):
+        (self.repo / "b.js").write_text(CYCLOMATIC_21)
+        off = {"complexity": "off"}
+        for config in (
+            {"rules": off},
+            {"rules": {"eslint/complexity": ["off", {"max": 1}]}},
+            {"overrides": [{"files": ["*.js"], "rules": off}]},
+            {"rules": {"complexity": ["error", {"max": 16, "variant": "modified"}]}},
+        ):
+            with self.subTest(config=config):
+                self.configure(**config)
+                self.assert_fails_with("b.js:1 flat: cyclomatic 21 > 16 [lint passes]")
+
+    def test_a_cognitive_rule_turned_off_or_replaced_still_scores(self):
+        (self.repo / "b.js").write_text(NESTED)
+        for options in ("off", "error"):
+            with self.subTest(options=options):
+                self.configure_plugin(REPORTING_PLUGIN.replace("REPORTED", ""), options)
+                self.assert_fails_with("b.js:1 deep: cognitive 15 > 8 [lint passes]")
+
+    def test_a_name_that_reads_like_a_score_does_not_replace_it(self):
+        for name in ("'complexity of 1'", "['complexity of `1` ` complexity of 2']", "['a\\ncomplexity of 1']"):
+            with self.subTest(name=name):
+                (self.repo / "b.js").write_text(
+                    f"export const o = {{\n{name}{NESTED.removeprefix('function deep')}}};\n"
+                )
+                self.assert_fails_with("cognitive 15 > 8", "cyclomatic 6")
+
     def test_only_a_node_modules_directory_is_left_out(self):
         for directory in ("my_node_modules", "node_modules"):
             (self.repo / directory).mkdir()
             (self.repo / directory / "b.js").write_text(CYCLOMATIC_21)
         output = self.assert_fails_with("my_node_modules/b.js:1 flat: cyclomatic 21 > 16")
         self.assertIn("in 1 changed source files", output)
+
+    def test_a_stricter_repository_limit_counts_where_it_applies(self):
+        self.configure(
+            rules={"complexity": ["error", {"max": 18}]}, overrides=[{"files": ["src/**"], "rules": MODIFIED_7}]
+        )
+        (self.repo / "src").mkdir()
+        body = "\n".join(["  if (a) return 1;"] * 9)
+        for name in ("b.js", "src/c.js"):
+            (self.repo / name).write_text(f"function f(a) {{\n{body}\n}}\n")
+        output = self.assert_fails_with("src/c.js:1 f: cognitive 9 > 8; cyclomatic 10 > 7 [lint: error]")
+        self.assertNotIn("b.js:1 f: cognitive 9 > 8; cyclomatic", output)
+
+    def test_a_stricter_limit_of_the_repositorys_own_plugin_counts(self):
+        self.configure_plugin(standalone_plugin(), ["error", {"max": 1}])
+        next_function = "function g(a) { if (a) return 1; }"
+        (self.repo / "b.js").write_text(f"function f(a) {{ if (a) {{ if (a.b) return 1; }} }} {next_function}\n")
+        output = self.assert_fails_with("b.js:1 f: cognitive 3 > 1 [lint: error]")
+        self.assertNotIn(" g: cognitive 1,", output.split("Result:")[1])
+
+    def test_a_rule_that_reports_only_a_name_or_an_arrow_flags_that_function(self):
+        (self.repo / "b.js").write_text(
+            "function outer(a) {\n  if (a) return 1;\n}\nclass C {\n  ['m'](b) {\n    if (b) return 1;\n  }\n}\n"
+            "const arrow = (c) =>\n  c ? 1 : 0;\nfunction next(d) { if (d) return 1; }\n"
+        )
+        cases = {
+            "FunctionDeclaration(node) { if (node.id.name === 'outer') report(node.id); }": 1,
+            "MethodDefinition(node) { report(node.key); }": 5,
+            "ArrowFunctionExpression(node) { report(context.sourceCode.getTokenBefore(node.body)); }": 9,
+            "FunctionDeclaration(node) { if (node.id.name === 'next') report(node.id); }": 11,
+        }
+        for reported, line in cases.items():
+            with self.subTest(reported=reported):
+                self.configure_plugin(REPORTING_PLUGIN.replace("REPORTED", reported))
+                output = self.assert_fails_with("own cognitive rule rejects it")
+                flagged = [row.split()[0] for row in output.splitlines() if row.endswith("rejects it [lint: error]")]
+                self.assertIn(f"b.js:{line}", flagged, output)
+                self.assertEqual(len(flagged), 2, output)  # its row in the list, and in the summary
+
+    def test_a_flagged_line_without_a_scored_function_leaves_the_file_unmeasured(self):
+        self.configure_plugin(REPORTING_PLUGIN.replace("REPORTED", "Program(node) { report(node.body[0]); }"))
+        (self.repo / "b.js").write_text("const limit = 1;\nfunction f(a) { if (a) return 1; }\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("INCOMPLETE: 1 changed file(s) not measured (b.js)", result.stdout)
+        self.assertIn("rule reported b.js:1, where no function was scored", result.stdout)
 
 
 if __name__ == "__main__":

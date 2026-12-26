@@ -283,7 +283,8 @@ class CheckJavaScriptSubmodules(JavaScriptSubmoduleFixture):
         self.replace_with_silent_plugin(checkout / "node_modules/runtime-rules/implementation.mjs")
         result = self.check("HEAD^", "HEAD")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("f: cognitive -, cyclomatic 3", result.stdout)
+        self.assertIn("f: cognitive 3", result.stdout)
+        self.assertNotIn("INCOMPLETE", result.stdout)
 
     def test_committed_plugin_imports_unchanged_files_from_the_superproject(self):
         checkout = self.add_rules_submodule()

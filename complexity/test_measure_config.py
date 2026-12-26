@@ -46,60 +46,51 @@ class MeasureConfig(unittest.TestCase):
         self.assertEqual(measure_js.looser_than_limits("complexity", ["error", {"max": 19}], limits), "max 19 > 18")
         self.assertIsNone(measure_js.looser_than_limits("complexity", ["error", {"max": 18}], limits))
 
-    def test_a_positional_sonarjs_threshold_stays_positional(self):
-        config = {
-            "overrides": [{"files": ["src/**"], "rules": {"sonarjs/cognitive-complexity": ["error", 15]}}],
-            "jsPlugins": ["eslint-plugin-sonarjs"],
-        }
-        measured, enforced, _, notes = measure_js.measure_config(config, {"cognitive": 6, "cyclomatic": 18})
-        assert enforced is not None
+    def test_a_positional_threshold_above_the_limit_is_noted(self):
+        rules = {"sonarjs/cognitive-complexity": ["error", 15]}
+        config = {"overrides": [{"files": ["src/**"], "rules": rules}], "jsPlugins": ["eslint-plugin-sonarjs"]}
+        own, notes = measure_js.repository_rules(config, {"cognitive": 6, "cyclomatic": 18})
+        assert own is not None
+        self.assertEqual(own["overrides"], [{"files": ["src/**"], "rules": rules}])
+        self.assertEqual(own["jsPlugins"], ["eslint-plugin-sonarjs"])
         self.assertEqual(
-            measured["overrides"][0]["rules"],
-            {"sonarjs/cognitive-complexity": ["warn", 0]},
-        )
-        self.assertEqual(measured["rules"]["sonarjs/cognitive-complexity"], ["warn", 0])
-        self.assertEqual(measured["jsPlugins"], ["eslint-plugin-sonarjs"])
-        self.assertEqual(enforced["overrides"][0]["rules"], {"sonarjs/cognitive-complexity": ["error", 15]})
-        self.assertIn(
-            "override ['src/**'] `sonarjs/cognitive-complexity` max 15 > 6; "
-            "lint does not enforce Pedro's limit for those files",
             notes,
+            [
+                "override ['src/**'] `sonarjs/cognitive-complexity` max 15 > 6; "
+                "lint does not enforce Pedro's limit for those files"
+            ],
         )
 
-    def test_overrides_and_repo_plugins_survive_the_measuring_pass(self):
+    def test_only_complexity_rules_and_their_plugins_are_taken_from_the_config(self):
         config = {
             "extends": ["./base.json"],
             "ignorePatterns": ["ignored/**"],
-            "rules": {"local/cognitive-complexity": ["error", {"max": 6}]},
-            "overrides": [{"files": ["*.js"], "rules": {"complexity": ["warn", {"max": 20}]}}],
+            "rules": {"local/cognitive-complexity": ["error", {"max": 6}], "no-console": "error"},
+            "overrides": [{"files": ["*.js"], "rules": {"complexity": ["warn", {"max": 20}], "eqeqeq": "error"}}],
             "jsPlugins": [
                 {"name": "unrelated", "specifier": "./unused.mjs"},
                 {"name": "local", "specifier": "./plugin/index.mjs"},
                 "installed-plugin",
             ],
         }
-        measured, enforced, paths, notes = measure_js.measure_config(config, {"cognitive": 6, "cyclomatic": 18})
-        assert enforced is not None
-        self.assertEqual(
-            measured["rules"],
-            {
-                "local/cognitive-complexity": ["warn", {"max": 0}],
-                "complexity": ["warn", {"max": 0, "variant": "classic"}],
-            },
-        )
-        self.assertEqual(measured["overrides"][0]["rules"], {"complexity": ["warn", {"max": 0}]})
-        self.assertEqual(enforced["rules"], config["rules"])
-        self.assertEqual(enforced["jsPlugins"], config["jsPlugins"][1:])
-        self.assertEqual(paths, ["./plugin/index.mjs", "installed-plugin"])
+        own, notes = measure_js.repository_rules(config, {"cognitive": 6, "cyclomatic": 18})
+        assert own is not None
+        self.assertEqual(own["rules"], {"local/cognitive-complexity": ["error", {"max": 6}]})
+        self.assertEqual(own["overrides"], [{"files": ["*.js"], "rules": {"complexity": ["warn", {"max": 20}]}}])
+        self.assertEqual(own["jsPlugins"], config["jsPlugins"][1:])
+        self.assertEqual(own["ignorePatterns"], ["ignored/**"])
         self.assertEqual(
             notes,
             [
                 "override ['*.js'] `complexity` level 'warn', max 20 > 18; "
                 "lint does not enforce Pedro's limit for those files",
-                "config has no top-level cyclomatic `complexity` rule; measured with oxlint classic `complexity`",
-                "config uses `extends`; complexity rules defined in extended files were not copied",
+                "config uses `extends`; stricter complexity limits in extended files are not applied",
             ],
         )
+
+    def test_a_config_without_complexity_rules_has_nothing_to_check(self):
+        config = {"rules": {"eqeqeq": "error"}, "jsPlugins": ["installed-plugin"]}
+        self.assertEqual(measure_js.repository_rules(config, {"cognitive": 6, "cyclomatic": 18}), (None, []))
 
     def test_collect_merges_metrics_at_the_same_span(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,21 +111,10 @@ class MeasureConfig(unittest.TestCase):
                 },
                 {**common, "code": "other", "message": "unrelated"},
             ]
-            [function] = js_diagnostics.collect(diagnostics, tree, ["a.js"]).values()
+            [function] = js_diagnostics.collect(diagnostics, tree, ["a.js"])
             self.assertEqual((function.path, function.name, function.line, function.end_line), ("a.js", "f", 1, 3))
             self.assertEqual((function.cognitive, function.cyclomatic), (3, 4))
-            self.assertEqual(function.lint, {"cognitive": ("warning", 0), "cyclomatic": ("warning", 2)})
-
-    def test_a_repository_lint_score_outside_the_tree_leaves_the_scored_file_unmeasured(self):
-        span = {"offset": 0, "length": 0, "line": 1}
-        score = {"message": "complexity of 1", "labels": [{"span": span}], "filename": "/outside/x.js"}
-        found = {("a.js", 0, 0): js_diagnostics.Function("a.js", "f", 1, 1)}
-        report = js_diagnostics.Report([score], 1)
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(js_diagnostics, "run_oxlint", return_value=report):
-            tree = Path(tmp)
-            [outcome] = js_diagnostics.tag_with_oxlint(found, {}, tree / "oxlint", tree / "config", tree, "label")
-        self.assertEqual(outcome.path, "a.js")
-        self.assertIn("outside/x.js, not given to it", outcome.reason)
+            self.assertIsNone(function.lint)
 
 
 class MissingOxlint(unittest.TestCase):
@@ -190,7 +170,7 @@ class MissingOxlint(unittest.TestCase):
 
 
 class FindOxlint(unittest.TestCase):
-    """The repository's own oxlint wins, searched from the config's directory up to the repository root."""
+    """The oxlint that runs the repository's own rules, searched from the config's directory up to the repository root."""
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -199,10 +179,6 @@ class FindOxlint(unittest.TestCase):
         self.root = self.outside / "repo"
         self.config_dir = self.root / "packages" / "app"
         self.config_dir.mkdir(parents=True)
-        self.skill = self.outside / "skill"
-        patcher = mock.patch.object(measure_js, "SKILL_DIR", self.skill)
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def install(self, directory: Path) -> Path:
         binary = directory / "node_modules/.bin/oxlint"
@@ -212,35 +188,35 @@ class FindOxlint(unittest.TestCase):
 
     def test_the_config_directory_wins_over_everything_above_it(self):
         self.install(self.root)
-        self.install(self.skill)
         nearest = self.install(self.config_dir)
-        self.assertEqual(measure_js.find_oxlint(self.root, self.config_dir), nearest)
+        self.assertEqual(measure_js.repository_oxlint(self.root, self.config_dir), nearest)
 
     def test_an_ancestor_serves_a_config_directory_without_one(self):
-        self.install(self.skill)
         self.install(self.root)
         middle = self.install(self.config_dir.parent)
-        self.assertEqual(measure_js.find_oxlint(self.root, self.config_dir), middle)
+        self.assertEqual(measure_js.repository_oxlint(self.root, self.config_dir), middle)
 
     def test_the_repository_root_is_searched(self):
-        self.install(self.skill)
         at_root = self.install(self.root)
-        self.assertEqual(measure_js.find_oxlint(self.root, self.config_dir), at_root)
+        self.assertEqual(measure_js.repository_oxlint(self.root, self.config_dir), at_root)
 
     def test_the_search_stops_at_the_repository_root(self):
         self.install(self.outside)
-        self.assertIsNone(measure_js.find_oxlint(self.root, self.config_dir))
-        own = self.install(self.skill)
-        self.assertEqual(measure_js.find_oxlint(self.root, self.config_dir), own)
-
-    def test_the_skills_own_oxlint_serves_a_repository_without_one(self):
-        self.assertIsNone(measure_js.find_oxlint(self.root, self.config_dir))
-        own = self.install(self.skill)
-        self.assertEqual(measure_js.find_oxlint(self.root, self.config_dir), own)
+        self.assertIsNone(measure_js.repository_oxlint(self.root, self.config_dir))
 
     def test_a_config_at_the_root_searches_the_root_only(self):
         self.install(self.outside)
-        self.assertIsNone(measure_js.find_oxlint(self.root, self.root))
+        self.assertIsNone(measure_js.repository_oxlint(self.root, self.root))
+
+    def test_the_skills_own_oxlint_scores_before_the_repositorys(self):
+        skill = self.outside / "skill"
+        plugin = self.outside / "pbp.mjs"
+        plugin.touch()
+        in_repository = self.install(self.root)
+        with mock.patch.multiple(measure_js, SKILL_DIR=skill, PLUGIN=plugin):
+            self.assertEqual(measure_js.scoring_oxlint(self.root, "packages/app"), in_repository)
+            own = self.install(skill)
+            self.assertEqual(measure_js.scoring_oxlint(self.root, "packages/app"), own)
 
 
 class LinkNodeModules(unittest.TestCase):

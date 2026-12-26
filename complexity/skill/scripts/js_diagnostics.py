@@ -6,21 +6,22 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple, NoReturn
 
 from js_plugin_paths import GroupUnmeasurable, PluginPathError, plain_report
-from measured_function import FileOutcome, Function, Outcome, unmeasured_outcomes
+from measured_function import FileOutcome, Function, Outcome
 from revision import run
 
 SCORE = re.compile(r"[Cc]omplexity (?:of |from )?(\d+)")
 MAXIMUM = re.compile(r"(?:Maximum allowed is|limit of|to the) (\d+)")
-NAME = re.compile(r"`([^`]*)`")
+# To the last backtick: a computed method's name can hold backticks, and text that reads like a score.
+NAME = re.compile(r"`(.*)`", re.DOTALL)
 # Disable directives in comment openers only: elsewhere a rewrite changes code, such as a plugin's import path.
 # A str pattern, as oxlint also skips Unicode spaces that a bytes `\s` does not match.
 DISABLE_DIRECTIVE = re.compile(r"((?://|/\*|<!--|-->)\s*(?:eslint|oxlint))-disable")
+METHOD_NAME_END = re.compile(rb"[ \t\]]*")
 
 
 def report_oxlint_failure(result: subprocess.CompletedProcess) -> NoReturn:
@@ -54,22 +55,13 @@ def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> Report:
     return report
 
 
-@contextmanager
-def without_disable_comments(files: list[Path]) -> Iterator[None]:
-    """Make oxlint report the functions that disable comments hide. `files` are the scratch copies, restored after."""
-    originals: dict[Path, bytes] = {}
+def expose_disabled_code(files: list[Path]) -> None:
+    """Break the disable comments in `files`, scratch copies, so oxlint reports the functions they hide."""
     for path in files:
-        content = path.read_bytes()
-        if DISABLE_DIRECTIVE.search(as_text(content)):
-            originals[path] = content
-    try:
-        for path, content in originals.items():
-            rewritten = DISABLE_DIRECTIVE.sub(r"\1_disable", as_text(content))  # the same length: no position moves
+        text = as_text(path.read_bytes())
+        if DISABLE_DIRECTIVE.search(text):
+            rewritten = DISABLE_DIRECTIVE.sub(r"\1_disable", text)  # the same length: no position moves
             replace_file(path, rewritten.encode(errors="surrogateescape"))
-        yield
-    finally:
-        for path, content in originals.items():
-            replace_file(path, content)
 
 
 def as_text(content: bytes) -> str:
@@ -97,44 +89,63 @@ def ignored_files(oxlint: Path, config: Path, files: list[Path], files_read: int
             + ignored_files(oxlint, config, second, files_read - first_read))
 
 
-def collect(diagnostics: list[dict], tree: Path, files: Iterable[str]) -> dict[tuple[str, int, int], Function]:
-    """The scored functions. Each score must name one of `files`, those oxlint was given."""
+class Finding(NamedTuple):
+    """What one complexity diagnostic says about the code at `offset`."""
+    path: str
+    metric: str
+    offset: int
+    length: int
+    line: int
+    name: str
+    text: str  # the message without the name, which the measured code chooses
+    severity: str
+
+    @property
+    def end(self) -> int:
+        return self.offset + self.length
+
+    @property
+    def maximum(self) -> int | None:
+        stated = MAXIMUM.search(self.text)
+        return int(stated.group(1)) if stated else None
+
+
+def findings(diagnostics: list[dict], tree: Path, files: Iterable[str]) -> list[Finding]:
+    """The complexity diagnostics, in source order: oxlint lints files on parallel threads.
+
+    Each must name one of `files`, those oxlint was given.
+    """
     given = set(files)
-    functions: dict[tuple[str, int, int], Function] = {}
-    for diagnostic in diagnostics:
-        parsed = scored_span(diagnostic, tree, given)
-        if parsed is None:
-            continue
-        path, span, score, name = parsed
-        key = (path, span["offset"], span["length"])
-        if key not in functions:
-            body = (tree / path).read_bytes()[span["offset"]: span["offset"] + span["length"]]
-            functions[key] = Function(path, name, span["line"],
-                                      span["line"] + body.count(b"\n"))
-        apply_diagnostic(functions[key], diagnostic, score)
-    return functions
+    return sorted(read_finding(diagnostic, metric, tree, given) for diagnostic in diagnostics
+                  if (metric := diagnostic_metric(diagnostic.get("code", ""))))
 
 
-def scored_span(diagnostic: dict, tree: Path, given: set[str]) -> tuple[str, dict, re.Match[str], str] | None:
-    message = diagnostic.get("message", "")
-    score, name, labels = SCORE.search(message), NAME.search(message), diagnostic.get("labels") or []
-    if not score or not labels:
-        return None
+def read_finding(diagnostic: dict, metric: str, tree: Path, given: set[str]) -> Finding:
     path = tree_path(diagnostic.get("filename", ""), tree)
     if path not in given:
         raise GroupUnmeasurable(f"oxlint reported a score in {path}, not given to it")
-    return path, labels[0]["span"], score, name.group(1) if name else "<anonymous>"
+    message, labels = diagnostic["message"], diagnostic.get("labels")
+    if not labels:
+        raise GroupUnmeasurable(f"oxlint gave no position in {path} for: {message}")
+    span, name = labels[0]["span"], NAME.search(message)
+    return Finding(path, metric, span["offset"], span["length"], span["line"], name.group(1) if name else "<anonymous>",
+                   NAME.sub("", message), diagnostic.get("severity", ""))
 
 
-def apply_diagnostic(function: Function, diagnostic: dict, score: re.Match[str]) -> None:
-    code = diagnostic.get("code", "")
-    metric = diagnostic_metric(code)
-    if metric is None:
-        return
-    setattr(function, metric, int(score.group(1)))
-    maximum = MAXIMUM.search(diagnostic.get("message", ""))
-    function.lint = {**(function.lint or {}),
-                     metric: (diagnostic.get("severity", ""), int(maximum.group(1)) if maximum else None)}
+def collect(diagnostics: list[dict], tree: Path, files: Iterable[str]) -> list[Function]:
+    """The scored functions, in source order."""
+    functions: dict[tuple[str, int, int], Function] = {}
+    for finding in findings(diagnostics, tree, files):
+        score = SCORE.search(finding.text)
+        if score is None:
+            raise GroupUnmeasurable(f"no {finding.metric} score in oxlint's report on {finding.path}: {finding.text}")
+        key = (finding.path, finding.offset, finding.length)
+        if key not in functions:
+            body = (tree / finding.path).read_bytes()[finding.offset:finding.end]
+            functions[key] = Function(finding.path, finding.name, finding.line, finding.line + body.count(b"\n"),
+                                      offset=finding.offset, end_offset=finding.end)
+        setattr(functions[key], finding.metric, int(score.group(1)))
+    return list(functions.values())
 
 
 def diagnostic_metric(code: str) -> str | None:
@@ -182,35 +193,48 @@ def tree_path(name: str, tree: Path) -> str:
     return os.path.relpath(tree / name, real if name.startswith(str(real)) else tree)
 
 
-def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict | None, oxlint: Path,
-                    temp_config: Path, tree: Path, label: str) -> list[FileOutcome]:
-    """Tag each function with the repository's own verdict; return the outcomes of files it could not be asked about.
+def tag_with_oxlint(functions: list[Function], oxlint: Path, config: Path, tree: Path) -> dict[str, list[str]]:
+    """Tag each function with the repository's own verdict; return the messages of the files its lint failed on.
 
-    Their functions keep the scores they have, but a stricter repository limit on them is unknown. A file the
-    repository ignores has no such limit: its functions stay untagged, and its scores stand.
+    Those files' functions stay untagged: they keep their scores, but a stricter repository limit on them is unknown.
+    A file the repository ignores has no such limit, so its functions stay untagged too.
     """
-    for function in found.values():
-        function.lint = None
-    scored = sorted({f.path for f in found.values()})
-    if enforced is None or not scored:
-        return []
-    temp_config.write_text(json.dumps(enforced, indent=2))
-    try:
-        paths = [tree / p for p in scored]
-        report = run_oxlint(oxlint, temp_config, paths)
-        failed = failures(report.diagnostics, tree, scored)
-        real = collect(report.diagnostics, tree, scored)
-        ignored = {str(p.relative_to(tree)) for p in ignored_files(oxlint, temp_config, paths, report.files_read)}
-    except GroupUnmeasurable as error:
-        return unmeasured_outcomes(scored, f"{label}: the repository's own lint failed after scoring: {error}")
-    apply_verdicts(found, real, failed.keys() | ignored)
-    return [FileOutcome(path, Outcome.UNMEASURED,
-                        f"{label}: the repository's own lint failed on {path} after scoring: {'; '.join(messages)}")
-            for path, messages in failed.items()]
+    scored = sorted({function.path for function in functions})
+    paths = [tree / path for path in scored]
+    report = run_oxlint(oxlint, config, paths)
+    failed = failures(report.diagnostics, tree, scored)
+    ignored = {str(path.relative_to(tree)) for path in ignored_files(oxlint, config, paths, report.files_read)}
+    verdicts = [(judged_function(finding, functions, tree), finding)
+                for finding in findings(report.diagnostics, tree, scored)]
+    apply_verdicts([f for f in functions if f.path not in failed and f.path not in ignored], verdicts)
+    return failed
 
 
-def apply_verdicts(found: dict[tuple[str, int, int], Function], real: dict, unchecked: set[str]) -> None:
-    """A file in `unchecked` stays untagged; elsewhere a function lint did not report passes it."""
-    for key, function in found.items():
-        if function.path not in unchecked:
-            function.lint = real[key].lint if key in real else {}
+def apply_verdicts(checked: list[Function], verdicts: list[tuple[Function, Finding]]) -> None:
+    """Tag the `checked` functions: one that lint did not report passes it."""
+    for function in checked:
+        function.lint = {}
+    for function, finding in verdicts:
+        if function.lint is not None:
+            function.lint[finding.metric] = (finding.severity, finding.maximum)
+
+
+def judged_function(finding: Finding, functions: list[Function], tree: Path) -> Function:
+    """The function a repository rule reported. The rule may report only its name or arrow, as sonarjs does."""
+    scored = [f for f in functions if f.path == finding.path and f.score(finding.metric) is not None]
+    exact = [f for f in scored if (f.offset, f.end_offset) == (finding.offset, finding.end)]
+    candidates = exact or named_method(finding, scored, tree) or functions_around(finding, scored)
+    if not candidates:
+        raise GroupUnmeasurable(f"its {finding.metric} rule reported {finding.path}:{finding.line}, "
+                                "where no function was scored")
+    return min(candidates, key=lambda f: f.end_offset - f.offset)
+
+
+def functions_around(finding: Finding, scored: list[Function]) -> list[Function]:
+    return [f for f in scored if f.offset <= finding.offset and finding.end <= f.end_offset]
+
+
+def named_method(finding: Finding, scored: list[Function], tree: Path) -> list[Function]:
+    """The method whose name was reported. Its own span starts after the name, at the parameters."""
+    after_name = METHOD_NAME_END.match((tree / finding.path).read_bytes(), finding.end)
+    return [f for f in scored if after_name and f.offset == after_name.end()]
