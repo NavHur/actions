@@ -2,76 +2,68 @@
 //! indented at least as far as the closing marker, with tabs or spaces but not both. Blank lines and lines
 //! that start inside an `{$...}` interpolation are exempt.
 
-use mago_syntax::token::TokenKind as K;
+use mago_span::HasSpan;
+use mago_syntax::cst::Program;
+use mago_syntax::cst::cst::{DocumentString, StringPart};
+use mago_syntax::walker::Walker;
 
-/// One document being lexed: where its body starts and which byte ranges are interpolated code.
-pub struct Document {
-    body_start: usize,
-    open: Vec<usize>,
-    code: Vec<(usize, usize)>,
+use super::lines::{self, line_of};
+
+/// Fail with the first document in `program`, the tree of `source`, whose body PHP refuses.
+pub fn check(source: &str, program: &Program) -> Result<(), String> {
+    let mut checked = Ok(());
+    Documents { source }.walk_program(program, &mut checked);
+    checked
 }
 
-impl Document {
-    pub fn new(body_start: usize) -> Self {
-        Document {
-            body_start,
-            open: Vec::new(),
-            code: Vec::new(),
-        }
-    }
+struct Documents<'s> {
+    source: &'s str,
+}
 
-    /// Track a token inside the document's body, so interpolated lines are exempt.
-    pub fn see(&mut self, kind: K, offset: usize) {
-        match kind {
-            K::LeftBrace | K::DollarLeftBrace => self.open.push(offset),
-            K::RightBrace => {
-                if let Some(start) = self.open.pop()
-                    && self.open.is_empty()
-                {
-                    self.code.push((start, offset));
-                }
-            }
-            _ => {}
+impl<'ast, 'arena> Walker<'ast, 'arena, Result<(), String>> for Documents<'_> {
+    /// On the way out, since PHP finishes lexing a document inside another's interpolation first.
+    fn walk_out_document_string(
+        &self,
+        document: &'ast DocumentString<'arena>,
+        checked: &mut Result<(), String>,
+    ) {
+        if checked.is_ok() {
+            *checked = check_document(self.source, document);
         }
-    }
-
-    /// Check the body against the closing marker `end`, which starts at `end_offset`.
-    pub fn check(&self, source: &str, end_offset: usize, end: &str) -> Result<(), String> {
-        let indentation = &end[..end.len() - end.trim_start_matches([' ', '\t']).len()];
-        let Some(unit) = indentation.chars().next() else {
-            return Ok(());
-        };
-        if indentation.chars().any(|c| c != unit) {
-            return Err(mixed(source, end_offset));
-        }
-        let body = &source[self.body_start..end_offset];
-        for start in line_starts(body).map(|start| self.body_start + start) {
-            if !self.interpolated(start) {
-                check_line(source, start, unit, indentation.len())?;
-            }
-        }
-        Ok(())
-    }
-
-    fn interpolated(&self, offset: usize) -> bool {
-        self.code
-            .iter()
-            .any(|&(open, close)| open < offset && offset <= close)
     }
 }
 
-/// Offsets within `body` where its lines start; the text after the last newline is the marker's line.
-fn line_starts(body: &str) -> impl Iterator<Item = usize> + '_ {
-    let bytes = body.as_bytes();
-    let after_newlines = (0..bytes.len()).filter_map(move |index| {
-        let ends_line = bytes[index] == b'\n'
-            || (bytes[index] == b'\r' && bytes.get(index + 1) != Some(&b'\n'));
-        (ends_line && index + 1 < bytes.len()).then_some(index + 1)
-    });
-    (!body.is_empty())
-        .then_some(0)
-        .into_iter()
-        .chain(after_newlines)
+/// Check a document's body against the indentation of its closing marker.
+fn check_document(source: &str, document: &DocumentString) -> Result<(), String> {
+    let body_start = document.open.end.offset as usize;
+    let end_offset = document.close.start.offset as usize;
+    let end = &source[end_offset..document.close.end.offset as usize];
+    let indentation = &end[..end.len() - end.trim_start_matches([' ', '\t']).len()];
+    let Some(unit) = indentation.chars().next() else {
+        return Ok(());
+    };
+    if indentation.chars().any(|c| c != unit) {
+        return Err(mixed(source, end_offset));
+    }
+    let body = &source[body_start..end_offset];
+    // The start past the body's final line break is the marker's line.
+    let body_lines = lines::starts(body).filter(|&start| start < body.len());
+    for start in body_lines.map(|start| body_start + start) {
+        if !interpolated(document, start) {
+            check_line(source, start, unit, indentation.len())?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `offset` is inside an interpolation rather than at its start.
+fn interpolated(document: &DocumentString, offset: usize) -> bool {
+    document
+        .parts
+        .iter()
+        .filter(|part| !matches!(part, StringPart::Literal(_)))
+        .map(HasSpan::span)
+        .any(|span| (span.start.offset as usize) < offset && offset < span.end.offset as usize)
 }
 
 fn check_line(source: &str, start: usize, unit: char, width: usize) -> Result<(), String> {
@@ -100,11 +92,4 @@ fn check_line(source: &str, start: usize, unit: char, width: usize) -> Result<()
 fn mixed(source: &str, offset: usize) -> String {
     let line = line_of(source, offset);
     format!("ParseError: Invalid indentation - tabs and spaces cannot be mixed on line {line}")
-}
-
-fn line_of(source: &str, offset: usize) -> usize {
-    1 + source.as_bytes()[..offset]
-        .iter()
-        .filter(|&&byte| byte == b'\n')
-        .count()
 }

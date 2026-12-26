@@ -1,6 +1,10 @@
 //! PHP folds ASCII case for functions, methods and classes. Receiver and capture variables are case-sensitive.
 
-use super::parser::Parser;
+use mago_syntax::cst::cst::{
+    Assignment, ClassLikeMemberSelector, Closure, DirectVariable, Expression, Identifier, Variable,
+};
+
+use super::walk::{text, ungrouped};
 
 /// The function a frame scores, as calls can reach it.
 pub(super) enum Own {
@@ -8,8 +12,9 @@ pub(super) enum Own {
     Function {
         qualified: String,
     },
-    Method(Method),
-    /// A closure assigned to `$variable` that captures it by reference: `$f = function () use (&$f)`.
+    Method(OwnMethod),
+    /// Any closure. `variable` is set only when it captures the variable it is assigned to by reference:
+    /// `$f = function () use (&$f)`.
     Closure {
         variable: Option<String>,
     },
@@ -19,17 +24,19 @@ pub(super) enum Own {
 
 /// A method: `$this->name()`, `self::`, `static::`, or `Class::name()`; a constructor also through
 /// `new Class` or `new self`.
-pub(super) struct Method {
+pub(super) struct OwnMethod {
     name: String,
     class: String,
-    constructor: bool,
 }
 
-const MEMBER_ACCESS: &[&str] = &[
-    "T_OBJECT_OPERATOR",
-    "T_NULLSAFE_OBJECT_OPERATOR",
-    "T_DOUBLE_COLON",
-];
+/// What a method is called on.
+#[derive(Clone, Copy)]
+pub(super) enum Receiver<'ast, 'arena> {
+    /// `$object->method()`
+    Object(&'ast Expression<'arena>),
+    /// `Class::method()`
+    Class(&'ast Expression<'arena>),
+}
 
 impl Own {
     pub(super) fn function(namespace: &str, name: &str) -> Own {
@@ -39,12 +46,77 @@ impl Own {
     }
 
     pub(super) fn method(namespace: &str, class: &str, name: &str) -> Own {
-        Own::Method(Method {
+        Own::Method(OwnMethod {
             name: name.to_ascii_lowercase(),
             class: qualify(namespace, class),
-            constructor: name.eq_ignore_ascii_case("__construct"),
         })
     }
+
+    /// Whether `function(...)` calls this function by its name, or this closure by its variable.
+    pub(super) fn called_as_function(&self, function: &Expression, namespace: &str) -> bool {
+        match (self, function) {
+            (Own::Function { qualified }, Expression::Identifier(name)) => {
+                symbol_name(name, namespace).as_ref() == Some(qualified)
+            }
+            (
+                Own::Closure {
+                    variable: Some(own),
+                },
+                called,
+            ) => is_variable(called, own.as_bytes()),
+            _ => false,
+        }
+    }
+
+    /// Whether `receiver` and `selector` call this method.
+    pub(super) fn called_as_method(
+        &self,
+        receiver: Receiver,
+        selector: &ClassLikeMemberSelector,
+        namespace: &str,
+    ) -> bool {
+        let (Own::Method(own), ClassLikeMemberSelector::Identifier(called)) = (self, selector)
+        else {
+            return false;
+        };
+        let owner = match receiver {
+            Receiver::Object(object) => is_variable(object, b"$this"),
+            Receiver::Class(Expression::Self_(_) | Expression::Static(_)) => true,
+            Receiver::Class(class) => own.belongs_to(class, namespace),
+        };
+        owner && called.value.eq_ignore_ascii_case(own.name.as_bytes())
+    }
+
+    /// Whether `new class` runs this constructor. `new static` may build a subclass, so it does not count.
+    pub(super) fn instantiated_by(&self, class: &Expression, namespace: &str) -> bool {
+        match self {
+            Own::Method(own) if own.name == "__construct" => {
+                matches!(class, Expression::Self_(_)) || own.belongs_to(class, namespace)
+            }
+            _ => false,
+        }
+    }
+}
+
+impl OwnMethod {
+    /// Whether `class` names the class that declares this method.
+    fn belongs_to(&self, class: &Expression, namespace: &str) -> bool {
+        match class {
+            Expression::Identifier(name) => {
+                symbol_name(name, namespace).as_ref() == Some(&self.class)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Whether `expression` is the variable `name`, in any grouping parentheses. A class name is not
+/// ungrouped like this: PHP reads `(Tree)` as a constant.
+fn is_variable(expression: &Expression, name: &[u8]) -> bool {
+    matches!(
+        ungrouped(expression),
+        Expression::Variable(Variable::Direct(variable)) if variable.name == name
+    )
 }
 
 fn qualify(namespace: &str, name: &str) -> String {
@@ -56,163 +128,38 @@ fn qualify(namespace: &str, name: &str) -> String {
     qualified.to_ascii_lowercase()
 }
 
-impl Parser<'_> {
-    /// Whether the named call at the cursor (`name(`, `$this->name(`, `Owner::name(`, `new Name(`) calls
-    /// the innermost function.
-    pub(super) fn calls_itself(&self) -> bool {
-        let called = self.text(0).to_ascii_lowercase();
-        match self.frames.last() {
-            Some(Own::Function { qualified }) => self.function_calls_itself(qualified),
-            Some(Own::Method(method)) => self.method_calls_itself(method, &called),
-            _ => false,
-        }
+/// The symbol a name resolves to. ceiling: a qualified name (`Sub\name`) goes through the
+/// file's `use` imports, which are not tracked, so it never matches.
+fn symbol_name(name: &Identifier, namespace: &str) -> Option<String> {
+    let called = text(name.value()).to_ascii_lowercase();
+    match name {
+        Identifier::Local(_) => Some(qualify(namespace, &called)),
+        Identifier::FullyQualified(_) => Some(called.trim_start_matches('\\').to_owned()),
+        Identifier::Qualified(_) => called
+            .strip_prefix("namespace\\")
+            .map(|name| qualify(namespace, name)),
     }
+}
 
-    fn function_calls_itself(&self, qualified: &str) -> bool {
-        let before = self.before();
-        let plain_call =
-            !MEMBER_ACCESS.contains(&before) && !matches!(before, "T_FUNCTION" | "T_FN" | "T_NEW");
-        plain_call && self.symbol_name(self.i).as_deref() == Some(qualified)
-    }
+/// The closure in `$f = function () use (&$f) { ... }`, and the variable it can call itself through.
+pub(super) fn self_capture<'ast, 'arena>(
+    assignment: &'ast Assignment<'arena>,
+) -> Option<(&'ast Closure<'arena>, String)> {
+    let Expression::Variable(Variable::Direct(variable)) = assignment.lhs else {
+        return None;
+    };
+    let Expression::Closure(closure) = ungrouped(assignment.rhs) else {
+        return None;
+    };
+    let captured = assignment.operator.is_assign() && captures_by_reference(closure, variable);
+    captured.then(|| (closure, text(variable.name)))
+}
 
-    fn method_calls_itself(&self, method: &Method, called: &str) -> bool {
-        match self.before() {
-            "T_NEW" => {
-                method.constructor
-                    && self.kind(1) != "T_DOUBLE_COLON"
-                    && (called == "self" || self.names_class(self.i, method))
-            }
-            "T_OBJECT_OPERATOR" | "T_NULLSAFE_OBJECT_OPERATOR" | "T_DOUBLE_COLON" => {
-                called == method.name && self.method_owner(method)
-            }
-            _ => false,
-        }
-    }
-
-    fn names_class(&self, index: usize, method: &Method) -> bool {
-        self.symbol_name(index).as_ref() == Some(&method.class)
-    }
-
-    fn method_owner(&self, method: &Method) -> bool {
-        let Some(index) = self.i.checked_sub(2) else {
-            return false;
-        };
-        let owner = self.tokens[index].text;
-        if self.before() != "T_DOUBLE_COLON" {
-            return owner == "$this";
-        }
-        owner.eq_ignore_ascii_case("self")
-            || owner.eq_ignore_ascii_case("static")
-            || self.names_class(index, method)
-    }
-
-    /// The symbol a name resolves to. ceiling: a qualified name (`Sub\name`) goes through the
-    /// file's `use` imports, which are not tracked, so it never matches.
-    fn symbol_name(&self, index: usize) -> Option<String> {
-        let token = &self.tokens[index];
-        let called = token.text.to_ascii_lowercase();
-        match token.kind {
-            "T_STRING" => Some(qualify(&self.namespace, &called)),
-            "T_NAME_FULLY_QUALIFIED" => Some(called.trim_start_matches('\\').to_owned()),
-            "T_NAME_RELATIVE" => called
-                .strip_prefix("namespace\\")
-                .map(|name| qualify(&self.namespace, name)),
-            _ => None,
-        }
-    }
-
-    /// `namespace Name;` or `namespace Name {` at the cursor sets the namespace functions are declared in.
-    pub(super) fn track_namespace(&mut self) {
-        if self.kind(0) != "T_NAMESPACE" {
-            return;
-        }
-        self.namespace = match self.kind(1) {
-            "T_STRING" | "T_NAME_QUALIFIED" => self.text(1).to_owned(),
-            _ => String::new(),
-        };
-    }
-
-    /// `$variable(` at the cursor.
-    pub(super) fn variable_call(&mut self) {
-        if self.variable_calls_itself() {
-            self.scorer.recursive_call();
-        }
-        self.i += 1;
-    }
-
-    /// Whether `$variable(` at the cursor calls the innermost closure through the variable it captured.
-    fn variable_calls_itself(&self) -> bool {
-        let member = MEMBER_ACCESS.contains(&self.before());
-        match self.frames.last() {
-            Some(Own::Closure {
-                variable: Some(variable),
-            }) => !member && self.text(0) == variable,
-            _ => false,
-        }
-    }
-
-    /// The variable assigned the closure spanning `start` through `body_end`, if captured by reference.
-    pub(super) fn self_capture(
-        &self,
-        start: usize,
-        parameters_end: usize,
-        body_end: usize,
-    ) -> Option<String> {
-        let variable = self.assigned_variable(start, body_end)?;
-        self.captures_by_reference(parameters_end, variable)
-            .then(|| variable.to_owned())
-    }
-
-    /// `$variable` in `$variable = [static] function` with `function` at `start`.
-    fn assigned_variable(&self, start: usize, body_end: usize) -> Option<&str> {
-        let (begin, end) = self.closure_span(start, body_end)?;
-        let invoked = self.tokens.get(end + 1).is_some_and(|token| {
-            matches!(
-                token.kind,
-                "(" | "T_OBJECT_OPERATOR" | "T_NULLSAFE_OBJECT_OPERATOR"
-            )
-        });
-        match &self.tokens[..begin] {
-            [.., variable, assign]
-                if !invoked && assign.kind == "=" && variable.kind == "T_VARIABLE" =>
-            {
-                Some(variable.text)
-            }
-            _ => None,
-        }
-    }
-
-    fn closure_span(&self, start: usize, mut end: usize) -> Option<(usize, usize)> {
-        let mut prefix = &self.tokens[..start];
-        while let [rest @ .., last] = prefix {
-            match last.kind {
-                "T_STATIC" => prefix = rest,
-                "(" if self.closer(rest.len(), usize::MAX) == end + 1 => {
-                    end += 1;
-                    prefix = rest;
-                }
-                "]" => prefix = &rest[..self.attribute_start(rest.len())?],
-                _ => break,
-            }
-        }
-        Some((prefix.len(), end))
-    }
-
-    fn attribute_start(&self, end: usize) -> Option<usize> {
-        (0..end)
-            .rev()
-            .find(|&i| self.tokens[i].kind == "T_ATTRIBUTE" && self.closer(i, usize::MAX) == end)
-    }
-
-    /// Whether `use (...)` right after `parameters_end` lists `&$variable`.
-    fn captures_by_reference(&self, parameters_end: usize, variable: &str) -> bool {
-        let Some([use_token, open, rest @ ..]) = self.tokens.get(parameters_end + 1..) else {
-            return false;
-        };
-        let captured: Vec<_> = rest.iter().take_while(|token| token.kind != ")").collect();
-        let listed = captured
-            .windows(2)
-            .any(|pair| pair[0].text == "&" && pair[1].text == variable);
-        use_token.kind == "T_USE" && open.kind == "(" && listed
-    }
+fn captures_by_reference(closure: &Closure, variable: &DirectVariable) -> bool {
+    closure.use_clause.as_ref().is_some_and(|clause| {
+        clause
+            .variables
+            .iter()
+            .any(|captured| captured.ampersand.is_some() && captured.variable.name == variable.name)
+    })
 }

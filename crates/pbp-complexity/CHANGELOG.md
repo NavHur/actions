@@ -33,6 +33,35 @@ property with hooks no longer hides the class member after it, which went
 unscored. Each hook with a body is scored as a function, `Class::$name::get`.
 That includes the hooks on a constructor's promoted parameters.
 
+PHP is scored from the syntax tree of the parser that checks the file, not by a
+second parser over its tokens
+([#95](https://github.com/NavHur/actions/issues/95)). These names and scores
+change:
+
+- `function &name()` is reported as `name`, not `&`, and its recursion counts.
+- Methods of `new readonly class` and `new #[Attr] class` are named
+  `class@anonymous::name`, not `<closure>`.
+- The arguments of `new class(...)` are scored. They were skipped.
+- A label no longer hides the statement after it.
+- Two boolean chains joined by another operator count as two operator runs:
+  `($a && $b) == ($c && $d)`, `($a && $b) . ($c && $d)`, and an assignment
+  inside a chain.
+- The comma before `=>` in a `match` arm no longer adds a decision.
+- `use A\{C, function b}` no longer reports a closure, or the code after it
+  twice.
+- `break 010`, a legacy octal level, no longer fails the file.
+- A parenthesized level, `break (2)` or `continue (2)`, counts like `break 2`.
+- A brace `if` that ends an alternative-syntax `if` or `else` no longer takes
+  its `endif`, which nested or repeated the code after it.
+- The `?` of a partial application, `add(?, $a)`, is no longer scored as a
+  ternary.
+- Boolean chains in different `for (...)` clauses count as separate operator
+  runs.
+- A grouped receiver or closure variable, `($this)->walk()` or `($f)()`, counts
+  as recursion.
+
+A `ParseError` in a file with lone `\r` line endings now names the right line.
+
 Known PHP limit: a `final &get` hook, which is valid PHP 8.4, makes the whole
 file fail with a `ParseError`, so none of its functions are scored. The syntax
 check's parser, mago-syntax 1.58.2, rejects it.

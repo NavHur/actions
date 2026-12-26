@@ -1,5 +1,4 @@
-//! `pbp-complexity php` against the probe fixture in parity/fixtures and hand-written traps where PHP's tokenizer
-//! and mago's differ. Every expected score is what the retired `complexity_php.py` reported for the same source.
+//! `pbp-complexity php` against the probe fixture in parity/fixtures and hand-written sources.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -64,7 +63,7 @@ fn error(report: &Value) -> &str {
 }
 
 #[test]
-fn probe_fixture_scores_match_the_python_analyzer() {
+fn probe_fixture_scores() {
     let fixture: PathBuf = [
         env!("CARGO_MANIFEST_DIR"),
         "../../parity/fixtures/probe.php",
@@ -110,32 +109,130 @@ function f($o) { return $o->class && $o->default; }
 }
 
 #[test]
-fn a_by_reference_function_is_named_for_its_ampersand() {
-    let report = analyze("reference", "<?php\nfunction &r($a) { if ($a) {} }\n");
-    assert_eq!(scores(&report), expected(&[("&", 2, Some(1), 2)]));
+fn by_reference_functions_keep_their_names() {
+    let source = "<?php
+function &r($a) { if ($a) { return r($a); } }
+class K { function & get($a) { return $this->get($a); } }
+";
+    assert_eq!(
+        scores(&analyze("reference", source)),
+        expected(&[("r", 2, Some(2), 2), ("K::get", 3, Some(1), 1)])
+    );
 }
 
 #[test]
-fn break_levels_read_binary_and_underscored_literals() {
+fn break_levels_read_every_integer_literal() {
     let source = "<?php
 function b($a) { while ($a) { while ($a) { break 0b10; } } }
 function u($a) { while ($a) { while ($a) { continue 1_0; } } }
+function o($a) { while ($a) { while ($a) { break 02; } } }
+function one($a) { while ($a) { while ($a) { break 1; } } }
+function g($a) { while ($a) { while ($a) { break (2); } } }
 ";
     assert_eq!(
         scores(&analyze("breaks", source)),
-        expected(&[("b", 2, Some(4), 3), ("u", 3, Some(4), 3)])
+        expected(&[
+            ("b", 2, Some(4), 3),
+            ("u", 3, Some(4), 3),
+            ("o", 4, Some(4), 3),
+            ("one", 5, Some(3), 3),
+            ("g", 6, Some(4), 3),
+        ])
     );
 }
 
 #[test]
-fn a_legacy_octal_break_level_fails_like_python_int() {
-    let report = analyze(
-        "octal",
-        "<?php\nfunction o($a) { while ($a) { break 010; } }\n",
-    );
+fn only_grouping_parentheses_continue_a_boolean_chain() {
+    let cases = [
+        ("grouped", "$a && ($b && $c) && $d", 1),
+        ("mixed", "$a && ($b || $c) && $d", 3),
+        ("compared", "($a && $b) == ($c && $d)", 2),
+        ("concatenated", "($a && $b) . ($c && $d)", 2),
+        ("negated", "!($a && $b) && $c", 2),
+        ("cast", "(bool) ($a && $b) && $c", 2),
+        ("assigned", "$a && ($x = $b && $c)", 2),
+        ("argument", "$a && f($b && $c) && $d", 2),
+        ("coalesced", "$a && $b ?? $c && $d", 2),
+        ("spelled", "$a && ($b and $c)", 1),
+    ];
+    for (test, expression, cognitive) in cases {
+        let source = format!("<?php\nfunction g($a, $b, $c, $d) {{ return {expression}; }}\n");
+        let report = analyze(test, &source);
+        assert_eq!(report[0]["cognitive"], cognitive, "{test}");
+    }
+}
+
+#[test]
+fn a_label_does_not_hide_the_statement_after_it() {
+    let source = "<?php
+function f($a) {
+    again:
+    if ($a) { goto again; }
+}
+";
     assert_eq!(
-        error(&report),
-        "ValueError: invalid literal for int() with base 0: '010'"
+        scores(&analyze("label", source)),
+        expected(&[("f", 2, Some(2), 2)])
+    );
+}
+
+#[test]
+fn a_trailing_comma_adds_no_match_condition() {
+    let source = "<?php
+function f($a) { return match ($a) { 1, 2, => 'low', default, => 'high' }; }
+";
+    assert_eq!(
+        scores(&analyze("match_comma", source)),
+        expected(&[("f", 2, Some(1), 3)])
+    );
+}
+
+#[test]
+fn anonymous_classes_name_their_methods_and_score_their_arguments() {
+    let source = "<?php
+$a = new readonly class { function in($a) { if ($a) {} } };
+$b = new #[Pure] class { function in() {} };
+function f($a, $b) {
+    return new class($a && $b, fn () => $a ?: $b) { function in() {} };
+}
+";
+    assert_eq!(
+        scores(&analyze("anonymous", source)),
+        expected(&[
+            ("class@anonymous::in", 2, Some(1), 2),
+            ("class@anonymous::in", 3, Some(0), 1),
+            ("f", 4, Some(1), 2),
+            ("<arrow>", 5, None, 2),
+            ("class@anonymous::in", 5, None, 1),
+        ])
+    );
+}
+
+#[test]
+fn a_grouped_function_import_is_not_a_closure() {
+    let source = "<?php
+use A\\{C, function b};
+class D { function in() {} }
+";
+    let report = analyze("group_use", source);
+    // `scores` keys by name and line, so only the raw rows show a function reported twice.
+    assert_eq!(report.as_array().map(Vec::len), Some(1), "{report}");
+    assert_eq!(scores(&report), expected(&[("D::in", 3, Some(0), 1)]));
+}
+
+#[test]
+fn heredoc_lines_inside_an_interpolation_need_no_indentation() {
+    let source = "<?php
+function f($a) {
+    return <<<EOT
+        x {$a[
+0]}
+        EOT;
+}
+";
+    assert_eq!(
+        scores(&analyze("heredoc_interpolation", source)),
+        expected(&[("f", 2, Some(0), 1)])
     );
 }
 
@@ -168,6 +265,13 @@ fn files_php_cannot_parse_are_rejected() {
         ("assign", "<?php\n$a = ['k' = 1];\n", 2),
         ("modifier", "<?php\nstatic class A {}\n", 2),
         ("keyword_constant", "<?php\n$a = [readonly];\n", 2),
+        ("syntax_returns", "<?php\r\rfunction e( {\r", 3),
+        (
+            "heredoc_returns",
+            "<?php\r\r$a = <<<EOT\n  x\n    EOT;\n",
+            4,
+        ),
+        ("syntax_crlf", "<?php\r\n\r\nfunction e( {\r\n", 3),
     ];
     for (test, source, line) in cases {
         let report = analyze(test, source);
@@ -453,4 +557,69 @@ fn a_hook_ends_at_its_closing_brace() {
         .map(|hook| (hook["line"].as_u64(), hook["end_line"].as_u64()))
         .collect();
     assert_eq!(lines, [(Some(4), Some(6)), (Some(7), Some(8))]);
+}
+
+#[test]
+fn grouping_parentheses_keep_a_recursive_call() {
+    let source = "<?php
+$f = function () use (&$f) { return ($f)(); };
+class Tree {
+    public function depth() { return ($this)->depth(); }
+    public function safe() { return (($this))?->safe(); }
+    public static function make() { return (Tree)::make(); }
+    public function __construct() { new (Tree)(); }
+}
+";
+    // A parenthesized class name is a constant holding the class name, so it is not this class.
+    assert_eq!(
+        scores(&analyze("grouped_calls", source)),
+        expected(&[
+            ("<closure>", 2, Some(1), 1),
+            ("Tree::depth", 4, Some(1), 1),
+            ("Tree::safe", 5, Some(1), 1),
+            ("Tree::make", 6, Some(0), 1),
+            ("Tree::__construct", 7, Some(0), 1),
+        ])
+    );
+}
+
+#[test]
+fn a_brace_if_leaves_the_alternative_endif_to_its_parent() {
+    let source = "<?php
+function u($a) {
+    if ($a):
+        if ($a) {}
+    endif;
+}
+function after($a) { if ($a) {} }
+";
+    let report = analyze("endif", source);
+    assert_eq!(report.as_array().map(Vec::len), Some(2), "{report}");
+    assert_eq!(
+        scores(&report),
+        expected(&[("u", 2, Some(3), 3), ("after", 7, Some(1), 2)])
+    );
+}
+
+#[test]
+fn partial_application_placeholders_are_not_ternaries() {
+    let source = "<?php
+function half($a) { return add(?, $a); }
+function pair() { return add(?, ?); }
+";
+    assert_eq!(
+        scores(&analyze("partial", source)),
+        expected(&[("half", 2, Some(0), 1), ("pair", 3, Some(0), 1)])
+    );
+}
+
+#[test]
+fn for_header_clauses_keep_their_boolean_chains_apart() {
+    let source = "<?php
+function f($a, $b, $c, $d) { for ($i = $a && $b; $c && $d; $i++) {} }
+";
+    assert_eq!(
+        scores(&analyze("for_clauses", source)),
+        expected(&[("f", 2, Some(3), 4)])
+    );
 }
