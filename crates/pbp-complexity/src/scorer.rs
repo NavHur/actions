@@ -42,9 +42,8 @@ impl Scorer {
         !self.frames.is_empty()
     }
 
-    /// Start scoring a function body; `end_function` closes it. Returns the function's index, for analyzers
-    /// that find its end while parsing.
-    pub fn function(&mut self, name: String, line: usize, end_line: usize) -> usize {
+    /// Start scoring a function body; `end_function` closes it.
+    pub fn function(&mut self, name: String, line: usize, end_line: usize) {
         let (nesting, cognitive) = match self.frames.last() {
             Some(frame) => (frame.nesting + 1, None),
             None => (0, Some(0)),
@@ -56,13 +55,11 @@ impl Scorer {
             cyclomatic: 1,
             cognitive,
         });
-        let function = self.functions.len() - 1;
         self.frames.push(Frame {
-            function,
+            function: self.functions.len() - 1,
             nesting,
             recursion_counted: false,
         });
-        function
     }
 
     pub fn end_function(&mut self) {
