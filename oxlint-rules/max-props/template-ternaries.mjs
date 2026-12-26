@@ -5,6 +5,7 @@ import {
   lstatSync,
   statSync,
   existsSync,
+  mkdirSync,
   realpathSync,
   mkdtempSync,
   rmSync,
@@ -64,54 +65,6 @@ function isPluginTernary(name) {
   return namespace !== 'eslint' && namespace !== 'unicorn'
 }
 
-export function acrossFunctionsOption({ rules = {} }) {
-  return Object.entries(rules).some(
-    ([name, entry]) =>
-      isPluginTernary(name) &&
-      Array.isArray(entry) &&
-      !['allow', 'off', 0].includes(entry[0]) &&
-      entry[1]?.acrossFunctions === true,
-  )
-}
-
-// Oxlint matches one UTF-8 byte per wildcard or class member.
-const byteString = (value) => Buffer.from(value).toString('latin1')
-
-function literalOrClass(token) {
-  if (token.length > 1 && token.startsWith('['))
-    return token.replace(/^\[!/, '[^').replace(/^(\[\^?)\]/, '$1\\]')
-  return token.replace(/^\\/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-// Oxlint wildcards stop at separators, but character classes can consume them.
-function overridePattern(glob) {
-  let depth = 0
-  function translate(token) {
-    switch (token) {
-      case '**/': return '(?:.*/)?'
-      case '**': return '.*'
-      case '*': return '[^/]*'
-      case '?': return '[^/]'
-      case '{':
-        depth++
-        return '(?:'
-      case '}':
-        depth--
-        return ')'
-      case ',': return depth ? '|' : ','
-      default: return literalOrClass(token)
-    }
-  }
-  const source = byteString(glob).replace(/\\.|\[[!^]?.[^\]]*\]|(?<![^/])\*\*(?:\/|$)|./gs, translate)
-  return new RegExp(`^${source}$`, 'su')
-}
-
-// As in oxlint, each leading `!` inverts a glob that has a `/`; without one, `!` is literal.
-function overrideMatches(glob, path) {
-  const negations = glob.includes('/') ? glob.length - glob.replace(/^!+/, '').length : 0
-  return overridePattern(glob.slice(negations)).test(path) !== (negations % 2 === 1)
-}
-
 const OXLINT_CONFIG_NAMES = ['.oxlintrc.json', '.oxlintrc.jsonc', 'oxlint.config.ts', 'oxlint.config.mts']
 
 // Without --native-config oxlint uses the nearest config file between the file and the cwd.
@@ -124,28 +77,91 @@ function configDirectory(file, cwd) {
   return cwd
 }
 
-function effectiveRules({ rules, overrides = [] }, path) {
-  const effective = { ...rules }
-  const matches = (glob) => overrideMatches(glob, path)
-  for (const { files, excludeFiles, rules: overridden } of overrides) {
-    if (files.some(matches) && !excludeFiles?.some(matches)) Object.assign(effective, overridden)
-  }
-  return effective
+const pluginTernaries = ({ rules }) =>
+  Object.fromEntries(Object.entries(rules ?? {}).filter(([name]) => isPluginTernary(name)))
+
+// Stands in for the project's no-nested-ternary; schema: false lets it take any options.
+const PROBE_PLUGIN = `export default {
+  meta: { name: 'probe' },
+  rules: {
+    'no-nested-ternary': {
+      meta: { schema: false },
+      create: (context) => ({
+        Program(node) {
+          if (context.options[0]?.acrossFunctions === true)
+            context.report({ node, message: 'acrossFunctions' })
+        },
+      }),
+    },
+  },
+}
+`
+
+// --print-config drops a glob's leading `./`, without which oxlint matches a bare name in any directory.
+const asPrinted = (globs) => (globs ?? []).map((glob) => `./${glob}`)
+
+// Oxlint registers one plugin name per file, so each namespace gets its own copy of the probe.
+function probeConfig(scratch, { rules, overrides }) {
+  const scopes = (overrides ?? []).map((override) => ({
+    files: asPrinted(override.files),
+    excludeFiles: asPrinted(override.excludeFiles),
+    rules: pluginTernaries(override),
+  }))
+  const topLevel = pluginTernaries({ rules })
+  const names = [topLevel, ...scopes.map((scope) => scope.rules)].flatMap(Object.keys)
+  const namespaces = new Set(names.map((name) => name.slice(0, name.lastIndexOf('/'))))
+  const jsPlugins = [...namespaces].map((name, index) => {
+    const specifier = join(scratch, `probe-${index}.mjs`)
+    writeFileSync(specifier, PROBE_PLUGIN)
+    return { name, specifier }
+  })
+  return { categories: { correctness: 'off' }, jsPlugins, rules: topLevel, overrides: scopes }
 }
 
-function templateOptions(loadConfig, config) {
-  return (file) => {
-    const root = config ? dirname(resolve(config)) : configDirectory(resolve(file), process.cwd())
-    const path = byteString(relative(root, resolve(file)))
-    return { acrossFunctions: acrossFunctionsOption({ rules: effectiveRules(loadConfig(root), path) }) }
+// Lints an empty stub at each file's path, so that oxlint itself matches the config's overrides.
+function probeAcrossFunctions(files, root, oxlint, projectConfig) {
+  // Oxlint reports paths relative to its real working directory, and macOS links its temporary one.
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'template-options-')))
+  try {
+    const probe = probeConfig(scratch, projectConfig)
+    if (!probe.jsPlugins.length) return []
+    const mirror = join(scratch, 'files')
+    for (const file of files) {
+      mkdirSync(dirname(join(mirror, file)), { recursive: true })
+      writeFileSync(join(mirror, file), '<script></script>')
+    }
+    const config = join(mirror, root, '.oxlintrc.json')
+    mkdirSync(dirname(config), { recursive: true })
+    writeFileSync(config, JSON.stringify(probe))
+    // Oxlint skips some names, such as *.min.svelte, and otherwise fails when it skips them all.
+    const diagnostics = lintDirectory(oxlint, config, mirror, ['--no-error-on-unmatched-pattern'])
+    const reported = new Set(diagnostics.map(({ filename }) => resolve(mirror, filename)))
+    return files.filter((file) => reported.has(join(mirror, file)))
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
   }
 }
 
-function checkFile(file, options) {
+// The absolute paths of the files for which the project's oxlint config sets acrossFunctions.
+function filesAcrossFunctions(files, oxlint, config, loadConfig) {
+  const rootOf = (file) =>
+    config ? dirname(resolve(config)) : configDirectory(file, process.cwd())
+  const byRoot = Map.groupBy(
+    files.filter(isFrameworkFile).map((file) => resolve(file)),
+    rootOf,
+  )
+  return new Set(
+    [...byRoot].flatMap(([root, governed]) =>
+      probeAcrossFunctions(governed, root, oxlint, loadConfig(root)),
+    ),
+  )
+}
+
+function checkFile(file, acrossFunctions) {
   const extension = extname(file)
   if (!isFrameworkFile(file)) return []
   const source = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
-  return templateTernaries(source, extension, process.cwd(), options(file)).map((offset) => {
+  return templateTernaries(source, extension, process.cwd(), { acrossFunctions }).map((offset) => {
     const line = source.slice(0, offset).split('\n').length
     return `${file}:${line}: Nested conditional expression; use if/else or a named helper.`
   })
@@ -218,6 +234,16 @@ function reconcileUnused(diagnostic, exceptions, rule) {
   }))
 }
 
+function lintDirectory(oxlint, config, directory, flags = []) {
+  const args = ['-c', config, '-f', 'json', '--no-ignore', ...flags, directory]
+  const result = spawnSync(oxlint, args, {
+    cwd: directory,
+    encoding: 'utf8',
+    maxBuffer: CHILD_OUTPUT_LIMIT_BYTES,
+  })
+  return lintDiagnostics(result)
+}
+
 function lintSynthetic(scratch, { oxlint, plugin, max, pluginNamespace }, enabled) {
   const config = join(scratch, 'config.json')
   writeFileSync(
@@ -234,12 +260,7 @@ function lintSynthetic(scratch, { oxlint, plugin, max, pluginNamespace }, enable
       })),
     }),
   )
-  const result = spawnSync(oxlint, ['-c', config, '-f', 'json', '--no-ignore', scratch], {
-    cwd: scratch,
-    encoding: 'utf8',
-    maxBuffer: CHILD_OUTPUT_LIMIT_BYTES,
-  })
-  return lintDiagnostics(result)
+  return lintDirectory(oxlint, config, scratch)
 }
 
 function lintInputs(scratch, inputs, settings) {
@@ -410,10 +431,14 @@ if (
     usedDirectives,
   })
   const loadConfig = configLoader(resolve(values.oxlint), values['native-config'])
-  const options =
-    files.some(isFrameworkFile) && templateOptions(loadConfig, values['native-config'])
+  const acrossFunctions = filesAcrossFunctions(
+    files,
+    resolve(values.oxlint),
+    values['native-config'],
+    loadConfig,
+  )
   const reports = [
-    ...files.flatMap((file) => checkFile(file, options)),
+    ...files.flatMap((file) => checkFile(file, acrossFunctions.has(resolve(file)))),
     ...props.map(({ file, line, message }) => `${file}:${line}: ${message}`),
   ]
   for (const report of reports) console.error(report)
