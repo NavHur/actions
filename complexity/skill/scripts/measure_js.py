@@ -23,7 +23,7 @@ from js_plugin_paths import (
     use_plugin_paths,
 )
 from measured_function import Analysis, read_outcomes, unmeasured_outcomes
-from revision import git, read_file
+from revision import git, in_node_modules, read_file
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -270,7 +270,7 @@ def repository_configs(root: Path, head: str | None) -> list[str]:
         listing = git(root, "ls-tree", "-r", "--name-only", "-z", head)
     else:  # the working tree, including configs not committed yet
         listing = git(root, "ls-files", "-z") + git(root, "ls-files", "--others", "--exclude-standard", "-z")
-    return [p for p in listing.split("\0") if PurePosixPath(p).name == ".oxlintrc.json" and "node_modules/" not in p]
+    return [p for p in listing.split("\0") if PurePosixPath(p).name == ".oxlintrc.json" and not in_node_modules(p)]
 
 
 def group_config(root: Path, head: str | None, path: str | None) -> tuple[str, dict, str]:
