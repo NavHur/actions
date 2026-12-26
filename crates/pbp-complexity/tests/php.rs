@@ -13,6 +13,19 @@ fn error(report: &Value) -> &str {
         .unwrap_or_else(|| panic!("not rejected: {report}"))
 }
 
+/// Each function's name, first line and last line, in the report's order.
+fn spans(report: &Value) -> Vec<(&str, u64, u64)> {
+    let functions = report.as_array().expect("functions");
+    let number = |function: &Value, key: &str| function[key].as_u64().unwrap();
+    functions
+        .iter()
+        .map(|function| {
+            let name = function["name"].as_str().unwrap();
+            (name, number(function, "line"), number(function, "end_line"))
+        })
+        .collect()
+}
+
 #[test]
 fn probe_fixture_scores() {
     let fixture: PathBuf = [
@@ -372,13 +385,39 @@ fn a_hook_ends_at_its_closing_brace() {
         "hook_lines",
         "<?php\nclass A {\n  public int $x {\n    get {\n      return 1;\n    }\n    set =>\n      $value;\n  }\n}\n",
     );
-    let lines: Vec<_> = report
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|hook| (hook["line"].as_u64(), hook["end_line"].as_u64()))
-        .collect();
-    assert_eq!(lines, [(Some(4), Some(6)), (Some(7), Some(8))]);
+    assert_eq!(spans(&report), [("A::$x::get", 4, 6), ("A::$x::set", 7, 8)]);
+}
+
+#[test]
+fn a_function_ends_at_its_last_line() {
+    let report = analyze(
+        "end_lines",
+        "<?php
+function f($a) {
+    $g = function () {
+        return 1;
+    };
+    $h = fn($b) =>
+        $b;
+}
+
+abstract class A {
+    abstract function none();
+    function m(
+        $a
+    ) { return $a; }
+}
+",
+    );
+    assert_eq!(
+        spans(&report),
+        [
+            ("f", 2, 8),
+            ("<closure>", 3, 5),
+            ("<arrow>", 6, 7),
+            ("A::m", 12, 14)
+        ]
+    );
 }
 
 #[test]

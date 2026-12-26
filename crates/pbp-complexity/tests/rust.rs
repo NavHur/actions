@@ -6,6 +6,20 @@ mod common;
 use std::path::PathBuf;
 
 use common::{analyze, expected, run, scores};
+use serde_json::Value;
+
+/// Each function's name, first line and last line, in the report's order.
+fn spans(report: &Value) -> Vec<(&str, u64, u64)> {
+    let functions = report.as_array().expect("functions");
+    let number = |function: &Value, key: &str| function[key].as_u64().unwrap();
+    functions
+        .iter()
+        .map(|function| {
+            let name = function["name"].as_str().unwrap();
+            (name, number(function, "line"), number(function, "end_line"))
+        })
+        .collect()
+}
 
 #[test]
 fn probe_fixture_scores() {
@@ -182,4 +196,29 @@ fn a_file_that_does_not_parse_reports_its_error() {
     let report = analyze("broken", "fn broken( {\n");
     let message = report["error"].as_str().expect("an error");
     assert!(message.starts_with("SyntaxError: "), "{message}");
+}
+
+#[test]
+fn a_function_ends_at_its_last_line() {
+    let report = analyze(
+        "end_lines",
+        "fn f(a: i32) -> i32 {
+    let g = |b: i32| {
+        b
+    };
+    g(a)
+}
+
+trait T {
+    fn none();
+    fn m(
+        &self,
+    ) {}
+}
+",
+    );
+    assert_eq!(
+        spans(&report),
+        [("f", 1, 6), ("<closure>", 2, 4), ("T::m", 10, 12)]
+    );
 }
