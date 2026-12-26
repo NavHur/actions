@@ -14,14 +14,18 @@ from pathlib import Path, PurePosixPath
 HOST_CHECK = os.path.expanduser("~/.local/bin/host-check")
 LANGUAGES = {
     "js": {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".svelte", ".vue", ".astro"},
-    "python": {".py"},
+    "python": {".py", ".pyw"},
     "gdscript": {".gd"},
     "php": {".php"},
     "rust": {".rs"},
 }
 
 
+PYTHON_SHEBANG = re.compile(rb"#![^\n]*\b(?:python[\d.]*|uv run)(?:\s|$)")
+
+
 def language_of(path: str) -> str | None:
+    """The language a file's suffix names; `python_scripts` finds the Python files without one."""
     suffix = PurePosixPath(path).suffix
     return next((name for name, suffixes in LANGUAGES.items() if suffix in suffixes), None)
 
@@ -104,7 +108,21 @@ def changed_paths(root: Path, base: str, head: str | None) -> list[str]:
 
 
 def changed_files(root: Path, base: str, head: str | None) -> list[str]:
-    return [f for f in changed_paths(root, base, head) if language_of(f)]
+    paths = changed_paths(root, base, head)
+    scripts = python_scripts(root, head, [path for path in paths if not PurePosixPath(path).suffix])
+    return [path for path in paths if language_of(path) or path in scripts]
+
+
+def python_scripts(root: Path, head: str | None, paths: list[str]) -> set[str]:
+    """The files among `paths` whose shebang runs Python."""
+    if not paths:
+        return set()
+    if head:
+        entries = tree_entries(root, head)
+        contents = read_blobs(root, [entries[path][1] for path in paths])
+    else:
+        contents = [read_file_bytes(root, None, path) or b"" for path in paths]
+    return {path for path, content in zip(paths, contents) if PYTHON_SHEBANG.match(content)}
 
 
 EXEMPT_ATTRIBUTE = "complexity-exempt"

@@ -127,7 +127,7 @@ def check(root: Path, head: str | None, files: list[str], notes: list[str]) -> V
 
 
 def ask(binary: str, cwd: Path, files: list[str], notes: list[str]) -> Verdicts | None:
-    result = run([binary, "check", "--json", *files], cwd)
+    result = run([binary, "check", "--json", "--", *files], cwd)
     try:
         report = json.loads(result.stdout)
     except json.JSONDecodeError:
