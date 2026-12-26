@@ -47,7 +47,7 @@ change:
   `($a && $b) == ($c && $d)`, `($a && $b) . ($c && $d)`, and an assignment
   inside a chain.
 - The comma before `=>` in a `match` arm no longer adds a decision.
-- `use A\{function b}` no longer reports a closure or hides the code after it.
+- `use A\{function b}` no longer reports a closure, or the code after it twice.
 - `break 010`, a legacy octal level, no longer fails the file.
 
 Known PHP limit: a `final &get` hook, which is valid PHP 8.4, makes the whole
