@@ -6,7 +6,8 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple, NoReturn
 
@@ -17,6 +18,8 @@ from revision import run
 SCORE = re.compile(r"[Cc]omplexity (?:of |from )?(\d+)")
 MAXIMUM = re.compile(r"(?:Maximum allowed is|limit of|to the) (\d+)")
 NAME = re.compile(r"`([^`]*)`")
+# Starts every comment that hides functions from oxlint: a blanket one, `-next-line` and `-line`.
+DISABLE_DIRECTIVE = re.compile(rb"\b(eslint|oxlint)-disable")
 
 
 def report_oxlint_failure(result: subprocess.CompletedProcess) -> NoReturn:
@@ -48,6 +51,24 @@ def run_oxlint(oxlint: Path, config: Path, files: list[Path]) -> Report:
         if diagnostic.get("filename"):
             diagnostic["filename"] = os.path.normpath(config.parent / diagnostic["filename"])
     return report
+
+
+@contextmanager
+def without_disable_comments(files: list[Path]) -> Iterator[None]:
+    """Make oxlint report the functions that disable comments hide. `files` are the scratch copies, restored after."""
+    originals = {path: content for path in files if DISABLE_DIRECTIVE.search(content := path.read_bytes())}
+    try:
+        for path, content in originals.items():
+            replace_file(path, DISABLE_DIRECTIVE.sub(rb"\1_disable", content))  # the same length: no position moves
+        yield
+    finally:
+        for path, content in originals.items():
+            replace_file(path, content)
+
+
+def replace_file(path: Path, content: bytes) -> None:
+    path.unlink(missing_ok=True)  # a copy of a read-only file is read-only too
+    path.write_bytes(content)
 
 
 def ignored_files(oxlint: Path, config: Path, files: list[Path], files_read: int) -> list[Path]:
@@ -155,7 +176,8 @@ def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict 
                     temp_config: Path, tree: Path, label: str) -> list[FileOutcome]:
     """Tag each function with the repository's own verdict; return the outcomes of files it could not be asked about.
 
-    Their functions keep the scores they have, but a stricter repository limit on them is unknown.
+    Their functions keep the scores they have, but a stricter repository limit on them is unknown. A file the
+    repository ignores has no such limit: its functions stay untagged, and its scores stand.
     """
     for function in found.values():
         function.lint = None
@@ -164,19 +186,21 @@ def tag_with_oxlint(found: dict[tuple[str, int, int], Function], enforced: dict 
         return []
     temp_config.write_text(json.dumps(enforced, indent=2))
     try:
-        diagnostics = run_oxlint(oxlint, temp_config, [tree / p for p in scored]).diagnostics
-        failed = failures(diagnostics, tree, scored)
-        real = collect(diagnostics, tree, scored)
+        paths = [tree / p for p in scored]
+        report = run_oxlint(oxlint, temp_config, paths)
+        failed = failures(report.diagnostics, tree, scored)
+        real = collect(report.diagnostics, tree, scored)
+        ignored = {str(p.relative_to(tree)) for p in ignored_files(oxlint, temp_config, paths, report.files_read)}
     except GroupUnmeasurable as error:
         return unmeasured_outcomes(scored, f"{label}: the repository's own lint failed after scoring: {error}")
-    apply_verdicts(found, real, set(failed))
+    apply_verdicts(found, real, failed.keys() | ignored)
     return [FileOutcome(path, Outcome.UNMEASURED,
                         f"{label}: the repository's own lint failed on {path} after scoring: {'; '.join(messages)}")
             for path, messages in failed.items()]
 
 
-def apply_verdicts(found: dict[tuple[str, int, int], Function], real: dict, failed: set[str]) -> None:
-    """A file in `failed` stays unchecked; elsewhere a function lint did not report passes it."""
+def apply_verdicts(found: dict[tuple[str, int, int], Function], real: dict, unchecked: set[str]) -> None:
+    """A file in `unchecked` stays untagged; elsewhere a function lint did not report passes it."""
     for key, function in found.items():
-        if function.path not in failed:
+        if function.path not in unchecked:
             function.lint = real[key].lint if key in real else {}

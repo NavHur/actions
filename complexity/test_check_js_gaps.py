@@ -232,23 +232,13 @@ class CheckJavaScriptGaps(JavaScriptCheckFixture):
                     "UNSCORED: 3 changed file(s) got no scores (b.test.js, constants.js, constants.py);", result.stdout
                 )
 
-    def test_files_that_ignore_patterns_hide_are_unmeasured(self):
-        self.configure({"ignorePatterns": ["hidden*"]})
-        for name in ("a.js", "b.js", "hidden1.js", "c.js", "hidden2.js"):
+    def test_files_oxlint_itself_skips_are_unmeasured(self):
+        for name in ("a.js", "one.min.js", "b.js", "two.min.js", "c.js"):
             (self.repo / name).write_text("function f(a) { return a; }\n")
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("INCOMPLETE: 2 changed file(s) not measured (hidden1.js, hidden2.js)", result.stdout)
-        self.assertIn("oxlint left out hidden1.js, hidden2.js: hidden by `ignorePatterns`", result.stdout)
-
-    def test_a_minified_file_oxlint_skips_is_not_blamed_on_the_config_alone(self):
-        (self.repo / "lib.min.js").write_text("function f(a) { return a; }\n")
-        result = self.check()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("INCOMPLETE: 1 changed file(s) not measured (lib.min.js)", result.stdout)
-        self.assertIn(
-            "or skipped by oxlint itself (as *.min.js is); mark a deliberate one `complexity-exempt`", result.stdout
-        )
+        self.assertIn("INCOMPLETE: 2 changed file(s) not measured (one.min.js, two.min.js)", result.stdout)
+        self.assertIn("oxlint itself skipped one.min.js, two.min.js (as it does *.min.js); mark", result.stdout)
 
     def test_symlinks_hold_no_code_in_any_revision(self):
         (self.repo / "package").mkdir()
