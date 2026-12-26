@@ -26,22 +26,20 @@ repository: cognitive above 8 and cyclomatic above 16. Equal passes. The
 stricter of Pedro's limit and the repository's wins.
 
 Languages and how each is measured:
-- JS, TS, Svelte, Vue, Astro: the repository's oxlint and the complexity rules
-  of the file's .oxlintrc.json, copied into a temporary config with max 0.
-  Configs without a cognitive rule get `@navhur/oxlint-rules`'
-  `pbp/cognitive-complexity` plugin (PBP_OXLINT_PLUGIN; else the package in this
-  skill's node_modules; else `oxlint-rules/pbp.mjs` two levels above the skill);
-  files no config owns use classic `complexity` plus that plugin, run
-  by the repository's oxlint or this skill's own. A second pass with the
-  repository's real rules tags each excess `[lint: error]`, `[lint: warning]`,
-  or `[lint passes]`, and reports functions the repository's stricter max
-  catches. Files its `ignorePatterns` skip are tagged `[not lint-checked]`.
-  A committed plugin path is read from the measured revision; a package
-  name loads from disk. A .oxlintrc.json that loads jsPlugins from
-  node_modules needs those packages installed first. String jsPlugins, or named
-  ones with a complexity rule, need all submodules. Otherwise, or on missing
-  entrypoints or plugin load failures, the group is unmeasured and fails
-  --check, as with other oxlint errors.
+- JS, TS, Svelte, Vue, Astro: this skill's oxlint (else the repository's) with
+  classic `complexity` and `@navhur/oxlint-rules`' `pbp/cognitive-complexity`
+  (PBP_OXLINT_PLUGIN; else the package in this skill's node_modules; else
+  `oxlint-rules/pbp.mjs` two levels above the skill). No .oxlintrc.json changes
+  a score. A second pass, by the repository's oxlint with the complexity rules
+  of the file's .oxlintrc.json, tags each excess `[lint: error]`,
+  `[lint: warning]`, or `[lint passes]`, and reports functions the repository's
+  stricter max catches. Files its `ignorePatterns` skip are tagged
+  `[not lint-checked]`. A committed plugin path is read from the measured
+  revision; a package name loads from disk. Only a config with a complexity
+  rule loads jsPlugins (string ones, and named ones such a rule uses): those in
+  node_modules must be installed, and any plugin needs all submodules.
+  Otherwise, or on missing entrypoints or plugin load failures, the group's
+  scored files are unmeasured and fail --check, as with other oxlint errors.
 - Python, PHP, Rust: NavHur/actions' pbp-complexity (PBP_COMPLEXITY, PATH, or
   an actions checkout's target/release); GDScript: godot-guard's `complexity --json`
   (0.6+; PBP_GODOT_GUARD, the repository's .venv, or PATH). See the NavHur/actions
@@ -53,7 +51,7 @@ Languages and how each is measured:
   (PBP_GODOT_GUARD, the repository's .venv, or PATH) reports its limits,
   which count too, and its verdict on each GDScript function it checks.
 Files marked `complexity-exempt` are listed under `Exempt by` and skipped;
-lint-disable comments and `ignorePatterns` hide nothing.
+lint-disable comments, `ignorePatterns` and rules set to `off` hide nothing.
 Git reads .gitattributes from HEAD (Git 2.40+) or the working tree if omitted.
 Local .git/info/attributes overrides rules and core.attributesFile supplies defaults.
 The script never edits the repository: files are copied (or extracted from

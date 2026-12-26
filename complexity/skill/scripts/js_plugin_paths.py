@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, NamedTuple
 
-from revision import git, materialize
+from revision import git, in_node_modules, materialize
 
 
 def link_dependency(root: Path, tree: Path, path: Path) -> None:
@@ -177,8 +177,8 @@ def verify_submodules(root: Path, path: Path, entries: list[TreeEntry]) -> None:
 
 
 def verify_superproject_submodules(root: Path, head: str | None) -> None:
-    """Any plugin can reach a submodule's files, an installed one through a link. Without them it may score by
-    other rules, so no plugin runs until every submodule can be read."""
+    """Any plugin can reach a submodule's files, an installed one through a link. Without them it may apply
+    other limits, so no plugin runs until every submodule can be read."""
     try:
         entries = recorded_entries(root, head) if head else staged_entries(root)
     except subprocess.CalledProcessError as error:
@@ -203,7 +203,7 @@ def plain_report(output: str) -> str:
 
 def terminal_plugin_location(path: str, entry: PurePosixPath, mode: str,
                              remaining: tuple[str, ...]) -> PurePosixPath | None:
-    if not mode and "node_modules" in PurePosixPath(path).parts:
+    if not mode and in_node_modules(path):
         return entry.joinpath(*remaining)
     valid_modes = ("160000",) if remaining else ("100644", "100755")
     if mode in valid_modes:
@@ -240,7 +240,7 @@ def revision_installation(root: Path, head: str, path: str) -> PurePosixPath | N
 def plugin_installation(root: Path, head: str | None, path: str) -> PurePosixPath | None:
     if head:
         return revision_installation(root, head, path)
-    if "node_modules" in PurePosixPath(path).parts:
+    if in_node_modules(path):
         return PurePosixPath(path)
     return None
 

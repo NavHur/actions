@@ -33,6 +33,9 @@ class Function:
     # None when no repository lint was consulted.
     lint: dict[str, tuple[str, int | None]] | None = None
     limits: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_LIMITS))
+    # Where it is in the file, in bytes. Only JS functions have it, to match the repository's lint to them.
+    offset: int = 0
+    end_offset: int = 0
 
     def score(self, metric: str) -> int | None:
         return self.cognitive if metric == "cognitive" else self.cyclomatic
@@ -41,22 +44,29 @@ class Function:
         """metric -> the limit it exceeds (the stricter of Pedro's and the repository's)."""
         over = {}
         for metric, limit in self.limits.items():
-            score = self.score(metric)
-            if score is None:
-                continue
-            threshold = self.exceeded_limit(metric, score, limit)
+            threshold = self.exceeded_limit(metric, limit)
             if threshold is not None:
                 over[metric] = threshold
         return over
 
-    def exceeded_limit(self, metric: str, score: int, limit: int) -> int | None:
+    def exceeded_limit(self, metric: str, limit: int) -> int | None:
         flagged = (self.lint or {}).get(metric)
         if flagged and flagged[1] is not None:
             limit = min(limit, flagged[1])
-        return limit if score > limit or flagged else None
+        score = self.score(metric)
+        return limit if flagged or (score is not None and score > limit) else None
 
     def over(self) -> list[str]:
-        return [f"{metric} {self.score(metric)} > {limit}" for metric, limit in self.excess().items()]
+        return [self.excess_text(metric, limit) for metric, limit in self.excess().items()]
+
+    def excess_text(self, metric: str, limit: int) -> str:
+        score = self.score(metric)
+        if score is None:
+            return f"{metric} not scored, but the repository's own {metric} rule rejects it"
+        if score > limit:
+            return f"{metric} {score} > {limit}"
+        # The repository's rule counts another way, such as sonarjs, so its limit is not one on this score.
+        return f"{metric} {score}, but the repository's own {metric} rule rejects it"
 
     def lint_tag(self, metrics: Iterable[str] | None = None) -> str:
         """The lint tag of `metrics` (default: every metric over its limit)."""
@@ -160,8 +170,8 @@ class Measurement:
             Outcome.UNMEASURED: ("INCOMPLETE", "not measured", "see the coverage notes."),
             Outcome.UNPARSED: ("UNPARSED", "do not parse", "the repository's own compiler or linter owns syntax, "
                                "so --check does not fail them."),
-            Outcome.UNSCORED: ("UNSCORED", "got no scores", "they hold no functions, or the repository's config "
-                               "turns the complexity rules off there, so --check does not fail them."),
+            Outcome.UNSCORED: ("UNSCORED", "got no scores", "they hold no functions, so --check does not fail "
+                               "them."),
         }
         return [f"{label}: {len(paths)} changed file(s) {what} ({', '.join(paths)}); {ending}"
                 for outcome, (label, what, ending) in endings.items() if (paths := self.paths(outcome))]

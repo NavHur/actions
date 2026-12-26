@@ -101,7 +101,7 @@ class PluginLookup(unittest.TestCase):
         self.package.unlink()
         self.sibling.unlink()
         output = self.measure()
-        self.assertIn(f"no fallback @navhur/oxlint-rules plugin at {self.package} or {self.sibling}", output)
+        self.assertIn(f"no @navhur/oxlint-rules plugin at {self.package} or {self.sibling}", output)
         self.assertIn("INCOMPLETE: 1 changed file(s) not measured (a.js)", output)
 
 

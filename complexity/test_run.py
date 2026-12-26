@@ -28,11 +28,7 @@ export default {
       create(context) {
         return {
           FunctionDeclaration(node) {
-            const max = context.options[0].max;
-            if (max < 23) context.report({
-              node,
-              message: "Function `" + node.id.name + "` has cognitive complexity 23, above the limit of " + max,
-            });
+            context.report({ node, message: "Function `" + node.id.name + "` is above the limit of 3" });
           },
         };
       },
@@ -71,7 +67,6 @@ class Action(ScratchRepo):
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("nested: cognitive 11, cyclomatic 6", result.stdout)
-        self.assertIn("measured with @navhur/oxlint-rules' pbp plugin", result.stdout)
 
     def test_js_over_limit_summary_follows_source_order(self):
         second = JS_OVER_THE_LIMIT.replace("nested", "later")
@@ -130,7 +125,7 @@ class Action(ScratchRepo):
         self.commit("over.js", JS_OVER_THE_LIMIT)
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+        self.assertIn("nested: cognitive 11, cyclomatic 6  OVER: cognitive 11 > 3 [lint: error]", result.stdout)
 
     def test_a_plugin_missing_from_node_modules_is_reported_not_measured(self):
         self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY})
@@ -160,7 +155,7 @@ class Action(ScratchRepo):
         self.commit("over.js", JS_OVER_THE_LIMIT)
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+        self.assertIn("nested: cognitive 11, cyclomatic 6  OVER: cognitive 11 > 3 [lint: error]", result.stdout)
 
         target.unlink()
         self.assert_plugin_not_measured("tools/node_modules/actual-rules/pbp.mjs")
@@ -174,7 +169,7 @@ class Action(ScratchRepo):
         target.unlink()
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+        self.assertIn("nested: cognitive 11, cyclomatic 6  OVER: cognitive 11 > 3 [lint: error]", result.stdout)
 
     def test_a_committed_plugin_through_a_directory_symlink_is_loaded_from_head(self):
         self.commit_rules_plugin_config({"pbp": PLUGIN_ENTRY})
@@ -187,14 +182,14 @@ class Action(ScratchRepo):
         self.git("add", "-f", PLUGIN_DIR)
         self.git("commit", "-qm", "commit the plugin through a directory symlink")
         self.commit("over.js", JS_OVER_THE_LIMIT)
-        target.write_text(FIXTURE_PLUGIN.replace("23", "24"))
+        target.write_text(FIXTURE_PLUGIN.replace("limit of 3", "limit of 4"))
         for installed in (True, False):
             with self.subTest(installed=installed):
                 if not installed:
                     target.unlink()
                 result = self.run_action()
                 self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+                self.assertIn("nested: cognitive 11, cyclomatic 6  OVER: cognitive 11 > 3 [lint: error]", result.stdout)
 
     def test_a_committed_directory_link_preserves_the_plugin_package(self):
         self.commit_rules_plugin_config({"pbp": f"{PLUGIN_DIR}/src/pbp.mjs"})
@@ -210,14 +205,14 @@ class Action(ScratchRepo):
         self.git("commit", "-qm", "commit the linked plugin package")
         self.base = self.git("rev-parse", "HEAD").strip()
         self.commit("over.js", JS_OVER_THE_LIMIT)
-        shared.write_text(FIXTURE_PLUGIN.replace("23", "24"))
+        shared.write_text(FIXTURE_PLUGIN.replace("limit of 3", "limit of 4"))
         for installed in (True, False):
             with self.subTest(installed=installed):
                 if not installed:
                     shared.unlink()
                 result = self.run_action()
                 self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+                self.assertIn("nested: cognitive 11, cyclomatic 6  OVER: cognitive 11 > 3 [lint: error]", result.stdout)
 
     def test_an_installed_plugin_symlink_is_loaded_beside_an_archived_plugin(self):
         sibling = f"{PLUGIN_DIR}/sibling.mjs"
@@ -229,7 +224,7 @@ class Action(ScratchRepo):
         self.commit("over.js", JS_OVER_THE_LIMIT)
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+        self.assertIn("nested: cognitive 11, cyclomatic 6  OVER: cognitive 11 > 3 [lint: error]", result.stdout)
 
     def test_an_installed_plugin_through_a_directory_link_beside_an_archived_plugin(self):
         installed_entry = f"{PLUGIN_DIR}/installed/other.mjs"
@@ -256,7 +251,7 @@ class Action(ScratchRepo):
 
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+        self.assertIn("nested: cognitive 11, cyclomatic 6  OVER: cognitive 11 > 3 [lint: error]", result.stdout)
         self.assertFalse(revision_entry.exists())
         live_entry.unlink()
         self.assert_plugin_not_measured("packages/live/cache/../modules/other.mjs")
@@ -294,7 +289,7 @@ class Action(ScratchRepo):
 
         result = measure()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
+        self.assertIn("nested: cognitive 11, cyclomatic 6  OVER: cognitive 11 > 3 [lint: error]", result.stdout)
         entry.unlink()
         result = measure()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -306,7 +301,7 @@ class Action(ScratchRepo):
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout)
         note = f"missing installed plugin entrypoints: {entrypoints} (run the package manager's install)"
-        self.assertIn(f".oxlintrc.json: {note};", result.stdout)
+        self.assertIn(f".oxlintrc.json: the repository's own lint failed after scoring: {note};", result.stdout)
         self.assertIn("INCOMPLETE: 1 changed file(s) not measured (over.js)", result.stdout)
         self.assertNotIn("Traceback", result.stdout)
 
@@ -319,7 +314,7 @@ class Action(ScratchRepo):
         self.git("commit", "-qm", "commit the rules plugin")
         # The subdirectory config is measured first and uses a live plugin from the same node_modules.
         live_entry = entry.with_name("live.mjs")
-        live_entry.write_text(FIXTURE_PLUGIN.replace("23", "24"))
+        live_entry.write_text(FIXTURE_PLUGIN.replace("limit of 3", "limit of 4"))
         (self.repo / "apps").mkdir()
         self.commit(
             "apps/.oxlintrc.json",
@@ -335,8 +330,8 @@ class Action(ScratchRepo):
         entry.unlink()
         result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("nested: cognitive 23, cyclomatic 6  OVER: cognitive 23 > 6 [lint: error]", result.stdout)
-        self.assertIn("installed: cognitive 24, cyclomatic 6  OVER: cognitive 24 > 6 [lint: error]", result.stdout)
+        self.assertIn("nested: cognitive 11, cyclomatic 6  OVER: cognitive 11 > 3 [lint: error]", result.stdout)
+        self.assertIn("installed: cognitive 11, cyclomatic 6  OVER: cognitive 11 > 4 [lint: error]", result.stdout)
         self.assertFalse(entry.exists())
 
     def test_a_complexity_exempt_path_is_listed_but_not_measured(self):

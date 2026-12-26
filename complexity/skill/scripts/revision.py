@@ -88,6 +88,10 @@ def untracked_files(root: Path) -> list[str]:
     return [path for path in others if not path.endswith("/") and not (root / path).is_symlink()]
 
 
+def in_node_modules(path: str) -> bool:
+    return "node_modules" in PurePosixPath(path).parts
+
+
 def changed_paths(root: Path, base: str, head: str | None) -> list[str]:
     """Every changed or (for the working tree) untracked file outside node_modules, whatever its language."""
     fields = git(root, "diff", "--raw", "--no-renames", "--diff-filter=d", "-z", base,
@@ -96,7 +100,7 @@ def changed_paths(root: Path, base: str, head: str | None) -> list[str]:
     files = [path for entry, path in zip(fields[0::2], fields[1::2]) if not holds_no_code(entry)]
     if head is None:
         files += untracked_files(root)
-    return sorted({f for f in files if f and "node_modules/" not in f})
+    return sorted({f for f in files if f and not in_node_modules(f)})
 
 
 def changed_files(root: Path, base: str, head: str | None) -> list[str]:

@@ -45,21 +45,25 @@ same warning and fallback apply when no usable ancestor is within that cap.
   left out. Symlinks and submodules hold no code and are not checked. Marking a
   file `complexity-exempt`, such as a deliberately complex test fixture or
   generated code, is the only way to exempt it: it is listed and skipped.
-  Lint-disable comments (`eslint-disable`, `oxlint-disable`) and a config's
-  `ignorePatterns` don't hide functions from this check. Git reads
+  JS and TS are always scored by this action's own oxlint and rules, so
+  lint-disable comments (`eslint-disable`, `oxlint-disable`) and a
+  `.oxlintrc.json`'s `ignorePatterns`, plugins or rules set to `off` don't hide
+  functions or change scores. The complexity rules in that config count only
+  where they are stricter. Limits in a file it `extends` aren't read. Git reads
   `.gitattributes` from the measured commit. Local `.git/info/attributes` can
   override its rules, and `core.attributesFile` can supply defaults for
   unspecified paths. A `.oxlintrc.json` that loads `jsPlugins` from
   `node_modules` needs those packages installed before this step (for example
-  `pnpm install --frozen-lockfile`). The run loads string `jsPlugins` entries,
-  and named ones that supply a configured complexity rule. A config with a
-  plugin it loads needs every submodule checked out, nested ones included,
-  because a plugin can load files from any of them. Otherwise that config's
-  files are reported as not measured and the check fails. A committed plugin
-  named by a relative path, or by an absolute path into the repository, is read
-  from the measured commit, submodules at their recorded commits. One named by
-  package, and an uncommitted one under `node_modules`, run from the checked-out
-  files. Use Git 2.40 or later and check out with `fetch-depth: 0` first.
+  `pnpm install --frozen-lockfile`). If the config sets a complexity rule, the
+  run loads its string `jsPlugins` entries, and named ones that supply such a
+  rule. A config with a plugin it loads needs every submodule checked out,
+  nested ones included, because a plugin can load files from any of them.
+  Otherwise that config's files are reported as not measured and the check
+  fails. A committed plugin named by a relative path, or by an absolute path
+  into the repository, is read from the measured commit, submodules at their
+  recorded commits. One named by package, and an uncommitted one under
+  `node_modules`, run from the checked-out files. Use Git 2.40 or later and
+  check out with `fetch-depth: 0` first.
 
   ```yaml
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

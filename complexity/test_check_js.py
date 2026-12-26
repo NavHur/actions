@@ -89,14 +89,14 @@ class CheckJavaScript(JavaScriptCheckFixture):
         (self.repo / "a.js").write_text("function f() {}")
         result = self.check()
         self.assertEqual(result.returncode, 1)
-        self.assertIn(".oxlintrc.json: invalid JSON", result.stdout)
+        self.assertIn("the repository's own lint failed after scoring: invalid JSON", result.stdout)
 
     def test_unterminated_block_comment_reports_invalid_json(self):
         (self.repo / ".oxlintrc.json").write_text("{} /* dangling")
         (self.repo / "a.js").write_text("function f() {}")
         result = self.check()
         self.assertEqual(result.returncode, 1)
-        self.assertIn(".oxlintrc.json: invalid JSON", result.stdout)
+        self.assertIn("the repository's own lint failed after scoring: invalid JSON", result.stdout)
 
     def test_failed_plugin_load_leaves_other_groups_measured(self):
         config = {"jsPlugins": ["./rules.mjs"], "rules": {"pbp/cognitive-complexity": "error"}}
@@ -330,15 +330,6 @@ class CheckJavaScript(JavaScriptCheckFixture):
             ignored.write("skill/\nnode_modules\n")
         return scripts
 
-    def test_repository_plugin_does_not_require_the_fallback_plugin(self):
-        self.install_config()
-        scripts = self.uninstalled_skill()
-        (self.repo / "a.js").write_text("function f(a) { if (a) return 1; }\n")
-        result = self.check(scripts=scripts)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("f: cognitive 1", result.stdout)
-        self.assertNotIn("INCOMPLETE", result.stdout)
-
     def test_repository_oxlint_without_fallback_plugin_reports_incomplete_coverage(self):
         scripts = self.uninstalled_skill()
         (self.repo / "a.js").write_text("function f(a) { if (a) return 1; }\n")
@@ -346,7 +337,7 @@ class CheckJavaScript(JavaScriptCheckFixture):
             with self.subTest(mode=measure.__name__):
                 result = measure(scripts=scripts)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-                self.assertIn("no fallback @navhur/oxlint-rules plugin", result.stdout)
+                self.assertIn("no @navhur/oxlint-rules plugin", result.stdout)
                 self.assertIn("INCOMPLETE: 1 changed file(s) not measured (a.js)", result.stdout)
 
     def test_a_file_oxlint_cannot_parse_is_listed_but_passes_the_check(self):
