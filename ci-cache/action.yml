@@ -1,12 +1,11 @@
 name: ci-cache
 description: >-
   Runner-local CI state for self-hosted runners (ci_cache.py).
-  passed-check / passed-record skip work on a tree that already passed under a
-  key; godot-restore / godot-save replace actions/cache for a Godot project's
-  import cache. Run from the checkout's root, after actions/checkout.
+  godot-restore / godot-save replace actions/cache for a Godot project's import
+  cache. Run from the checkout's root, after actions/checkout.
 inputs:
   command:
-    description: passed-check, passed-record, godot-restore, or godot-save
+    description: godot-restore or godot-save
     required: true
   key:
     description: >-
@@ -15,7 +14,7 @@ inputs:
     required: true
 outputs:
   hit:
-    description: '"true" when passed-check or godot-restore found an entry'
+    description: '"true" when godot-restore found an entry'
     value: ${{ steps.run.outputs.hit }}
   key:
     description: godot-restore's full key
