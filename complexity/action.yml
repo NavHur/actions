@@ -11,8 +11,9 @@ description: >-
   or a usable passing ancestor, it warns and compares with the replaced commit,
   so earlier failures may be skipped. Runs
   complexity/skill's measure_complexity.py with the analyzers pinned in binaries.json and the
-  oxlint-rules cognitive-complexity rule. Use Git 2.40 or later and check out with
-  fetch-depth 0 first.
+  oxlint-rules cognitive-complexity rule. Use Git 2.40 or later; shallow
+  checkouts (`fetch-depth: 1`) fetch missing base history and changed blobs on
+  demand, and `fetch-depth: 0` skips that fetch.
 runs:
   using: composite
   steps:
@@ -23,8 +24,10 @@ runs:
         SCOPE: diff
         GH_TOKEN: ${{ github.token }}
         PUSH_BASE: ${{ github.action_path }}/../checks/push_base.py
+        ENSURE_BASE: ${{ github.action_path }}/../checks/ensure_base.py
         RUN: ${{ github.action_path }}/run.sh
       run: |
         BASE="$(python3 -I "$PUSH_BASE")"
+        BASE="$BASE" python3 -I "$ENSURE_BASE"
         # exec, so no process that still has GH_TOKEN in its environment outlives the lookup and the downloads.
         exec bash "$RUN"

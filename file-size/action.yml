@@ -5,7 +5,9 @@ description: >-
   earlier ancestor whose push run of the same workflow passed on that branch,
   which needs `actions: read` in a private repository. Without that permission
   or a usable passing ancestor, it warns and compares with the replaced commit,
-  so earlier failures may be skipped. Check out with fetch-depth 0 first.
+  so earlier failures may be skipped. Shallow checkouts (`fetch-depth: 1`)
+  fetch missing base history and changed blobs on demand, and `fetch-depth: 0`
+  skips that fetch.
 runs:
   using: composite
   steps:
@@ -15,7 +17,9 @@ runs:
         BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         GH_TOKEN: ${{ github.token }}
         PUSH_BASE: ${{ github.action_path }}/../checks/push_base.py
+        ENSURE_BASE: ${{ github.action_path }}/../checks/ensure_base.py
         RUN: ${{ github.action_path }}/run.sh
       run: |
         BASE="$(python3 -I "$PUSH_BASE")"
+        BASE="$BASE" python3 -I "$ENSURE_BASE"
         exec env -u GH_TOKEN bash "$RUN"

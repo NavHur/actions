@@ -35,16 +35,34 @@ def is_rate_limit(error: urllib.error.HTTPError) -> bool:
     return b"rate limit" in error.read().lower()
 
 
-def fetch_runs(url: str) -> list[dict]:
+def api_request(url: str) -> dict:
     request = urllib.request.Request(
         url, headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"}
     )
+    with urllib.request.urlopen(request, timeout=API_TIMEOUT_SECONDS) as response:
+        return json.load(response)
+
+
+def fetch_runs(url: str) -> list[dict]:
     try:
-        with urllib.request.urlopen(request, timeout=API_TIMEOUT_SECONDS) as response:
-            return json.load(response)["workflow_runs"]
+        return api_request(url)["workflow_runs"]
     except urllib.error.HTTPError as error:
         # How GitHub refuses a token without `actions: read`.
         if error.code == 404 or (error.code == 403 and not is_rate_limit(error)):
+            raise RunsUnreadable(str(error)) from error
+        raise
+
+
+def compare_is_ancestor(commit: str, head: str) -> bool:
+    """Whether `commit` is a strict ancestor of `head` on GitHub, for shallow checkouts lacking history."""
+    repository = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}"
+    url = f"{repository}/compare/{urllib.parse.quote(commit)}...{urllib.parse.quote(head)}?per_page=1"
+    try:
+        return api_request(url).get("status") == "ahead"
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return False
+        if error.code == 403 and not is_rate_limit(error):
             raise RunsUnreadable(str(error)) from error
         raise
 
@@ -74,17 +92,27 @@ def git_answers_yes(*args: str) -> bool:
     return result.returncode == 0
 
 
-def is_earlier(commit: str, head: str) -> bool:
+def is_shallow_repo() -> bool:
+    result = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], capture_output=True, text=True, check=True)
+    return result.stdout.strip() == "true"
+
+
+def is_earlier(commit: str, head: str, shallow: bool = False) -> bool:
     """Whether `commit` is an ancestor of HEAD. A commit that a force push dropped may not be in the checkout."""
-    if commit == head or not git_answers_yes("cat-file", "-e", commit):
+    if commit == head:
         return False
-    return git_answers_yes("merge-base", "--is-ancestor", commit, "HEAD")
+    if git_answers_yes("cat-file", "-e", commit) and git_answers_yes("merge-base", "--is-ancestor", commit, "HEAD"):
+        return True
+    if shallow and "GITHUB_API_URL" in os.environ:
+        return compare_is_ancestor(commit, head)
+    return False
 
 
 def last_passing_commit() -> str | None:
     # A rerun can be older than the newest passing run, so take the newest one behind HEAD.
     head = subprocess.run(["git", "rev-parse", "HEAD"], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
-    return next((commit for commit in passing_commits() if is_earlier(commit, head)), None)
+    shallow = is_shallow_repo()
+    return next((commit for commit in passing_commits() if is_earlier(commit, head, shallow)), None)
 
 
 def warn(message: str) -> None:

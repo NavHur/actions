@@ -30,6 +30,7 @@ class RunsApi(HTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), RunsHandler)
         self.passing: list[str] = []
+        self.compare: dict[str, tuple[int, str]] = {}
         self.status = 200
         self.error_headers: dict[str, str] = {}
         self.error_message = "Resource not accessible by integration"
@@ -42,6 +43,9 @@ class RunsHandler(BaseHTTPRequestHandler):
         assert isinstance(api, RunsApi)
         query = parse_qs(url.query)
         api.requests.append((url.path, query, self.headers["Authorization"]))
+        if "/compare/" in url.path:
+            self.handle_compare(api, url.path.rsplit("/compare/", 1)[1])
+            return
         self.send_response(api.status)
         for name, value in api.error_headers.items():
             self.send_header(name, value)
@@ -49,6 +53,14 @@ class RunsHandler(BaseHTTPRequestHandler):
         size, page = int(query["per_page"][0]), int(query.get("page", ["1"])[0])
         runs = [{"head_sha": commit} for commit in api.passing[(page - 1) * size : page * size]]
         body = {"workflow_runs": runs} if api.status == 200 else {"message": api.error_message}
+        self.wfile.write(json.dumps(body).encode())
+
+    def handle_compare(self, api: RunsApi, spec: str) -> None:
+        commit = spec.split("...", 1)[0]
+        code, state = api.compare.get(commit, (404, ""))
+        self.send_response(code)
+        self.end_headers()
+        body = {"status": state} if code == 200 else {"message": "Not Found"}
         self.wfile.write(json.dumps(body).encode())
 
     def log_message(self, format: str, *args: object) -> None:
@@ -236,6 +248,28 @@ class PushBase(unittest.TestCase):
         self.assert_base("", base="", GITHUB_EVENT_NAME="workflow_dispatch")
         self.assert_base("0" * 40, base="0" * 40)
         self.assertEqual(self.api.requests, [])
+
+    def test_a_shallow_checkout_checks_ancestry_through_the_compare_api(self):
+        remote = self.scratch / "remote.git"
+        subprocess.run(["git", "clone", "--bare", "-q", str(self.repo), str(remote)], check=True)
+        script = self.scratch / "print-base.sh"
+        script.write_text(PRINT_BASE)
+        self.api.passing = ["d" * 40, self.failed, self.passed]
+        self.api.compare = {
+            "d" * 40: (404, ""),
+            self.failed: (200, "diverged"),
+            self.passed: (200, "ahead"),
+        }
+        for action in ("checks", "complexity", "file-size"):
+            with self.subTest(action=action):
+                shallow = self.scratch / f"shallow-{action}"
+                subprocess.run(["git", "clone", "-q", "--depth=1", f"file://{remote}", str(shallow)], check=True)
+                self.repo = shallow
+                result = self.run_step(action, self.failed, script)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f"base={self.passed}\n", result.stdout)
+        compare_paths = [path for path, _, _ in self.api.requests if "/compare/" in path]
+        self.assertIn(f"/repos/NavHur/example/compare/{self.passed}...{self.head}", compare_paths)
 
 
 if __name__ == "__main__":
