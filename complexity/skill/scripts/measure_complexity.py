@@ -129,23 +129,34 @@ def measure_external(language: str, root: Path, head: str | None, files: list[st
     command, missing = analyzer(language, root)
     if command is None:
         return Analysis(unmeasured_outcomes(files, f"{LANGUAGE_NAMES[language]}: {missing} ({INSTALL})"))
-    copy_utf8(root, head, language, files, tree)
-    result = run([*command, *[str(tree / f) for f in files]], tree)
+    names, undecodable = copy_utf8(root, head, language, files, tree)
+    analysis = Analysis([unparsed_outcome(path, error) for path, error in undecodable.items()])
+    if not names:
+        return analysis
+    result = run([*command, *[str(tree / name) for name in names]], tree)
     try:
         report = json.loads(result.stdout)
     except json.JSONDecodeError:
-        return Analysis(unmeasured_outcomes(files, f"{language}: analyzer failed ({result.stderr.strip()[:300]})"))
-    analyzers.append(f"Analyzer: {language} -> {len(files)} file(s) with {command[0]}")
-    return external_analysis(report, tree)
+        reason = f"{language}: analyzer failed ({result.stderr.strip()[:300]})"
+        analysis.outcomes += unmeasured_outcomes(names.values(), reason)
+        return analysis
+    analyzers.append(f"Analyzer: {language} -> {len(names)} file(s) with {command[0]}")
+    scored = external_analysis(report, tree, names)
+    return Analysis(analysis.outcomes + scored.outcomes, scored.functions)
 
 
-def external_analysis(report: dict, tree: Path) -> Analysis:
+def unparsed_outcome(path: str, error: object) -> FileOutcome:
+    return FileOutcome(path, Outcome.UNPARSED, f"{path}: does not parse ({error})")
+
+
+def external_analysis(report: dict, tree: Path, names: dict[str, str] | None = None) -> Analysis:
+    """The scorer's report on the files in tree; `names` maps a name there to its path, where they differ."""
     analysis = Analysis([])
     for absolute, value in report.items():
-        path = str(Path(absolute).relative_to(tree))
+        name = str(Path(absolute).relative_to(tree))
+        path = (names or {}).get(name, name)
         if isinstance(value, dict):
-            analysis.outcomes.append(
-                FileOutcome(path, Outcome.UNPARSED, f"{path}: does not parse ({value.get('error')})"))
+            analysis.outcomes.append(unparsed_outcome(path, value.get("error")))
             continue
         functions = [Function(path, item["name"], item["line"], item["end_line"], item["cognitive"],
                               item["cyclomatic"]) for item in value]
@@ -167,7 +178,7 @@ def effective_limits(stricter: dict[str, int | None], pedro: dict[str, int], roo
         notes += repo_notes
         for metric, value in repo.items():
             limits["python"][metric] = min(limits["python"][metric], value)
-    tighten_for_guard(limits["gdscript"], guard, notes)
+    godot_guard.tighten(limits["gdscript"], guard, notes)
     return limits
 
 
@@ -183,43 +194,6 @@ def flag_limits(stricter: dict[str, int | None], pedro: dict[str, int], notes: l
         else:
             notes.append(f"--{metric}-limit {value} is looser than Pedro's {pedro[metric]}; ignored")
     return base
-
-
-GUARD_RULES = {"cognitive": "cognitive-complexity", "cyclomatic": "cyclomatic-complexity"}
-
-
-def tighten_for_guard(limits: dict[str, int], guard: godot_guard.Verdicts | None, notes: list[str]) -> None:
-    if guard is None:
-        return
-    for metric in GUARD_RULES:
-        limits[metric] = min(limits[metric], guard.limits[metric])
-    notes.append(f"{godot_guard.CONFIG}: repository cognitive max {guard.limits['cognitive']}, "
-                 f"cyclomatic max {guard.limits['cyclomatic']}; GDScript tagged by {guard.binary} check")
-    for rule in GUARD_RULES.values():
-        if guard.severity(rule) != "error":
-            notes.append(f"{godot_guard.CONFIG}: `{rule}` is {guard.levels.get(rule)}; lint does not fail it")
-
-
-def guard_lint(function: Function, guard: godot_guard.Verdicts) -> dict[str, tuple[str, int | None]]:
-    """The metrics godot-guard reports at the function's first line, where it puts every complexity problem.
-
-    A stale baseline entry for a function now within the limit is a baseline problem, not an excess.
-    """
-    flagged = {}
-    for metric, rule in GUARD_RULES.items():
-        severity, score = guard.at(rule, function.path, function.line), function.score(metric)
-        if severity and score is not None and score > guard.limits[metric]:
-            flagged[metric] = (severity, guard.limits[metric])
-    return flagged
-
-
-def tag_with_guard(functions: list[Function], guard: godot_guard.Verdicts | None) -> None:
-    """Functions in files godot-guard checked; the rest (excluded, hidden, outside its paths) stay untagged."""
-    if guard is None:
-        return
-    for function in functions:
-        if function.path in guard.files:
-            function.lint = guard_lint(function, guard)
 
 
 def print_result(found: Measurement) -> None:
@@ -269,13 +243,14 @@ def measure(root: Path, merge_base: str, head: str | None, files: list[str], str
     measure_languages(root, head, by_language, limits, found, pedro)
     if guard is None and read_file(root, head, godot_guard.CONFIG) is not None:
         found.unmeasure_scored(by_language.get("gdscript", []), godot_guard.UNREAD)
-    tag_with_guard(found.functions, guard)
+    godot_guard.tag(found.functions, guard)
     found.changed = [f for f in found.functions if is_changed(f, file_changes)]
     return found
 
 
 def main() -> int:
     args = arguments()
+    sys.stdout.reconfigure(errors="backslashreplace")  # a file name that is not UTF-8 still prints
     root = Path(git(Path(args.repo), "rev-parse", "--show-toplevel").strip())
     merge_base = comparison_base(root, args.base, args.head)
     files = changed_files(root, merge_base, args.head)

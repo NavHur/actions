@@ -82,9 +82,13 @@ def is_earlier(commit: str, head: str) -> bool:
     return git_answers_yes("merge-base", "--is-ancestor", commit, "HEAD")
 
 
+def head_commit() -> str:
+    return subprocess.run(["git", "rev-parse", "HEAD"], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+
+
 def last_passing_commit() -> str | None:
     # A rerun can be older than the newest passing run, so take the newest one behind HEAD.
-    head = subprocess.run(["git", "rev-parse", "HEAD"], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+    head = head_commit()
     return next((commit for commit in passing_commits() if is_earlier(commit, head)), None)
 
 
@@ -113,8 +117,8 @@ def push_base(replaced: str) -> str:
 
 def pull_request_base(event_base: str) -> str:
     """The base branch commit GitHub merged the pull request onto, or `event_base` when HEAD is not that merge."""
-    head = subprocess.run(["git", "rev-parse", "HEAD"], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
-    if head != os.environ["GITHUB_SHA"]:
+    head = head_commit()
+    if head != os.environ.get("GITHUB_SHA"):
         return event_base
     # The commit object names its parents even in a shallow checkout, where `git log` leaves them out.
     commit = subprocess.run(["git", "cat-file", "commit", head], stdout=subprocess.PIPE, check=True).stdout

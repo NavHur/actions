@@ -188,7 +188,8 @@ def exempt_files(root: Path, files: list[str], head: str | None = None) -> list[
         return []
     stdin = os.fsencode("\0".join(files) + "\0") if files else b""
     source = [f"--source={head}"] if head else []
-    fields = os.fsdecode(git_bytes(root, "check-attr", *source, "-z", "--stdin", EXEMPT_ATTRIBUTE, stdin=stdin)).split("\0")
+    output = git_bytes(root, "check-attr", *source, "-z", "--stdin", EXEMPT_ATTRIBUTE, stdin=stdin)
+    fields = os.fsdecode(output).split("\0")
     # -z prints path, attribute, value triples.
     return [path for path, value in zip(fields[0::3], fields[2::3]) if value in ("set", "true")]
 
@@ -248,17 +249,44 @@ def hunk_rows(diff: bytes) -> list[str]:
 
 def file_hunks(root: Path, base: str, head: str | None, source: str, path: str) -> list[str]:
     """The `@@` rows of the diff between exactly two files: `source` at base and `path` at head or on disk."""
+    # The scorer numbers converted lines, and a codec such as unicode_escape moves them.
+    converted = converted_python(root, head, path)
+    if converted is not None:
+        old = git_bytes(root, "show", f"{base}:{source}")
+        with tempfile.TemporaryDirectory(prefix="revision-new-") as tmp:
+            after = Path(tmp) / "after"
+            after.write_bytes(converted)
+            return hunks_against(Path(tmp), utf8_or_none(old) or old, after)
     if head:
         return hunk_rows(git_bytes(root, *DIFF_FLAGS, f"{base}:{source}", f"{head}:{path}"))
-    old = git_bytes(root, "show", f"{base}:{source}")
+    # --no-index reads .gitattributes (eol, clean filters) from the repository it runs in.
+    return hunks_against(root, git_bytes(root, "show", f"{base}:{source}"), root / path)
+
+
+def converted_python(root: Path, head: str | None, path: str) -> bytes | None:
+    """A Python file's content as UTF-8 where that differs from its bytes; None for any other file."""
+    if language_of(path) not in (None, "python"):  # no suffix: a script
+        return None
+    content = read_file_bytes(root, head, path)
+    converted = None if content is None else utf8_or_none(content)
+    return None if converted == content else converted
+
+
+def utf8_or_none(content: bytes) -> bytes | None:
+    try:
+        return as_utf8("python", content)
+    except (SyntaxError, LookupError, UnicodeError):
+        return None
+
+
+def hunks_against(cwd: Path, old: bytes, after: Path) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="revision-old-") as tmp:
         before = Path(tmp) / "before"
         before.write_bytes(old)
-        # Run in the repository: --no-index reads .gitattributes (eol, clean filters) from the working directory.
-        result = subprocess.run(["git", "-C", str(root), *DIFF_FLAGS, "--no-index", "--", str(before), str(root / path)],
+        result = subprocess.run(["git", "-C", str(cwd), *DIFF_FLAGS, "--no-index", "--", str(before), str(after)],
                                 capture_output=True, check=False)
     if result.returncode not in (0, 1):  # git diff --no-index exits 1 when the files differ
-        sys.exit(f"git diff --no-index failed for {path}: {result.stderr.decode().strip()}")
+        sys.exit(f"git diff --no-index failed for {after}: {result.stderr.decode().strip()}")
     return hunk_rows(result.stdout)
 
 
@@ -328,7 +356,7 @@ def extract(root: Path, head: str, files: list[str], tree: Path) -> None:
 
 
 def points_nowhere(path: Path) -> bool:
-    """A dangling or looping symlink. A target that exists but cannot be read is neither, so copying it still fails."""
+    """A dangling or looping symlink. An unreadable target is neither: copying it still fails."""
     if not path.is_symlink():
         return False
     try:
@@ -339,8 +367,8 @@ def points_nowhere(path: Path) -> bool:
 
 
 def left_out(directory: str, names: list[str]) -> set[str]:
-    """The entries `copytree` skips. Its own `ignore_dangling_symlinks` resolves a relative link from the process's
-    working directory, so it would skip links that work."""
+    """The entries `copytree` skips. Its `ignore_dangling_symlinks` resolves a relative link from the process's
+    working directory, so it would skip working links."""
     dangling = {name for name in names if points_nowhere(Path(directory, name))}
     return dangling | shutil.ignore_patterns("node_modules", ".eslintignore")(directory, names)
 
@@ -365,26 +393,60 @@ def replace_file(path: Path, content: bytes) -> None:
     path.write_bytes(content)
 
 
+def python_encoding(content: bytes) -> str:
+    """The declared encoding, read from an ASCII view of the first two lines: `detect_encoding` in Python 3.12 and
+    3.13 rejects a non-ASCII byte there that the compiler accepts."""
+    mark = BOM_UTF8 if content.startswith(BOM_UTF8) else b""
+    lines = content.removeprefix(BOM_UTF8).split(b"\n", 2)[:2]
+    view = mark + re.sub(rb"[^\x00-\x7f]", b"?", b"\n".join(lines))
+    return tokenize.detect_encoding(io.BytesIO(view).readline)[0]
+
+
 def as_utf8(language: str, content: bytes) -> bytes:
-    """The content as the language's compiler reads it, in the encoding the scorers read: UTF-8 without a byte-order
-    mark. Content that Python rejects stays as it is, for the scorer to reject."""
+    """The content as its compiler reads it, in the scorers' encoding: UTF-8 without a byte-order
+    mark. Python that cannot be decoded raises SyntaxError, LookupError or UnicodeError."""
     if language == "php":  # PHP reads bytes, whatever their encoding
         return content.decode(errors="replace").encode()
     if language != "python":
         return content.removeprefix(BOM_UTF8)
+    return content.decode(python_encoding(content)).encode()
+
+
+def stage_utf8_names(tree: Path, paths: list[str]) -> dict[str, str]:
+    """Rename copies whose names are not UTF-8, which the scorers reject. Returns each path by its name in tree."""
+    names = {}
+    for index, path in enumerate(paths):
+        name = os.fsencode(path).decode(errors="replace")
+        if name != path:
+            name = str(PurePosixPath(name).with_name(f"{index}~{PurePosixPath(name).name}"))
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / path).rename(tree / name)
+        names[name] = path
+    return names
+
+
+def rewrite_copy(language: str, copy: Path) -> str | None:
+    """Apply `as_utf8`; why, if it fails."""
+    if not copy.exists():
+        return None
+    content = copy.read_bytes()
     try:
-        encoding, _ = tokenize.detect_encoding(io.BytesIO(content).readline)
-        return content.decode(encoding).encode()
-    except (SyntaxError, LookupError, UnicodeError):
-        return content
+        converted = as_utf8(language, content)
+    except (SyntaxError, LookupError, UnicodeError) as error:
+        return str(error)
+    if converted != content:
+        replace_file(copy, converted)
+    return None
 
 
-def copy_utf8(root: Path, head: str | None, language: str, paths: list[str], tree: Path) -> None:
-    """Copy one language's source files into tree for its scorer."""
+def copy_utf8(root: Path, head: str | None, language: str, paths: list[str],
+              tree: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """Copy one language's files into tree, rewritten as its scorer reads them: contents by `as_utf8`, names by
+    `stage_utf8_names`. Returns the paths to score by their names in tree, and why the others cannot be decoded."""
     materialize(root, head, paths, tree)
-    for copy in (tree / path for path in paths):
-        if copy.exists():
-            replace_file(copy, as_utf8(language, copy.read_bytes()))
+    errors = {path: rewrite_copy(language, tree / path) for path in paths}
+    undecodable = {path: error for path, error in errors.items() if error is not None}
+    return stage_utf8_names(tree, [path for path in paths if path not in undecodable]), undecodable
 
 
 def read_file(root: Path, head: str | None, path: str) -> str | None:

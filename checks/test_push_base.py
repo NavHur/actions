@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -263,6 +264,17 @@ class PushBase(unittest.TestCase):
         self.git("checkout", "-q", self.failed)
         self.merge(self.head, main=self.commit("change"))
         self.assert_base(self.failed, GITHUB_EVENT_NAME="pull_request", GITHUB_SHA="d" * 40)
+
+    def test_a_pull_request_without_the_runs_commit_keeps_its_base(self):
+        env = {name: value for name, value in os.environ.items() if name != "GITHUB_SHA"}
+        result = subprocess.run(
+            [sys.executable, str(ACTIONS / "checks" / "push_base.py")],
+            cwd=self.repo,
+            env={**env, "GITHUB_EVENT_NAME": "pull_request", "BASE": self.failed},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual((result.returncode, result.stdout), (0, f"{self.failed}\n"), result.stderr)
 
     def test_other_events_keep_their_base_and_ask_nothing(self):
         self.assert_base(self.failed, GITHUB_EVENT_NAME="pull_request")

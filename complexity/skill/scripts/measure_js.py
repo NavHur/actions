@@ -26,8 +26,8 @@ from js_plugin_paths import (
     prepare_plugins,
     use_plugin_paths,
 )
-from measured_function import Analysis, FileOutcome, Outcome, read_outcomes, unmeasured_outcomes
-from revision import git, in_node_modules, materialize, read_file_bytes
+from measured_function import Analysis, FileOutcome, Function, Outcome, read_outcomes, unmeasured_outcomes
+from revision import git, in_node_modules, materialize, read_file_bytes, stage_utf8_names
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -297,15 +297,19 @@ def measure_group(root: Path, head: str | None, config_path: str | None, group: 
 def score_group(root: Path, head: str | None, oxlint: Path, group: list[str], tree: Path, label: str) -> Analysis:
     tree.mkdir()
     materialize(root, head, group, tree)
-    paths = [tree / path for path in group]
+    names = stage_utf8_names(tree, group)  # oxlint skips a file whose name is not UTF-8
+    paths = [tree / name for name in names]
     expose_disabled_code(paths)
     config = write_config(SCORING_CONFIG, tree)
     report = run_oxlint(oxlint, config, paths)
-    ignored = [str(path.relative_to(tree)) for path in ignored_files(oxlint, config, paths, report.files_read)]
-    failed = [scoring_failure(path, messages, label) for path, messages in failures(report.diagnostics, tree, group).items()]
+    ignored = [names[str(path.relative_to(tree))] for path in ignored_files(oxlint, config, paths, report.files_read)]
+    failed = [scoring_failure(names[name], messages, label)
+              for name, messages in failures(report.diagnostics, tree, names).items()]
     failed += unmeasured_outcomes(ignored, f"{label}: oxlint itself skipped {', '.join(ignored)} (as it does *.min.js); "
                                   "mark a deliberate one `complexity-exempt`")
-    functions = collect(report.diagnostics, tree, group)
+    functions = collect(report.diagnostics, tree, names)
+    for function in functions:
+        function.path = names[function.path]
     unread = {outcome.path for outcome in failed}
     return Analysis([*failed, *read_outcomes([path for path in group if path not in unread], functions)], functions)
 
@@ -323,6 +327,21 @@ def check_repository_limits(root: Path, head: str | None, config_path: str, anal
     plugin_paths = prepare_plugins(root, head, tree, config_dir, plugin_specifiers(config["jsPlugins"]), scored)
     use_plugin_paths(config, plugin_paths)
     oxlint = repository_oxlint(root, root / config_dir) or scoring_oxlint(root, config_dir)
-    failed = tag_with_oxlint(analysis.functions, oxlint, write_config(config, tree / config_dir), tree)
+    failed = tag_staged(analysis.functions, scored, oxlint, write_config(config, tree / config_dir), tree)
     return {path: f"{config_path}: the repository's own lint failed on {path} after scoring: {'; '.join(messages)}"
             for path, messages in failed.items()}
+
+
+def tag_staged(functions: list[Function], scored: list[str], oxlint: Path, config: Path,
+               tree: Path) -> dict[str, list[str]]:
+    """`tag_with_oxlint` on the copies under their UTF-8 names; functions and failures keep the files' own."""
+    names = stage_utf8_names(tree, scored)
+    staged = {path: name for name, path in names.items()}
+    for function in functions:
+        function.path = staged[function.path]
+    try:
+        failed = tag_with_oxlint(functions, oxlint, config, tree)
+    finally:
+        for function in functions:
+            function.path = names[function.path]
+    return {names[name]: messages for name, messages in failed.items()}

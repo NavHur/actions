@@ -19,8 +19,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from measured_function import LINT_UNCHECKED
-from revision import materialize, read_file, run
+from measured_function import LINT_UNCHECKED, Function
+from revision import materialize, read_file, run, stage_utf8_names
 
 CONFIG = ".godot-guard.yml"
 BASELINE = ".godot-guard-baseline.json"
@@ -28,6 +28,7 @@ MINIMUM = (0, 2)
 FORMAT = 1
 UNREAD = f"GDScript: the repository's own lint failed after scoring: no godot-guard verdicts on {CONFIG}"
 SEVERITY = {"error": "error", "warn": "warning"}
+GUARD_RULES = {"cognitive": "cognitive-complexity", "cyclomatic": "cyclomatic-complexity"}
 VERSION = re.compile(r"(\d+)\.(\d+)")
 
 
@@ -118,12 +119,26 @@ def check(root: Path, head: str | None, files: list[str], notes: list[str]) -> V
     binary = usable(root, notes)
     if binary is None:
         return None
-    if head is None:
+    utf8_names = all(os.fsencode(path).decode(errors="replace") == path for path in files)
+    if head is None and utf8_names:
         return ask(binary, root, files, notes)
     with tempfile.TemporaryDirectory(prefix="pbp-godot-guard-") as tmp:
-        settings = [name for name in (CONFIG, BASELINE) if read_file(root, head, name) is not None]
-        materialize(root, head, settings + files, Path(tmp))
-        return ask(binary, Path(tmp), files, notes)
+        return ask_copies(binary, root, head, files, Path(tmp), notes)
+
+
+def ask_copies(binary: str, root: Path, head: str | None, files: list[str], tree: Path,
+               notes: list[str]) -> Verdicts | None:
+    """godot-guard's verdicts on copies of `files`, reported under the files' own names."""
+    settings = [name for name in (CONFIG, BASELINE) if read_file(root, head, name) is not None]
+    materialize(root, head, settings + files, tree)
+    names = stage_utf8_names(tree, files)
+    verdicts = ask(binary, tree, list(names), notes)
+    if verdicts is None:
+        return None
+    verdicts.files = {names.get(path, path) for path in verdicts.files}
+    verdicts.problems = {(rule, names.get(path, path), line): severity
+                         for (rule, path, line), severity in verdicts.problems.items()}
+    return verdicts
 
 
 def ask(binary: str, cwd: Path, files: list[str], notes: list[str]) -> Verdicts | None:
@@ -143,4 +158,40 @@ def ask(binary: str, cwd: Path, files: list[str], notes: list[str]) -> Verdicts 
         key = (problem["rule"], problem["path"], problem["line"])
         if problems.get(key) != "error":
             problems[key] = SEVERITY.get(problem["level"], "error")
-    return Verdicts(binary, report["limits"], report["levels"], set(report["files"]), problems)
+    # A file godot-guard cannot parse (one with a byte-order mark, say) got no complexity verdict.
+    unread = {path for rule, path, _ in problems if rule == "parse-error"}
+    return Verdicts(binary, report["limits"], report["levels"], set(report["files"]) - unread, problems)
+
+
+def tighten(limits: dict[str, int], guard: Verdicts | None, notes: list[str]) -> None:
+    if guard is None:
+        return
+    for metric in GUARD_RULES:
+        limits[metric] = min(limits[metric], guard.limits[metric])
+    notes.append(f"{CONFIG}: repository cognitive max {guard.limits['cognitive']}, "
+                 f"cyclomatic max {guard.limits['cyclomatic']}; GDScript tagged by {guard.binary} check")
+    for rule in GUARD_RULES.values():
+        if guard.severity(rule) != "error":
+            notes.append(f"{CONFIG}: `{rule}` is {guard.levels.get(rule)}; lint does not fail it")
+
+
+def guard_lint(function: Function, guard: Verdicts) -> dict[str, tuple[str, int | None]]:
+    """The metrics godot-guard reports at the function's first line, where it puts every complexity problem.
+
+    A stale baseline entry for a function now within the limit is a baseline problem, not an excess.
+    """
+    flagged = {}
+    for metric, rule in GUARD_RULES.items():
+        severity, score = guard.at(rule, function.path, function.line), function.score(metric)
+        if severity and score is not None and score > guard.limits[metric]:
+            flagged[metric] = (severity, guard.limits[metric])
+    return flagged
+
+
+def tag(functions: list[Function], guard: Verdicts | None) -> None:
+    """Functions in files godot-guard checked; the rest (excluded, hidden, outside its paths) stay untagged."""
+    if guard is None:
+        return
+    for function in functions:
+        if function.path in guard.files:
+            function.lint = guard_lint(function, guard)

@@ -137,6 +137,26 @@ class ExemptFiles(unittest.TestCase):
         self.assertIn("setup.cfg: repository cyclomatic max 1", report)
         self.assertIn("app.py:1 f: cyclomatic 2 > 1", report)
 
+    def test_lines_that_a_python_codec_moves_still_count_as_changed(self):
+        source = "# coding: unicode_escape\n# " + "\\n" * 8 + "\ndef f(a):\n    return a\n"
+        self.commit("app.py", source)
+        self.commit("app.py", source.replace("return a", "return a or 1"))
+        report = self.score("HEAD", "HEAD~1")
+        self.assertIn("among 1 changed functions", report)
+
+    def test_a_latin1_byte_on_the_encoding_line_is_read(self):
+        # Python 3.12 and 3.13's detect_encoding rejects this line, which their compiler accepts.
+        (self.repo / "app.py").write_bytes(b"# coding: latin-1 # caf\xe9\ndef f():\n    return 1\n")
+        self.git("add", "app.py")
+        self.git("commit", "-qm", "latin-1")
+        self.assertIn("among 1 changed functions", self.score("HEAD"))
+
+    def test_an_unknown_encoding_is_listed_as_unparsed(self):
+        self.commit("app.py", "# coding: unknown_codec\ndef f():\n    return 1\n")
+        report = self.score("HEAD")
+        self.assertIn("UNPARSED: 1 changed file(s) do not parse (app.py)", report)
+        self.assertIn("unknown encoding", report)
+
     def test_a_submodule_named_like_a_source_file_is_not_measured(self):
         module = self.repo / "three.py"
         module.mkdir()
