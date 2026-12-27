@@ -14,11 +14,33 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
 RUN = Path(__file__).resolve().parent / "run.sh"
+
+
+def start_not_found_server(test: unittest.TestCase) -> str:
+    """A local server that answers 404 so binaries.py falls back to `gh release download`."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_port}"
+
+
 OVERSIZED = "x" * 20_001 + "\n"  # one line, over file-size's 20,000-byte cap
 OVER_COMPLEXITY = """\
 def nested(a, b, c):
@@ -158,14 +180,27 @@ export default {{ meta: {{ name: "pbp" }}, rules: {{ "cognitive-complexity": rul
             git=f'echo "${{GH_TOKEN+token}}:$*" >>"{git_log}"\nexec "{shutil.which("git")}" "$@"',
             gh=f'echo "$GH_TOKEN" >>"{gh_log}"\nexit 1',  # stops the run at its first download
         )
+        server_url = start_not_found_server(self)
         for run in (RUN, RUN.parents[1] / "complexity/run.sh"):
-            with self.subTest(run=run.parent.name), mock.patch.dict(os.environ, PATH=path, GH_TOKEN="dummy"):
+            with (
+                self.subTest(run=run.parent.name),
+                mock.patch.dict(os.environ, PATH=path, GH_TOKEN="dummy", GITHUB_SERVER_URL=server_url),
+            ):
                 git_log.unlink(missing_ok=True)
                 gh_log.unlink(missing_ok=True)
                 result = self.run_action(run=run)
                 self.assertEqual(gh_log.read_text(), "dummy\n", result.stdout)
                 calls = git_log.read_text().splitlines()
                 self.assertEqual([call for call in calls if call.startswith("token:")], [])
+
+    def test_js_only_change_skips_release_binary_downloads(self):
+        self.commit({"ok.js": "export const one = 1;\n"})
+        gh_log = self.scratch / "gh.log"
+        path = self.stub_path(gh=f'echo "$*" >>"{gh_log}"\nexit 1')
+        with mock.patch.dict(os.environ, PATH=path, GITHUB_SERVER_URL=start_not_found_server(self)):
+            result = self.run_action()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(gh_log.exists())
 
     def test_no_stop_marker_means_the_command_does_not_run(self):
         ran = self.scratch / "ran"
@@ -189,7 +224,7 @@ export default {{ meta: {{ name: "pbp" }}, rules: {{ "cognitive-complexity": rul
     def test_a_failed_download_shows_its_reason_in_the_output(self):
         path = self.stub_path(gh="echo '401 Unauthorized' >&2\nexit 1")
         self.commit({"ok.py": SIMPLE})
-        with mock.patch.dict(os.environ, PATH=path):
+        with mock.patch.dict(os.environ, PATH=path, GITHUB_SERVER_URL=start_not_found_server(self)):
             result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("gh release download failed: 401 Unauthorized", result.stdout)

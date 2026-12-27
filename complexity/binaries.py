@@ -1,6 +1,6 @@
 """Install the pinned release binaries in binaries.json into ~/.local/bin.
 
-    python3 binaries.py MANIFEST BACKUP [--apply]
+    python3 binaries.py MANIFEST BACKUP [--apply] [--only NAME[,NAME...]]
 
 Each entry names a GitHub repository, a release tag, and the sha256 of the
 `<name>-<target>.tar.gz` asset for each target this fleet runs. The binary is
@@ -13,25 +13,34 @@ rollback. A file already at ~/.local/bin/<name> that is not this link (a
 
 Prints one plan line per change, in bin/sync's format. A download whose
 checksum differs from the manifest is refused and nothing is installed.
-Downloads go through `gh release download`, so a private repository's release
-(fleet's own) works wherever gh is signed in, or GH_TOKEN is set in CI.
+Public releases download directly over HTTPS; private releases (HTTP 401/403/404)
+fall back to `gh release download` using GH_TOKEN or the signed-in gh session.
 """
 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
+import os
 import platform
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HOME = Path.home()
 BIN = HOME / ".local" / "bin"
 STORE = HOME / ".local" / "share" / "fleet" / "bin"
+FETCH_ATTEMPTS = 3
+RETRY_BACKOFF_SECONDS = 1
+DOWNLOAD_TIMEOUT_SECONDS = 60
 TARGETS = {
     ("Darwin", "arm64"): "aarch64-apple-darwin",
     ("Linux", "x86_64"): "x86_64-unknown-linux-gnu",
@@ -47,12 +56,49 @@ def short(path: Path) -> str:
     return f"~/{path.relative_to(HOME)}" if path.is_relative_to(HOME) else str(path)
 
 
-def download(repo: str, tag: str, asset: str, expected: str, into: Path) -> Path:
-    archive = into / "asset.tar.gz"
+def release_url(repo: str, tag: str, asset: str) -> str:
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    return f"{server}/{repo}/releases/download/{tag}/{asset}"
+
+
+def download_once(repo: str, tag: str, asset: str, archive: Path) -> bool:
+    """One direct HTTPS attempt; returns False when gh fallback should run."""
+    try:
+        with urllib.request.urlopen(release_url(repo, tag, asset), timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
+            archive.write_bytes(response.read())
+        return True
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403, 404):
+            return False
+        if error.code < 500:
+            raise SystemExit(f"{repo} {tag} {asset}: download failed: {error}") from error
+        raise
+
+
+def download_direct(repo: str, tag: str, asset: str, archive: Path) -> bool:
+    """Download a public release asset directly over HTTPS with retries. Returns False for gh fallback."""
+    last_error: Exception | None = None
+    for attempt in range(1, FETCH_ATTEMPTS + 1):
+        try:
+            return download_once(repo, tag, asset, archive)
+        except (OSError, http.client.HTTPException) as error:
+            last_error = error
+        if attempt < FETCH_ATTEMPTS:
+            time.sleep(RETRY_BACKOFF_SECONDS * 2 ** (attempt - 1))
+    raise SystemExit(f"{repo} {tag} {asset}: download failed: {last_error}")
+
+
+def download_via_gh(repo: str, tag: str, asset: str, archive: Path) -> None:
     fetched = subprocess.run(["gh", "release", "download", tag, "--repo", repo, "--pattern", asset,
                               "--output", str(archive), "--clobber"], capture_output=True, text=True)
     if fetched.returncode != 0:
         raise SystemExit(f"{repo} {tag} {asset}: gh release download failed: {fetched.stderr.strip()}")
+
+
+def download(repo: str, tag: str, asset: str, expected: str, into: Path) -> Path:
+    archive = into / "asset.tar.gz"
+    if not download_direct(repo, tag, asset, archive):
+        download_via_gh(repo, tag, asset, archive)
     actual = hashlib.sha256(archive.read_bytes()).hexdigest()
     if actual != expected:
         raise SystemExit(f"{repo} {tag} {asset}: sha256 {actual} does not match binaries.json ({expected})")
@@ -91,13 +137,28 @@ def clear_link(link: Path, backup: Path, apply: bool) -> None:
         retire(link, backup)
 
 
-def install(name: str, entry: dict, target: str, backup: Path, apply: bool) -> None:
-    binary = STORE / name / entry["tag"] / name
+def binary_path(name: str, entry: dict) -> Path:
+    return STORE / name / entry["tag"] / name
+
+
+def needs_install(name: str, entry: dict) -> bool:
+    binary = binary_path(name, entry)
     link = BIN / name
-    if link.is_symlink() and link.readlink() == binary and binary.exists():
-        return
-    if apply:
-        fetch_binary(name, entry, target, binary)  # first, so a failed download leaves the old binary in place
+    return not (link.is_symlink() and link.readlink() == binary and binary.exists())
+
+
+def fetch_binary(name: str, entry: dict, target: str) -> None:
+    binary = binary_path(name, entry)
+    if not binary.exists():
+        asset = f"{name}-{target}.tar.gz"
+        member = entry.get("member", name).replace("{target}", target)
+        with tempfile.TemporaryDirectory() as scratch:
+            unpack(download(entry["repo"], entry["tag"], asset, entry["sha256"][target], Path(scratch)), member, binary)
+
+
+def finish_install(name: str, entry: dict, target: str, backup: Path, apply: bool) -> None:
+    binary = binary_path(name, entry)
+    link = BIN / name
     clear_link(link, backup, apply)
     say("binary", f"{name} {entry['tag']} ({target})")
     if not apply:
@@ -106,12 +167,37 @@ def install(name: str, entry: dict, target: str, backup: Path, apply: bool) -> N
     link.symlink_to(binary)
 
 
-def fetch_binary(name: str, entry: dict, target: str, binary: Path) -> None:
-    if not binary.exists():
-        asset = f"{name}-{target}.tar.gz"
-        member = entry.get("member", name).replace("{target}", target)
-        with tempfile.TemporaryDirectory() as scratch:
-            unpack(download(entry["repo"], entry["tag"], asset, entry["sha256"][target], Path(scratch)), member, binary)
+def parse_only(argv: list[str]) -> set[str] | None:
+    raw: list[str] = []
+    args = iter(argv)
+    for arg in args:
+        if arg == "--only":
+            raw.append(next(args, ""))
+        elif arg.startswith("--only="):
+            raw.append(arg.split("=", 1)[1])
+    selected = {item for chunk in raw for item in chunk.split(",") if item}
+    return selected or None
+
+
+def select_pending(manifest: dict, only: set[str] | None, target: str) -> list[tuple[str, dict]]:
+    entries = manifest["binaries"].items()
+    chosen = [(name, entry) for name, entry in entries if only is None or name in only]
+    pending: list[tuple[str, dict]] = []
+    for name, entry in chosen:
+        if target not in entry["sha256"]:
+            say("warning", f"{name} {entry['tag']} has no {target} build; skipping")
+        elif needs_install(name, entry):
+            pending.append((name, entry))
+    return pending
+
+
+def fetch_all(pending: list[tuple[str, dict]], target: str) -> None:
+    if len(pending) <= 1:
+        for name, entry in pending:
+            fetch_binary(name, entry, target)
+        return
+    with ThreadPoolExecutor(len(pending)) as pool:
+        list(pool.map(lambda item: fetch_binary(item[0], item[1], target), pending))
 
 
 def main(argv: list[str]) -> int:
@@ -120,11 +206,11 @@ def main(argv: list[str]) -> int:
     if target is None:
         say("warning", f"no release target for {platform.system()} {platform.machine()}; skipping binaries")
         return 0
-    for name, entry in manifest["binaries"].items():
-        if target not in entry["sha256"]:
-            say("warning", f"{name} {entry['tag']} has no {target} build; skipping")
-            continue
-        install(name, entry, target, backup, apply)
+    pending = select_pending(manifest, parse_only(argv[2:]), target)
+    if apply:
+        fetch_all(pending, target)
+    for name, entry in pending:
+        finish_install(name, entry, target, backup, apply)
     return 0
 
 
