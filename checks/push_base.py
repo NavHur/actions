@@ -2,7 +2,8 @@
 
 Usage: push_base.py, in the checkout, with BASE set to the pull request's base or the commit a push replaced.
 
-A pull request keeps BASE. The commit a push replaced may have failed these checks, or its run may have been
+The pull request's base in GitHub's event can be older than the commit GitHub merged it onto, so a checkout of that
+merge is compared with that commit. The commit a push replaced may have failed these checks, or its run may have been
 cancelled, so a push is compared with the newest ancestor whose push run of the same workflow passed.
 Only the commit goes to stdout; messages and annotations go to stderr.
 """
@@ -110,11 +111,26 @@ def push_base(replaced: str) -> str:
     return passing
 
 
+def pull_request_base(event_base: str) -> str:
+    """The base branch commit GitHub merged the pull request onto, or `event_base` when HEAD is not that merge."""
+    head = subprocess.run(["git", "rev-parse", "HEAD"], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+    if head != os.environ["GITHUB_SHA"]:
+        return event_base
+    # The commit object names its parents even in a shallow checkout, where `git log` leaves them out.
+    commit = subprocess.run(["git", "cat-file", "commit", head], stdout=subprocess.PIPE, check=True).stdout
+    header = commit.partition(b"\n\n")[0].split(b"\n")
+    parents = [line.removeprefix(b"parent ").decode() for line in header if line.startswith(b"parent ")]
+    return parents[0] if len(parents) == 2 else event_base
+
+
 def main() -> None:
     base = os.environ.get("BASE", "")
+    event = os.environ.get("GITHUB_EVENT_NAME")
     replaces_a_commit = base not in ("", NO_COMMIT)
     on_a_branch = os.environ.get("GITHUB_REF_TYPE") == "branch"
-    if os.environ.get("GITHUB_EVENT_NAME") == "push" and on_a_branch and replaces_a_commit:
+    if event == "pull_request":
+        base = pull_request_base(base)
+    elif event == "push" and on_a_branch and replaces_a_commit:
         base = push_base(base)
     print(base)
 
