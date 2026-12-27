@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shlex
@@ -322,6 +323,24 @@ def extract(root: Path, head: str, files: list[str], tree: Path) -> None:
             target.chmod(0o755)
 
 
+def points_nowhere(path: Path) -> bool:
+    """A dangling or looping symlink. A target that exists but cannot be read is neither, so copying it still fails."""
+    if not path.is_symlink():
+        return False
+    try:
+        path.stat()
+    except OSError as error:
+        return error.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
+    return False
+
+
+def left_out(directory: str, names: list[str]) -> set[str]:
+    """The entries `copytree` skips. Its own `ignore_dangling_symlinks` resolves a relative link from the process's
+    working directory, so it would skip links that work."""
+    dangling = {name for name in names if points_nowhere(Path(directory, name))}
+    return dangling | shutil.ignore_patterns("node_modules", ".eslintignore")(directory, names)
+
+
 def materialize(root: Path, head: str | None, paths: list[str], tree: Path) -> None:
     if not paths:
         return
@@ -332,7 +351,7 @@ def materialize(root: Path, head: str | None, paths: list[str], tree: Path) -> N
         source, target = root / path, tree / path
         target.parent.mkdir(parents=True, exist_ok=True)
         if source.is_dir():
-            shutil.copytree(source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("node_modules", ".eslintignore"))
+            shutil.copytree(source, target, dirs_exist_ok=True, ignore=left_out)
         elif source.exists():
             shutil.copy2(source, target)
 
