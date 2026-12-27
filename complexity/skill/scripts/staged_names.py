@@ -17,8 +17,6 @@ def clipped(text: str, limit: int) -> str:
 def fitted_name(prefix: str, name: str) -> str:
     """prefix + name, cut to the length a file system accepts. Keeps the suffix, which picks the scorer."""
     suffix = PurePosixPath(name).suffix
-    if len(suffix.encode()) > NAME_MAX_BYTES // 2:  # no language's suffix, and it may not fit
-        suffix = ""
     return prefix + clipped(name.removesuffix(suffix), NAME_MAX_BYTES - len((prefix + suffix).encode())) + suffix
 
 
