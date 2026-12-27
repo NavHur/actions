@@ -45,66 +45,82 @@ runs:
         path: ${{ runner.temp }}/godot-zip
         key: godot-zip-${{ runner.os }}-${{ runner.arch }}-${{ inputs.godot-version }}
     # The cache holds the release's zip, so the same checksum covers a download and a restore.
-    - if: inputs.install-godot == 'true'
+    # Godot verify/unzip, godot-guard download/verify, and import-key hashing run in parallel.
+    - id: import-key
+      if: inputs.install-godot == 'true'
       shell: bash
       env:
         VERSION: ${{ inputs.godot-version }}
         GODOT_ARCH: ${{ steps.arch.outputs.godot }}
         ZIPS: ${{ runner.temp }}/godot-zip
         DEST: ${{ runner.temp }}/godot-bin
+        TARGET: ${{ steps.arch.outputs.target }}
+        BINARIES: ${{ github.action_path }}/../complexity/binaries.json
+        INSTALL_GUARD: ${{ github.action_path }}/install_guard.sh
+        CI_CACHE: ${{ github.action_path }}/../ci-cache/ci_cache.py
+        FLEET_CI_STATE: ${{ runner.temp }}/fleet-ci
+        RESTORE_IMPORT_CACHE: ${{ inputs.restore-import-cache }}
       run: |
-        declare -A sums=(
-          [4.7.1-stable/x86_64]=c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba
-          [4.7.1-stable/arm64]=8f527179cd4ae58b402fa265fe817dc505e5b6b14574f309efe57113be562ac1
-        )
-        expected=${sums[$VERSION/$GODOT_ARCH]:-}
-        if [[ -z $expected ]]; then
-          echo "::error title=setup-godot::no checksum for Godot $VERSION $GODOT_ARCH; add it to setup-godot"
+        logs=$(mktemp -d "${RUNNER_TEMP:-/tmp}/setup-godot-XXXXXX")
+        trap 'rm -rf "$logs"' EXIT
+        (
+          declare -A sums=(
+            [4.7.1-stable/x86_64]=c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba
+            [4.7.1-stable/arm64]=8f527179cd4ae58b402fa265fe817dc505e5b6b14574f309efe57113be562ac1
+          )
+          expected=${sums[$VERSION/$GODOT_ARCH]:-}
+          if [[ -z $expected ]]; then
+            echo "::error title=setup-godot::no checksum for Godot $VERSION $GODOT_ARCH; add it to setup-godot"
+            exit 1
+          fi
+          zip="Godot_v${VERSION}_linux.${GODOT_ARCH}.zip"
+          matches() { echo "$expected  $ZIPS/$zip" | sha256sum -c -; }
+          if [[ ! -f $ZIPS/$zip ]] || ! matches; then
+            mkdir -p "$ZIPS"
+            curl -sSfL --retry 3 -o "$ZIPS/$zip" \
+              "https://github.com/godotengine/godot-builds/releases/download/$VERSION/$zip"
+            matches
+          fi
+          mkdir -p "$DEST"
+          unzip -q -o "$ZIPS/$zip" -d "$DEST"
+          mv "$DEST/Godot_v${VERSION}_linux.${GODOT_ARCH}" "$DEST/godot"
+          chmod +x "$DEST/godot"
+        ) >"$logs/godot.log" 2>&1 &
+        godot_pid=$!
+
+        bash "$INSTALL_GUARD" >"$logs/guard.log" 2>&1 &
+        guard_pid=$!
+
+        # Pins asset mtimes and computes the key only; the empty state directory keeps it from restoring.
+        key_pid=""
+        if [[ $RESTORE_IMPORT_CACHE == true ]]; then
+          GITHUB_OUTPUT="$logs/key.out" python3 "$CI_CACHE" godot-restore "godot-$VERSION" >"$logs/key.log" 2>&1 &
+          key_pid=$!
+        fi
+
+        failed=0
+        wait "$godot_pid" || failed=1
+        wait "$guard_pid" || failed=1
+        if [[ -n $key_pid ]]; then
+          wait "$key_pid" || failed=1
+        fi
+        cat "$logs/godot.log" "$logs/guard.log"
+        [[ -f $logs/key.log ]] && cat "$logs/key.log"
+        if ((failed)); then
           exit 1
         fi
-        zip="Godot_v${VERSION}_linux.${GODOT_ARCH}.zip"
-        matches() { echo "$expected  $ZIPS/$zip" | sha256sum -c -; }
-        if [[ ! -f $ZIPS/$zip ]] || ! matches; then
-          mkdir -p "$ZIPS"
-          curl -sSfL --retry 3 -o "$ZIPS/$zip" \
-            "https://github.com/godotengine/godot-builds/releases/download/$VERSION/$zip"
-          matches
-        fi
-        mkdir -p "$DEST"
-        unzip -q -o "$ZIPS/$zip" -d "$DEST"
-        mv "$DEST/Godot_v${VERSION}_linux.${GODOT_ARCH}" "$DEST/godot"
-        chmod +x "$DEST/godot"
-    - if: inputs.install-godot == 'true'
+        [[ -f $logs/key.out ]] && cat "$logs/key.out" >> "$GITHUB_OUTPUT"
+        echo "$DEST" >> "$GITHUB_PATH"
+        echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+    - if: inputs.install-godot != 'true'
       shell: bash
-      run: echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
-    - shell: bash
       env:
         TARGET: ${{ steps.arch.outputs.target }}
         BINARIES: ${{ github.action_path }}/../complexity/binaries.json
+        INSTALL_GUARD: ${{ github.action_path }}/install_guard.sh
       run: |
-        # -I keeps a json.py in the checkout from being imported.
-        pinned=$(python3 -I -c 'import json,sys; e=json.load(open(sys.argv[1]))["binaries"]["godot-guard"]
-        print(e["tag"][1:], e["sha256"][sys.argv[2]])' "$BINARIES" "$TARGET")
-        read -r pinned_version expected <<<"$pinned"
-        VERSION=$pinned_version
-        asset="godot-guard-$TARGET.tar.gz"
-        curl -sSfL --retry 3 -o "$RUNNER_TEMP/$asset" \
-          "https://github.com/NavHur/godot-guard/releases/download/v$VERSION/$asset"
-        echo "$expected  $RUNNER_TEMP/$asset" | sha256sum -c -
-        mkdir -p .venv/bin
-        tar -xzf "$RUNNER_TEMP/$asset" -C .venv/bin godot-guard
-        chmod +x .venv/bin/godot-guard
-        rm "$RUNNER_TEMP/$asset"
+        bash "$INSTALL_GUARD"
         echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-    # Pins asset mtimes and computes the key only; the empty state directory keeps it from restoring.
-    - id: import-key
-      if: inputs.install-godot == 'true' && inputs.restore-import-cache == 'true'
-      shell: bash
-      env:
-        CI_CACHE: ${{ github.action_path }}/../ci-cache/ci_cache.py
-        FLEET_CI_STATE: ${{ runner.temp }}/fleet-ci
-        VERSION: ${{ inputs.godot-version }}
-      run: python3 "$CI_CACHE" godot-restore "godot-$VERSION"
     - id: import-cache
       if: inputs.install-godot == 'true' && inputs.restore-import-cache == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
