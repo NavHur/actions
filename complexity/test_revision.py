@@ -234,6 +234,16 @@ class ExemptFiles(unittest.TestCase):
         self.assertGreater(len(("0~" * 6 + decoded).encode()), 255)  # the next one is too long for a file
         self.assert_staged_apart({invalid: "first\n", **taken})
 
+    def test_staging_a_cut_name_keeps_the_markers_before_its_suffix(self):
+        for ending in (".min.js", ".d.ts"):
+            with self.subTest(ending=ending):
+                [name] = self.assert_staged_apart({"a" * 100 + "\udce9" * 60 + ending: "first\n"})
+                self.assertTrue(name.endswith(ending), name)
+
+    def test_staging_a_directory_steps_around_a_file_with_its_name(self):
+        blocker = "\ufffd" * 85  # 255 bytes, which the 90-byte directory is cut to
+        self.assert_staged_apart({blocker: "first\n", "\udce9" * 90 + "/b.py": "second\n"})
+
     def assert_staged_apart(self, contents):
         for path, text in contents.items():
             try:
@@ -245,7 +255,8 @@ class ExemptFiles(unittest.TestCase):
         self.assertEqual({path: (self.repo / name).read_text() for name, path in names.items()}, contents)
         for name in names:
             name.encode()  # the scorers reject a name that is not UTF-8
-            self.assertTrue(name.endswith(".py"), name)
+            self.assertEqual(Path(name).suffix, Path(names[name]).suffix, name)
+        return names
 
     def test_a_converted_file_diffs_in_a_read_only_repository(self):
         (self.repo / "app.py").write_bytes(b"# coding: latin-1\n# caf\xe9\n")
