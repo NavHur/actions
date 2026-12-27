@@ -6,7 +6,6 @@ import errno
 import io
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -16,6 +15,8 @@ from codecs import BOM_UTF8
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from shebang import runs_python
+
 HOST_CHECK = os.path.expanduser("~/.local/bin/host-check")
 LANGUAGES = {
     "js": {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".svelte", ".vue", ".astro"},
@@ -24,15 +25,6 @@ LANGUAGES = {
     "php": {".php"},
     "rust": {".rs"},
 }
-
-
-PYTHON_COMMAND = re.compile(r"(?:\S*/)?(?:(?:python|pypy)[\d.]*t?|uv(?: -\S+)* run)(?!\S)")
-ENV_SPLIT_STRING = re.compile(r"^(?:-[i0v]*S|--split-string=?)")
-# The `env` options that take the next word as their value.
-ENV_TAKES_VALUE = re.compile(r"-[i0v]*[uCa]|--(?:unset|chdir|argv0)")
-# Quoted text and other escapes are `kept`. The rest is an unquoted `\_` separator, a `\c` that ends the string,
-# or a comment that starts a word.
-ENV_SPACING = re.compile(r"""(?P<kept>'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\\[^_c])|\\_(?:#.*)?|\\c.*|(?<!\S)#.*""")
 
 
 def language_of(path: str) -> str | None:
@@ -137,37 +129,6 @@ def python_scripts(root: Path, head: str | None, paths: list[str]) -> set[str]:
     return {path for path, content in zip(paths, contents) if runs_python(content)}
 
 
-def runs_python(content: bytes) -> bool:
-    """Whether the first line is a shebang that runs Python, directly or through `env`."""
-    line = content.split(b"\n", 1)[0]
-    if not line.startswith(b"#!"):
-        return False
-    text = line[2:].decode(errors="replace").strip()
-    words = text.split()
-    if words and PurePosixPath(words[0]).name == "env":
-        words = env_command(text.removeprefix(words[0]))
-    return bool(PYTHON_COMMAND.match(" ".join(words)))
-
-
-def keep_or_space(match: re.Match[str]) -> str:
-    return match["kept"] or " "
-
-
-def env_command(arguments: str) -> list[str]:
-    """The command that follows `env`'s options and assignments, with its arguments; empty if quoting is broken."""
-    try:
-        words = iter(shlex.split(ENV_SPACING.sub(keep_or_space, arguments)))
-    except ValueError:
-        return []
-    for word in words:
-        word = ENV_SPLIT_STRING.sub("", word)
-        if ENV_TAKES_VALUE.fullmatch(word):
-            next(words, None)
-        elif word and not word.startswith("-") and "=" not in word:
-            return [word, *words]
-    return []
-
-
 def first_line(path: Path) -> bytes:
     """An unreadable file raises, so it cannot pass as having no shebang."""
     with path.open("rb") as script:
@@ -253,14 +214,17 @@ def file_hunks(root: Path, base: str, head: str | None, source: str, path: str) 
     converted = converted_python(root, head, path)
     if converted is not None:
         old = git_bytes(root, "show", f"{base}:{source}")
-        with tempfile.TemporaryDirectory(prefix="revision-new-") as tmp:
-            after = Path(tmp) / "after"
-            after.write_bytes(converted)
-            return hunks_against(Path(tmp), utf8_or_none(old) or old, after)
+        # Blobs, so that `--path` applies .gitattributes (eol, clean filters) to a working-tree file by its own path.
+        old_id = write_blob(root, utf8_or_none(old) or old, "--no-filters")
+        new_id = write_blob(root, converted, "--no-filters" if head else f"--path={path}")
+        return diff_rows(root, path, (0,), old_id, new_id)
     if head:
         return hunk_rows(git_bytes(root, *DIFF_FLAGS, f"{base}:{source}", f"{head}:{path}"))
-    # --no-index reads .gitattributes (eol, clean filters) from the repository it runs in.
-    return hunks_against(root, git_bytes(root, "show", f"{base}:{source}"), root / path)
+    return hunks_against(root, git_bytes(root, "show", f"{base}:{source}"), path)
+
+
+def write_blob(root: Path, content: bytes, filtering: str) -> str:
+    return git_bytes(root, "hash-object", "-w", filtering, "--stdin", stdin=content).decode().strip()
 
 
 def converted_python(root: Path, head: str | None, path: str) -> bytes | None:
@@ -279,14 +243,18 @@ def utf8_or_none(content: bytes) -> bytes | None:
         return None
 
 
-def hunks_against(cwd: Path, old: bytes, after: Path) -> list[str]:
+def hunks_against(root: Path, old: bytes, path: str) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="revision-old-") as tmp:
         before = Path(tmp) / "before"
         before.write_bytes(old)
-        result = subprocess.run(["git", "-C", str(cwd), *DIFF_FLAGS, "--no-index", "--", str(before), str(after)],
-                                capture_output=True, check=False)
-    if result.returncode not in (0, 1):  # git diff --no-index exits 1 when the files differ
-        sys.exit(f"git diff --no-index failed for {after}: {result.stderr.decode().strip()}")
+        # --no-index reads .gitattributes from the repository it runs in, and exits 1 when the files differ.
+        return diff_rows(root, path, (0, 1), "--no-index", "--", str(before), str(root / path))
+
+
+def diff_rows(root: Path, path: str, statuses: tuple[int, ...], *operands: str) -> list[str]:
+    result = subprocess.run(["git", "-C", str(root), *DIFF_FLAGS, *operands], capture_output=True, check=False)
+    if result.returncode not in statuses:
+        sys.exit(f"git diff failed for {path}: {result.stderr.decode().strip()}")
     return hunk_rows(result.stdout)
 
 
@@ -418,7 +386,9 @@ def stage_utf8_names(tree: Path, paths: list[str]) -> dict[str, str]:
     for index, path in enumerate(paths):
         name = os.fsencode(path).decode(errors="replace")
         if name != path:
-            name = str(PurePosixPath(name).with_name(f"{index}~{PurePosixPath(name).name}"))
+            staged, prefix = PurePosixPath(name), f"{index}~"
+            while os.path.lexists(tree / (name := str(staged.with_name(prefix + staged.name)))):
+                prefix += f"{index}~"  # never rename onto another file's copy
             (tree / name).parent.mkdir(parents=True, exist_ok=True)
             (tree / path).rename(tree / name)
         names[name] = path

@@ -9,9 +9,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from complexity.skill.scripts.revision import exempt_files, extract
+from js_skill import SCRIPTS
 
-MEASURE = Path(__file__).resolve().parent / "skill" / "scripts" / "measure_complexity.py"
+sys.path.insert(0, str(SCRIPTS))
+
+from revision import diff_changes, exempt_files, extract, file_hunks, stage_utf8_names  # noqa: E402
+
+MEASURE = SCRIPTS / "measure_complexity.py"
 MARKER = "app.py complexity-exempt\n"
 
 
@@ -183,6 +187,38 @@ class ExemptFiles(unittest.TestCase):
         self.git("add", ".gitattributes")
         self.git("commit", "-qm", "encoding")
         self.assertIn("among 1 changed functions", self.score("HEAD", "HEAD~2"))
+
+    def test_line_endings_that_git_normalizes_do_not_change_a_converted_file(self):
+        source = b"# coding: latin-1\n# caf\xe9\ndef f():\n    return 1\n"
+        (self.repo / "sub").mkdir()
+        (self.repo / "sub/app.py").write_bytes(source)
+        self.git("add", "sub/app.py")
+        self.git("commit", "-qm", "latin-1")
+        # One real edit: Git does not list a file whose line endings alone differ.
+        (self.repo / "sub/app.py").write_bytes(source.replace(b"return 1", b"return 2").replace(b"\n", b"\r\n"))
+        for pattern in ("*.py", "sub/*.py"):
+            with self.subTest(pattern=pattern):
+                (self.repo / ".gitattributes").write_text(f"{pattern} text eol=lf\n")
+                self.assertEqual(diff_changes(self.repo, "HEAD", None, ["sub/app.py"])["sub/app.py"].added, {4})
+
+    def test_a_failed_diff_of_a_converted_file_names_that_file(self):
+        self.commit("app.py", "# coding: latin-1\n")
+        (self.repo / "app.py").write_bytes(b"# coding: latin-1\n# caf\xe9\n")
+        with mock.patch("revision.DIFF_FLAGS", ["diff", "--no-such-option"]):
+            with self.assertRaisesRegex(SystemExit, "git diff failed for app.py: "):
+                file_hunks(self.repo, "HEAD", None, "app.py", "app.py")
+
+    def test_staging_a_name_does_not_overwrite_another_files_copy(self):
+        # The first name holds an unpaired surrogate, which is how a byte that is not UTF-8 reads.
+        invalid, taken = "caf\udce9.py", "0~caf\ufffd.py"
+        contents = {invalid: "first\n", taken: "second\n"}
+        for path, text in contents.items():
+            try:
+                (self.repo / path).write_text(text)
+            except OSError:
+                self.skipTest("this file system refuses a name that is not UTF-8")
+        names = stage_utf8_names(self.repo, list(contents))
+        self.assertEqual({path: (self.repo / name).read_text() for name, path in names.items()}, contents)
 
     def test_a_missing_object_fails_with_gits_reason(self):
         self.commit("app.py", "def f():\n    return 1\n")
