@@ -25,7 +25,12 @@ class CheckRootPlugin(JavaScriptCheckFixture):
     def test_dangling_links_beside_a_root_plugin_do_not_stop_the_run(self):
         self.write_root_plugin(standalone_plugin())
         (self.repo / "sub").mkdir()
-        for link, target in [("gone", "missing"), ("sub/gone", "/missing/file"), ("loop", "loop")]:
+        for link, target in [
+            ("gone", "missing"),
+            ("sub/gone", "/missing/file"),
+            ("loop", "loop"),
+            ("thorn", "a.js/missing"),
+        ]:
             (self.repo / link).symlink_to(target)
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -56,6 +61,18 @@ class CheckRootPlugin(JavaScriptCheckFixture):
         self.addCleanup(locked.rmdir)
         locked.chmod(0)
         (self.repo / "secret").symlink_to(locked / "file")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Permission denied", result.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a file whatever its mode")
+    def test_a_link_to_an_unreadable_file_is_not_skipped(self):
+        self.write_root_plugin(standalone_plugin())
+        outside = tempfile.TemporaryDirectory(prefix="pbp-unreadable-")
+        self.addCleanup(outside.cleanup)
+        unreadable = Path(outside.name) / "file"
+        unreadable.touch(mode=0)
+        (self.repo / "secret").symlink_to(unreadable)
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("Permission denied", result.stderr)
