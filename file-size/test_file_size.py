@@ -26,8 +26,9 @@ class Repo:
         self.git("config", "user.email", "test@example.com")
         self.git("config", "user.name", "Test")
 
-    def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.path, check=True, text=True, capture_output=True).stdout
+    def git(self, *args, stdin=None):
+        command = ["git", *args]
+        return subprocess.run(command, cwd=self.path, check=True, text=True, capture_output=True, input=stdin).stdout
 
     def write(self, name, text):
         (self.path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -87,6 +88,20 @@ class FileSizeTest(unittest.TestCase):
         result = self.repo.run("check", "--staged")
         self.assertEqual(result.returncode, 0)
         self.assertIn("did not grow", result.stdout)
+
+    def test_a_file_whose_name_is_not_utf8_is_measured(self):
+        name = os.fsdecode(b"caf\xe9.txt")
+        for text, status, message in (
+            (BIG + "more\n", 1, "caf\ufffd.txt: 20,006 bytes, new"),
+            (BIG, 0, "did not grow"),
+        ):
+            # Through the index, since macOS refuses to create a file with this name.
+            blob = self.repo.git("hash-object", "-w", "--stdin", stdin=text).strip()
+            self.repo.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
+            result = self.repo.run("check", "--staged")
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertIn(message, result.stdout)
+            self.repo.git("commit", "-q", "-m", "commit")
 
     def test_renamed_over_cap_file_is_not_new(self):
         self.repo.commit(**{"old.py": BIG})

@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import unittest
+from codecs import BOM_UTF8
 
 from js_skill import SCRIPTS
 from scratch_repo import AT_THE_LIMIT, JS_OVER_THE_LIMIT, OVER_THE_LIMIT, ScratchRepo
@@ -69,6 +70,20 @@ class Languages(ScratchRepo):
     def test_an_over_limit_function_fails_in_every_file_type(self):
         files = {f"over{suffix}": text for suffix, text in OVER_THE_LIMIT_BY_SUFFIX.items()}
         self.commit_all(files)
+        self.assert_over(list(files))
+
+    def test_a_file_in_an_encoding_its_language_reads_is_measured(self):
+        latin1 = b"caf\xe9\n"
+        files = {
+            "mark.py": BOM_UTF8 + OVER_THE_LIMIT.encode(),
+            "mark.rs": BOM_UTF8 + RUST_OVER_THE_LIMIT.encode(),
+            "mark.gd": BOM_UTF8 + GDSCRIPT_OVER_THE_LIMIT.encode(),
+            "latin1.py": b"# coding: latin-1\n# " + latin1 + OVER_THE_LIMIT.encode(),
+            "latin1.php": PHP_OVER_THE_LIMIT.encode() + b"// " + latin1,
+        }
+        for path, content in files.items():
+            (self.repo / path).write_bytes(content)
+        self.commit_all({})
         self.assert_over(list(files))
 
     def test_a_script_without_a_suffix_is_python_when_its_shebang_says_so(self):

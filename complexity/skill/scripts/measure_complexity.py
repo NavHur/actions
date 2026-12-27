@@ -75,8 +75,8 @@ import godot_guard
 from measure_js import measure_js
 from measured_function import (LINT_UNCHECKED, Analysis, FileOutcome, Function, Measurement, Outcome, pedro_limits,
                                read_outcomes, unmeasured_outcomes)
-from revision import (LANGUAGES, EXEMPT_ATTRIBUTE, FileChanges, changed_files, diff_changes, exempt_files, git,
-                      github_owner, language_of, materialize, read_file, run)
+from revision import (LANGUAGES, EXEMPT_ATTRIBUTE, FileChanges, changed_files, copy_utf8, diff_changes, exempt_files,
+                      git, github_owner, language_of, read_file, run)
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -129,7 +129,7 @@ def measure_external(language: str, root: Path, head: str | None, files: list[st
     command, missing = analyzer(language, root)
     if command is None:
         return Analysis(unmeasured_outcomes(files, f"{LANGUAGE_NAMES[language]}: {missing} ({INSTALL})"))
-    materialize(root, head, files, tree)
+    copy_utf8(root, head, language, files, tree)
     result = run([*command, *[str(tree / f) for f in files]], tree)
     try:
         report = json.loads(result.stdout)

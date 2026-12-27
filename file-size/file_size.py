@@ -361,7 +361,8 @@ def cap_label():
 
 
 def describe(finding):
-    return f"  {finding.path}: {finding.size:,} bytes"
+    path = finding.path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")  # print refuses surrogates
+    return f"  {path}: {finding.size:,} bytes"
 
 
 def describe_change(finding):

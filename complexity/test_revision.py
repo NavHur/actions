@@ -124,6 +124,19 @@ class ExemptFiles(unittest.TestCase):
         self.git("commit", "-qam", "latin-1")
         self.assertIn("UNPARSED: 1 changed file(s) do not parse (app.py)", self.score("HEAD", "HEAD~1"))
 
+    def test_names_and_configuration_that_are_not_utf8_do_not_stop_the_check(self):
+        self.commit("app.py", "def f():\n    return 1\n")
+        (self.repo / "setup.cfg").write_bytes(b"# caf\xe9\n[flake8]\nmax-complexity = 1\n")
+        (self.repo / "app.py").write_text("def f(a):\n    return a or 1\n")
+        self.git("add", "-A")
+        # Through the index, since macOS refuses to create a file whose name is not UTF-8.
+        blob = subprocess.check_output(["git", "rev-parse", ":app.py"], cwd=self.repo, text=True).strip()
+        self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{os.fsdecode(bytes([0xE9]))}.txt")
+        self.git("commit", "-qm", "latin-1")
+        report = self.score("HEAD", "HEAD~1")
+        self.assertIn("setup.cfg: repository cyclomatic max 1", report)
+        self.assertIn("app.py:1 f: cyclomatic 2 > 1", report)
+
     def test_a_submodule_named_like_a_source_file_is_not_measured(self):
         module = self.repo / "three.py"
         module.mkdir()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import io
 import os
 import re
 import shlex
@@ -10,6 +11,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tokenize
+from codecs import BOM_UTF8
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -46,7 +49,8 @@ def git_bytes(root: Path, *args: str, stdin: bytes | None = None) -> bytes:
 
 
 def git(root: Path, *args: str) -> str:
-    return git_bytes(root, *args).decode()
+    """Git's output as text, in which a path that is not UTF-8 still names its file."""
+    return os.fsdecode(git_bytes(root, *args))
 
 
 GITHUB_HOST = r"(?:ssh\.)?github\.com"
@@ -182,9 +186,9 @@ def exempt_files(root: Path, files: list[str], head: str | None = None) -> list[
     # With a revision, Git runs even for no files, so a Git without `check-attr --source` fails the run.
     if not files and not head:
         return []
-    stdin = ("\0".join(files) + "\0").encode() if files else b""
+    stdin = os.fsencode("\0".join(files) + "\0") if files else b""
     source = [f"--source={head}"] if head else []
-    fields = git_bytes(root, "check-attr", *source, "-z", "--stdin", EXEMPT_ATTRIBUTE, stdin=stdin).decode().split("\0")
+    fields = os.fsdecode(git_bytes(root, "check-attr", *source, "-z", "--stdin", EXEMPT_ATTRIBUTE, stdin=stdin)).split("\0")
     # -z prints path, attribute, value triples.
     return [path for path, value in zip(fields[0::3], fields[2::3]) if value in ("set", "true")]
 
@@ -356,9 +360,37 @@ def materialize(root: Path, head: str | None, paths: list[str], tree: Path) -> N
             shutil.copy2(source, target)
 
 
+def replace_file(path: Path, content: bytes) -> None:
+    path.unlink(missing_ok=True)  # a copy of a read-only file is read-only too
+    path.write_bytes(content)
+
+
+def as_utf8(language: str, content: bytes) -> bytes:
+    """The content as the language's compiler reads it, in the encoding the scorers read: UTF-8 without a byte-order
+    mark. Content that Python rejects stays as it is, for the scorer to reject."""
+    if language == "php":  # PHP reads bytes, whatever their encoding
+        return content.decode(errors="replace").encode()
+    if language != "python":
+        return content.removeprefix(BOM_UTF8)
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(content).readline)
+        return content.decode(encoding).encode()
+    except (SyntaxError, LookupError, UnicodeError):
+        return content
+
+
+def copy_utf8(root: Path, head: str | None, language: str, paths: list[str], tree: Path) -> None:
+    """Copy one language's source files into tree for its scorer."""
+    materialize(root, head, paths, tree)
+    for copy in (tree / path for path in paths):
+        if copy.exists():
+            replace_file(copy, as_utf8(language, copy.read_bytes()))
+
+
 def read_file(root: Path, head: str | None, path: str) -> str | None:
     if head:
-        result = subprocess.run(["git", "-C", str(root), "show", f"{head}:{path}"], capture_output=True, text=True)
+        result = subprocess.run(["git", "-C", str(root), "show", f"{head}:{path}"],
+                                capture_output=True, text=True, errors="replace")
         return result.stdout if result.returncode == 0 else None
     target = root / path
     return target.read_text(errors="replace") if target.exists() else None
