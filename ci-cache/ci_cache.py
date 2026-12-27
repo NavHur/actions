@@ -123,7 +123,7 @@ def side_files(pinned, tracked):
 
 
 def file_digest(name):
-    return name.encode() + b"\0" + hashlib.sha256(Path(name).read_bytes()).digest()
+    return os.fsencode(name) + b"\0" + hashlib.sha256(Path(name).read_bytes()).digest()
 
 
 def pinned_assets_key(prefix):
@@ -134,7 +134,7 @@ def pinned_assets_key(prefix):
     for unchanged assets, and the key makes a hit mean identical assets.
     """
     listed = subprocess.run(["git", "ls-files", "-z"], check=True, capture_output=True).stdout
-    tracked = listed.decode().split("\0")
+    tracked = os.fsdecode(listed).split("\0")
     pinned = pinned_assets(tracked)
     digest = hashlib.sha256()
     for name in sorted(pinned):
