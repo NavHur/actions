@@ -151,18 +151,23 @@ def prefetch_diff_blobs(base: str, env: dict[str, str]) -> None:
         git("fetch", "--no-tags", "--no-write-fetch-head", "origin", *chunk, env=env)
 
 
-def main() -> int:
-    base = os.environ.get("BASE", "")
-    if base in ("", NO_COMMIT):
-        return 0
+def ensure_base(base: str) -> None:
     found = merge_base(base)
-    if found is not None and not is_promisor():
-        return 0
+    promisor = is_promisor()
+    if found is not None and not promisor:
+        return
     env = fetch_env()
     if found is None and is_shallow():
         found = fetch_history(base, env)
-    if found is not None and is_promisor():
+        promisor = is_promisor()
+    if found is not None and promisor:
         prefetch_diff_blobs(found, env)
+
+
+def main() -> int:
+    base = os.environ.get("BASE", "")
+    if base not in ("", NO_COMMIT):
+        ensure_base(base)
     return 0
 
 

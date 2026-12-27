@@ -32,6 +32,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -167,14 +168,15 @@ def finish_install(name: str, entry: dict, target: str, backup: Path, apply: boo
     link.symlink_to(binary)
 
 
+def only_chunk(arg: str, args: Iterator[str]) -> str:
+    if arg == "--only":
+        return next(args, "")
+    return arg.split("=", 1)[1] if arg.startswith("--only=") else ""
+
+
 def parse_only(argv: list[str]) -> set[str] | None:
-    raw: list[str] = []
     args = iter(argv)
-    for arg in args:
-        if arg == "--only":
-            raw.append(next(args, ""))
-        elif arg.startswith("--only="):
-            raw.append(arg.split("=", 1)[1])
+    raw = [only_chunk(arg, args) for arg in args]
     selected = {item for chunk in raw for item in chunk.split(",") if item}
     return selected or None
 
