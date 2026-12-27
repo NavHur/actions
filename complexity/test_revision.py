@@ -13,7 +13,8 @@ from js_skill import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 
-from revision import diff_changes, exempt_files, extract, file_hunks, stage_utf8_names  # noqa: E402
+from revision import diff_changes, exempt_files, extract, file_hunks  # noqa: E402
+from staged_names import stage_utf8_names  # noqa: E402
 
 MEASURE = SCRIPTS / "measure_complexity.py"
 MARKER = "app.py complexity-exempt\n"
@@ -219,6 +220,45 @@ class ExemptFiles(unittest.TestCase):
                 self.skipTest("this file system refuses a name that is not UTF-8")
         names = stage_utf8_names(self.repo, list(contents))
         self.assertEqual({path: (self.repo / name).read_text() for name, path in names.items()}, contents)
+
+    def test_staging_keeps_a_long_name_within_the_file_systems_limit(self):
+        # Each byte that is not UTF-8 reads as a three-byte replacement character.
+        long_name = "a" * 250 + "\udce9.py"
+        long_directory = "\udce9" * 90 + "/b.py"
+        self.assert_staged_apart({long_name: "first\n", long_directory: "second\n"})
+
+    def test_staging_finds_a_free_name_when_every_prefixed_name_is_taken(self):
+        invalid = "a" * 239 + "\udce9.py"
+        decoded = "a" * 239 + "\ufffd.py"
+        taken = {("0~" * count + decoded): f"{count}\n" for count in range(1, 6)}
+        self.assertGreater(len(("0~" * 6 + decoded).encode()), 255)  # the next one is too long for a file
+        self.assert_staged_apart({invalid: "first\n", **taken})
+
+    def assert_staged_apart(self, contents):
+        for path, text in contents.items():
+            try:
+                (self.repo / path).parent.mkdir(exist_ok=True)
+                (self.repo / path).write_text(text)
+            except OSError:
+                self.skipTest("this file system refuses a name that is not UTF-8")
+        names = stage_utf8_names(self.repo, list(contents))
+        self.assertEqual({path: (self.repo / name).read_text() for name, path in names.items()}, contents)
+        for name in names:
+            name.encode()  # the scorers reject a name that is not UTF-8
+            self.assertTrue(name.endswith(".py"), name)
+
+    def test_a_converted_file_diffs_in_a_read_only_repository(self):
+        (self.repo / "app.py").write_bytes(b"# coding: latin-1\n# caf\xe9\n")
+        self.git("add", "app.py")
+        self.git("commit", "-qm", "latin-1")
+        (self.repo / "app.py").write_bytes(b"# coding: latin-1\n# caf\xe9 au lait\n")
+        objects = self.repo / ".git/objects"
+        for directory in [objects, *(path for path in objects.rglob("*") if path.is_dir())]:
+            self.addCleanup(directory.chmod, directory.stat().st_mode)
+            directory.chmod(0o555)
+        before = sorted(objects.rglob("*"))
+        self.assertEqual(diff_changes(self.repo, "HEAD", None, ["app.py"])["app.py"].added, {2})
+        self.assertEqual(sorted(objects.rglob("*")), before)
 
     def test_a_missing_object_fails_with_gits_reason(self):
         self.commit("app.py", "def f():\n    return 1\n")

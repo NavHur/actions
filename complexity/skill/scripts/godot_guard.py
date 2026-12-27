@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from measured_function import LINT_UNCHECKED, Function
-from revision import materialize, read_file, run, stage_utf8_names
+from revision import materialize, read_file, run
+from staged_names import stage_utf8_names
 
 CONFIG = ".godot-guard.yml"
 BASELINE = ".godot-guard-baseline.json"

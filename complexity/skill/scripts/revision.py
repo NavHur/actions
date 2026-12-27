@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from shebang import runs_python
+from staged_names import stage_utf8_names
 
 HOST_CHECK = os.path.expanduser("~/.local/bin/host-check")
 LANGUAGES = {
@@ -33,8 +34,8 @@ def language_of(path: str) -> str | None:
     return next((name for name, suffixes in LANGUAGES.items() if suffix in suffixes), None)
 
 
-def git_bytes(root: Path, *args: str, stdin: bytes | None = None) -> bytes:
-    result = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, check=False)
+def git_bytes(root: Path, *args: str, stdin: bytes | None = None, env: dict[str, str] | None = None) -> bytes:
+    result = subprocess.run(["git", "-C", str(root), *args], input=stdin, env=env, capture_output=True, check=False)
     if result.returncode != 0:
         sys.exit(f"git {' '.join(args)} failed: {result.stderr.decode().strip()}")
     return result.stdout
@@ -214,17 +215,26 @@ def file_hunks(root: Path, base: str, head: str | None, source: str, path: str) 
     converted = converted_python(root, head, path)
     if converted is not None:
         old = git_bytes(root, "show", f"{base}:{source}")
-        # Blobs, so that `--path` applies .gitattributes (eol, clean filters) to a working-tree file by its own path.
-        old_id = write_blob(root, utf8_or_none(old) or old, "--no-filters")
-        new_id = write_blob(root, converted, "--no-filters" if head else f"--path={path}")
-        return diff_rows(root, path, (0,), old_id, new_id)
+        return blob_hunks(root, path, utf8_or_none(old) or old, converted, "--no-filters" if head else f"--path={path}")
     if head:
         return hunk_rows(git_bytes(root, *DIFF_FLAGS, f"{base}:{source}", f"{head}:{path}"))
     return hunks_against(root, git_bytes(root, "show", f"{base}:{source}"), path)
 
 
-def write_blob(root: Path, content: bytes, filtering: str) -> str:
-    return git_bytes(root, "hash-object", "-w", filtering, "--stdin", stdin=content).decode().strip()
+def blob_hunks(root: Path, path: str, old: bytes, new: bytes, new_filtering: str) -> list[str]:
+    """Diff two contents as blobs, so that `--path` applies .gitattributes (eol, clean filters) to a working-tree
+    file by its own path. The blobs go to a scratch object store: the repository may be read-only."""
+    objects = str(root / git(root, "rev-parse", "--git-path", "objects").removesuffix("\n"))
+    quoted = objects.replace("\\", "\\\\").replace('"', '\\"')  # the path may hold the list's `:` separator
+    alternates = [f'"{quoted}"', os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")]
+    with tempfile.TemporaryDirectory(prefix="revision-objects-") as scratch:
+        env = {**os.environ, "GIT_OBJECT_DIRECTORY": scratch,
+               "GIT_ALTERNATE_OBJECT_DIRECTORIES": os.pathsep.join(filter(None, alternates))}
+        old_id, new_id = [
+            git_bytes(root, "hash-object", "-w", filtering, "--stdin", stdin=content, env=env).decode().strip()
+            for content, filtering in ((old, "--no-filters"), (new, new_filtering))
+        ]
+        return diff_rows(root, path, (0,), old_id, new_id, env=env)
 
 
 def converted_python(root: Path, head: str | None, path: str) -> bytes | None:
@@ -251,8 +261,10 @@ def hunks_against(root: Path, old: bytes, path: str) -> list[str]:
         return diff_rows(root, path, (0, 1), "--no-index", "--", str(before), str(root / path))
 
 
-def diff_rows(root: Path, path: str, statuses: tuple[int, ...], *operands: str) -> list[str]:
-    result = subprocess.run(["git", "-C", str(root), *DIFF_FLAGS, *operands], capture_output=True, check=False)
+def diff_rows(root: Path, path: str, statuses: tuple[int, ...], *operands: str,
+              env: dict[str, str] | None = None) -> list[str]:
+    command = ["git", "-C", str(root), *DIFF_FLAGS, *operands]
+    result = subprocess.run(command, env=env, capture_output=True, check=False)
     if result.returncode not in statuses:
         sys.exit(f"git diff failed for {path}: {result.stderr.decode().strip()}")
     return hunk_rows(result.stdout)
@@ -378,21 +390,6 @@ def as_utf8(language: str, content: bytes) -> bytes:
     if language != "python":
         return content.removeprefix(BOM_UTF8)
     return content.decode(python_encoding(content)).encode()
-
-
-def stage_utf8_names(tree: Path, paths: list[str]) -> dict[str, str]:
-    """Rename copies whose names are not UTF-8, which the scorers reject. Returns each path by its name in tree."""
-    names = {}
-    for index, path in enumerate(paths):
-        name = os.fsencode(path).decode(errors="replace")
-        if name != path:
-            staged, prefix = PurePosixPath(name), f"{index}~"
-            while os.path.lexists(tree / (name := str(staged.with_name(prefix + staged.name)))):
-                prefix += f"{index}~"  # never rename onto another file's copy
-            (tree / name).parent.mkdir(parents=True, exist_ok=True)
-            (tree / path).rename(tree / name)
-        names[name] = path
-    return names
 
 
 def rewrite_copy(language: str, copy: Path) -> str | None:

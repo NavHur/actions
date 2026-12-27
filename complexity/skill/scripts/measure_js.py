@@ -27,7 +27,8 @@ from js_plugin_paths import (
     use_plugin_paths,
 )
 from measured_function import Analysis, FileOutcome, Function, Outcome, read_outcomes, unmeasured_outcomes
-from revision import git, in_node_modules, materialize, read_file_bytes, stage_utf8_names
+from revision import git, in_node_modules, materialize, read_file_bytes
+from staged_names import stage_utf8_names
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
