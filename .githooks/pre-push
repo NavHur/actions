@@ -1,9 +1,29 @@
 #!/usr/bin/env bash
-# The Python gate before a push: format check, lint, typecheck, and the unittest suites.
+# Before a push: the Python gate (format check, lint, typecheck, the unittest suites), the crate's checks when the
+# branch changes the scorer, and the rules' tests when it changes them. CI also runs parity and max-props.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# Git exports GIT_DIR to a linked worktree's hooks, and the suites' fixtures would then commit to this repository.
+git_vars=$(git rev-parse --local-env-vars)
+for name in $git_vars; do unset "$name"; done
 
 if [[ ${HOST_CHECK_ACTIVE:-} != 1 ]] && command -v host-check >/dev/null; then
-  exec host-check bash -c 'ruff format --check . && make lint && make typecheck && make test'
+  exec host-check bash .githooks/pre-push
 fi
-ruff format --check . && make lint && make typecheck && make test
+
+# Also true when there is no origin/main to compare with.
+branch_changes() { ! git diff --quiet origin/main...HEAD -- "$@"; }
+
+ruff format --check .
+make lint
+make typecheck
+if branch_changes crates Cargo.toml Cargo.lock clippy.toml rust-toolchain.toml; then make rust; fi
+if branch_changes oxlint-rules; then
+  # CI lets pnpm replace a node_modules that another version made, without a prompt.
+  (cd oxlint-rules/max-props && CI=true pnpm install --frozen-lockfile)
+  make plugin-typecheck rules
+fi
+# The complexity and checks suites download releases under a scratch HOME, where gh has no sign-in.
+GH_TOKEN=${GH_TOKEN:-$(gh auth token)}
+export GH_TOKEN
+make -j4 test

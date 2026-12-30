@@ -198,8 +198,16 @@ or install the pinned pbp-complexity and godot-guard from this checkout:
 Put `~/.local/bin` on PATH for the installed analyzers. The action installs
 the pins into a scratch directory automatically.
 
-`make hooks` points Git at `.githooks/`: a staged-only ruff check before each
-commit and the Python gate before each push. Run the scorer and plugin
-checks above separately. The measurer that came from fleet
+`make hooks`, once per clone, points Git at `.githooks/`. Before each commit,
+staged Python goes through ruff and staged Rust through rustfmt. Before each
+push, the Python gate runs, plus `make rust` when the branch changes the crate
+and `make plugin-typecheck rules` when it changes `oxlint-rules/`. Run
+`make parity` and `make max-props` separately.
+
+`scripts/ci-heavy.sh` runs everything CI runs, from a full clone with uv, Node
+24, rustup and a signed-in `gh`. buildbox runs it when `main` has changed
+(NavHur/fleet#454).
+
+The measurer that came from fleet
 (`file_size.py`, `binaries.py`, `complexity/skill/`) is still left out of the
 formatter and of ty; bringing it in is its own change.

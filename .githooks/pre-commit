@@ -1,19 +1,27 @@
 #!/usr/bin/env bash
-# Fast staged-only gate: ruff format --check and ruff check on the staged bytes of each Python file, read from
-# the index so unstaged edits neither hide nor cause a failure. Runs on stock macOS bash 3.2.
+# Fast staged-only gate: ruff format --check and ruff check on the staged bytes of each Python file, and rustfmt
+# --check on each Rust file's, read from the index so unstaged edits neither hide nor cause a failure. Runs on stock
+# macOS bash 3.2.
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 
 # A temp file rather than process substitution, so a failing git stops the hook under set -e.
 list=$(mktemp)
 trap 'rm -f "$list"' EXIT
-git diff --cached --name-only --diff-filter=ACMR -z -- '*.py' >"$list"
+git diff --cached --name-only --diff-filter=ACMR -z -- '*.py' '*.rs' >"$list"
 [[ -s $list ]] || exit 0
 
 # --force-exclude keeps ruff.toml's [format] exclude; it matches absolute stdin filenames only.
 check_staged() {
-  local list=$1 root=$2 f failed=0
+  local list=$1 root=$2 f diff failed=0
   while IFS= read -r -d '' f; do
+    if [[ $f == *.rs ]]; then
+      # From stdin, rustfmt reads neither Cargo.toml's edition nor the modules the file names.
+      # It exits 0 on a difference there, and prints it.
+      diff=$(git show ":$f" | rustfmt --check --edition 2024) || failed=1
+      [[ -z $diff ]] || { echo "rustfmt: $f would be reformatted"; failed=1; }
+      continue
+    fi
     git show ":$f" | ruff format --force-exclude --check --stdin-filename "$root/$f" - >/dev/null ||
       { echo "ruff format: $f would be reformatted"; failed=1; }
     git show ":$f" | ruff check --force-exclude --quiet --stdin-filename "$root/$f" - || failed=1

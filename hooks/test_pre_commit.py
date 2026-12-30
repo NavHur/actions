@@ -16,7 +16,9 @@ class PreCommitTest(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
         self.git("init", "-q")
-        shutil.copy(HERE.parent / "ruff.toml", self.root)
+        # rustup may have no default toolchain.
+        for config in ("ruff.toml", "rust-toolchain.toml"):
+            shutil.copy(HERE.parent / config, self.root)
 
     def git(self, *args: str) -> None:
         subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
@@ -43,6 +45,18 @@ class PreCommitTest(unittest.TestCase):
 
     def test_formatted_index_accepted_despite_unformatted_worktree(self) -> None:
         self.stage("sample.py", "x = 1\n", "x=1\n")
+        result = self.hook()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_unformatted_rust_index_rejected(self) -> None:
+        self.stage("lib.rs", "fn main(){}\n", "fn main() {}\n")
+        result = self.hook()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rustfmt: lib.rs would be reformatted", result.stdout)
+
+    def test_formatted_rust_index_accepted(self) -> None:
+        # No other.rs exists, and `async` needs an edition later than rustfmt's default.
+        self.stage("lib.rs", "mod other;\n\nasync fn run() {}\n", "async fn run(){}\n")
         result = self.hook()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

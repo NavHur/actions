@@ -14,19 +14,14 @@ typecheck:
 
 # complexity runs the action in a scratch repository.
 # checks runs file-size and complexity in one run: the second still runs when the first fails, and either failure fails it.
-test:
-	python3 -m unittest discover -s file-size -p "test_*.py"
-	python3 -m unittest discover -s ci-cache -p "test_*.py"
-	python3 -m unittest discover -s complexity -p "test_*.py"
-	python3 -m unittest discover -s checks -p "test_*.py"
-	python3 -m unittest discover -s tag -p "test_*.py"
-	python3 -m unittest discover -s release -p "test_*.py"
-	python3 -m unittest discover -s run-parallel -p "test_*.py"
-	python3 -m unittest discover -s setup-vp-ci -p "test_*.py"
-	python3 -m unittest discover -s setup-godot -p "test_*.py"
-	python3 -m unittest discover -s hooks -p "test_*.py"
-	python3 -m unittest discover -s lint -p "test_*.py"
-	python3 -m unittest discover -s crates/pbp-complexity -p "test_*.py"
+# Each test file is its own target, so `make -j4 test` runs them side by side.
+SUITES := file-size ci-cache complexity checks tag release run-parallel setup-vp-ci setup-godot hooks lint \
+	crates/pbp-complexity
+TEST_FILES := $(wildcard $(addsuffix /test_*.py,$(SUITES)))
+.PHONY: $(TEST_FILES)
+test: $(TEST_FILES)
+$(TEST_FILES):
+	python3 -m unittest discover -s $(@D) -p $(@F)
 
 # The pbp-complexity crate: format, lints (clippy's cognitive_complexity at NavHur's limit), and its tests.
 rust:
@@ -58,6 +53,7 @@ rules:
 plugin-typecheck:
 	$(MAX_PROPS)/node_modules/.bin/tsc -p $(MAX_PROPS)/tsconfig.json
 
-# Use .githooks: a staged-only ruff check before each commit, the Python gate before each push.
+# Use .githooks: staged-only ruff and rustfmt checks before each commit; before each push, the Python gate and the
+# tests of a changed scorer or rule.
 hooks:
 	git config core.hooksPath .githooks
