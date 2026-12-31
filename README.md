@@ -16,9 +16,12 @@ if the highest stable tag's commit is not an ancestor of the pushed commit.
 That push may remain untagged rather than publishing a newer version on
 older code.
 
-`file-size`, `complexity` and `checks` compare a pull request with its base,
-and a merge queue run with the commit it merges onto. They compare a branch
-push with the newest earlier ancestor whose push run of the same workflow
+`file-size`, `complexity` and `checks` compare a pull request with the commit
+on its base branch that GitHub merged it onto for the run, so what others
+merged in the meantime doesn't count as its change. A job that checks out the
+pull request's own head is compared with the base in GitHub's event, which can
+be older. A merge queue run is compared with the commit it merges onto, and a
+branch push with the newest earlier ancestor whose push run of the same workflow
 passed on that branch, so a push that failed or was cancelled is checked again
 with the next one. In a private repository this needs `actions: read` in the
 job's `permissions`, next to `contents: read`. Without that permission, or with

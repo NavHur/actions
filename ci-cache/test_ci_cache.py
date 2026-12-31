@@ -142,6 +142,11 @@ class CiCacheTest(unittest.TestCase):
         self.repo.commit(files)
         return self.repo.run("godot-restore", "godot-4.7.1")["key"]
 
+    @unittest.skipIf(sys.platform == "darwin", "macOS refuses to create a file whose name is not UTF-8")
+    def test_an_image_whose_name_is_not_utf8_is_keyed(self):
+        image = os.fsdecode(b"art/caf\xe9.png")
+        self.assertNotEqual(self.restored_key({image: "png"}), self.restored_key({image: "new png"}))
+
     def test_a_changed_import_script_changes_the_key(self):
         for reference in ("res://tools/post.gd", "uid://c8a1b2"):
             with self.subTest(reference=reference):

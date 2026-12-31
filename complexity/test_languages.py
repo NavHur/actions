@@ -11,6 +11,8 @@ import os
 import subprocess
 import sys
 import unittest
+from codecs import BOM_UTF8
+from unittest import mock
 
 from js_skill import SCRIPTS
 from scratch_repo import AT_THE_LIMIT, JS_OVER_THE_LIMIT, OVER_THE_LIMIT, ScratchRepo
@@ -70,6 +72,67 @@ class Languages(ScratchRepo):
         files = {f"over{suffix}": text for suffix, text in OVER_THE_LIMIT_BY_SUFFIX.items()}
         self.commit_all(files)
         self.assert_over(list(files))
+
+    def test_a_file_in_an_encoding_its_language_reads_is_measured(self):
+        latin1 = b"caf\xe9\n"
+        files = {
+            "mark.py": BOM_UTF8 + OVER_THE_LIMIT.encode(),
+            "mark.rs": BOM_UTF8 + RUST_OVER_THE_LIMIT.encode(),
+            "mark.gd": BOM_UTF8 + GDSCRIPT_OVER_THE_LIMIT.encode(),
+            "latin1.py": b"# coding: latin-1\n# " + latin1 + OVER_THE_LIMIT.encode(),
+            "latin1.php": PHP_OVER_THE_LIMIT.encode() + b"// " + latin1,
+        }
+        for path, content in files.items():
+            (self.repo / path).write_bytes(content)
+        self.commit_all({})
+        self.assert_over(list(files))
+
+    def commit_latin1_names(self, files: dict[str, str]) -> None:
+        """Commit files under names ending in a Latin-1 byte, through the index, beside whatever is staged."""
+        for suffix, text in files.items():
+            (self.repo / "source").write_text(text)
+            blob = self.git("hash-object", "-w", "source").strip()
+            name = os.fsdecode(b"caf\xe9" + suffix.encode())
+            self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
+        (self.repo / "source").unlink()
+        self.git("commit", "-qm", "latin-1 names")
+
+    @unittest.skipIf(sys.platform == "darwin", "macOS refuses to create a file whose name is not UTF-8")
+    def test_a_file_whose_name_is_not_utf8_is_measured_and_printed(self):
+        suffixes = (".py", ".php", ".rs", ".gd", ".js")
+        (self.repo / ".gitattributes").write_text("*.pyw complexity-exempt\n")
+        (self.repo / "plain.py").write_text(OVER_THE_LIMIT)
+        self.git("add", "-A")
+        self.commit_latin1_names({s: OVER_THE_LIMIT_BY_SUFFIX[s] for s in (*suffixes, ".pyw")})
+        # A strict stdout, as under en_US.UTF-8.
+        with mock.patch.dict(os.environ, {"PYTHONIOENCODING": "utf-8:strict"}):
+            self.assert_over(["plain.py", *(f"caf\\udce9{s}" for s in suffixes)])
+
+    @unittest.skipIf(sys.platform == "darwin", "macOS refuses to create a file whose name is not UTF-8")
+    def test_godot_guard_reads_a_file_whose_name_is_not_utf8(self):
+        (self.repo / ".godot-guard.yml").write_text("limits: {cognitive: 5}\n")
+        self.git("add", "-A")
+        self.commit_latin1_names({".gd": GDSCRIPT_AT_THE_LIMIT})
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("caf\\udce9.gd:1 nested: cognitive 6 > 5 [lint: error]", result.stdout)
+
+    @unittest.skipIf(sys.platform == "darwin", "macOS refuses to create a file whose name is not UTF-8")
+    def test_the_repositorys_oxlint_config_judges_a_file_whose_name_is_not_utf8(self):
+        (self.repo / ".oxlintrc.json").write_text('{"rules": {"complexity": ["error", {"max": 2}]}}')
+        self.git("add", "-A")
+        self.commit_latin1_names({".js": JS_OVER_THE_LIMIT})
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("caf\\udce9.js:1 nested: cognitive 11 > 6", result.stdout)
+        self.assertIn("[lint: error]", result.stdout)
+
+    def test_a_file_godot_guard_cannot_parse_is_not_said_to_pass_its_lint(self):
+        (self.repo / "mark.gd").write_bytes(BOM_UTF8 + GDSCRIPT_OVER_THE_LIMIT.encode())
+        self.commit_all({".godot-guard.yml": "limits: {cognitive: 5}\n"})
+        result = self.run_action()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("mark.gd:1 nested: cognitive 10 > 5 [not lint-checked]", result.stdout)
 
     def test_a_script_without_a_suffix_is_python_when_its_shebang_says_so(self):
         python = {

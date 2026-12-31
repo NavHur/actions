@@ -9,9 +9,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from complexity.skill.scripts.revision import exempt_files, extract
+from js_skill import SCRIPTS
 
-MEASURE = Path(__file__).resolve().parent / "skill" / "scripts" / "measure_complexity.py"
+sys.path.insert(0, str(SCRIPTS))
+
+from revision import diff_changes, exempt_files, extract, file_hunks  # noqa: E402
+from staged_names import stage_utf8_names  # noqa: E402
+
+MEASURE = SCRIPTS / "measure_complexity.py"
 MARKER = "app.py complexity-exempt\n"
 
 
@@ -124,6 +129,39 @@ class ExemptFiles(unittest.TestCase):
         self.git("commit", "-qam", "latin-1")
         self.assertIn("UNPARSED: 1 changed file(s) do not parse (app.py)", self.score("HEAD", "HEAD~1"))
 
+    def test_names_and_configuration_that_are_not_utf8_do_not_stop_the_check(self):
+        self.commit("app.py", "def f():\n    return 1\n")
+        (self.repo / "setup.cfg").write_bytes(b"# caf\xe9\n[flake8]\nmax-complexity = 1\n")
+        (self.repo / "app.py").write_text("def f(a):\n    return a or 1\n")
+        self.git("add", "-A")
+        # Through the index, since macOS refuses to create a file whose name is not UTF-8.
+        blob = subprocess.check_output(["git", "rev-parse", ":app.py"], cwd=self.repo, text=True).strip()
+        self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{os.fsdecode(bytes([0xE9]))}.txt")
+        self.git("commit", "-qm", "latin-1")
+        report = self.score("HEAD", "HEAD~1")
+        self.assertIn("setup.cfg: repository cyclomatic max 1", report)
+        self.assertIn("app.py:1 f: cyclomatic 2 > 1", report)
+
+    def test_lines_that_a_python_codec_moves_still_count_as_changed(self):
+        source = "# coding: unicode_escape\n# " + "\\n" * 8 + "\ndef f(a):\n    return a\n"
+        self.commit("app.py", source)
+        self.commit("app.py", source.replace("return a", "return a or 1"))
+        report = self.score("HEAD", "HEAD~1")
+        self.assertIn("among 1 changed functions", report)
+
+    def test_a_latin1_byte_on_the_encoding_line_is_read(self):
+        # Python 3.12 and 3.13's detect_encoding rejects this line, which their compiler accepts.
+        (self.repo / "app.py").write_bytes(b"# coding: latin-1 # caf\xe9\ndef f():\n    return 1\n")
+        self.git("add", "app.py")
+        self.git("commit", "-qm", "latin-1")
+        self.assertIn("among 1 changed functions", self.score("HEAD"))
+
+    def test_an_unknown_encoding_is_listed_as_unparsed(self):
+        self.commit("app.py", "# coding: unknown_codec\ndef f():\n    return 1\n")
+        report = self.score("HEAD")
+        self.assertIn("UNPARSED: 1 changed file(s) do not parse (app.py)", report)
+        self.assertIn("unknown encoding", report)
+
     def test_a_submodule_named_like_a_source_file_is_not_measured(self):
         module = self.repo / "three.py"
         module.mkdir()
@@ -150,6 +188,88 @@ class ExemptFiles(unittest.TestCase):
         self.git("add", ".gitattributes")
         self.git("commit", "-qm", "encoding")
         self.assertIn("among 1 changed functions", self.score("HEAD", "HEAD~2"))
+
+    def test_line_endings_that_git_normalizes_do_not_change_a_converted_file(self):
+        source = b"# coding: latin-1\n# caf\xe9\ndef f():\n    return 1\n"
+        (self.repo / "sub").mkdir()
+        (self.repo / "sub/app.py").write_bytes(source)
+        self.git("add", "sub/app.py")
+        self.git("commit", "-qm", "latin-1")
+        # One real edit: Git does not list a file whose line endings alone differ.
+        (self.repo / "sub/app.py").write_bytes(source.replace(b"return 1", b"return 2").replace(b"\n", b"\r\n"))
+        for pattern in ("*.py", "sub/*.py"):
+            with self.subTest(pattern=pattern):
+                (self.repo / ".gitattributes").write_text(f"{pattern} text eol=lf\n")
+                self.assertEqual(diff_changes(self.repo, "HEAD", None, ["sub/app.py"])["sub/app.py"].added, {4})
+
+    def test_a_failed_diff_of_a_converted_file_names_that_file(self):
+        self.commit("app.py", "# coding: latin-1\n")
+        (self.repo / "app.py").write_bytes(b"# coding: latin-1\n# caf\xe9\n")
+        with mock.patch("revision.DIFF_FLAGS", ["diff", "--no-such-option"]):
+            with self.assertRaisesRegex(SystemExit, "git diff failed for app.py: "):
+                file_hunks(self.repo, "HEAD", None, "app.py", "app.py")
+
+    def test_staging_a_name_does_not_overwrite_another_files_copy(self):
+        # The first name holds an unpaired surrogate, which is how a byte that is not UTF-8 reads.
+        invalid, taken = "caf\udce9.py", "0~caf\ufffd.py"
+        contents = {invalid: "first\n", taken: "second\n"}
+        for path, text in contents.items():
+            try:
+                (self.repo / path).write_text(text)
+            except OSError:
+                self.skipTest("this file system refuses a name that is not UTF-8")
+        names = stage_utf8_names(self.repo, list(contents))
+        self.assertEqual({path: (self.repo / name).read_text() for name, path in names.items()}, contents)
+
+    def test_staging_keeps_a_long_name_within_the_file_systems_limit(self):
+        # Each byte that is not UTF-8 reads as a three-byte replacement character.
+        long_name = "a" * 250 + "\udce9.py"
+        long_directory = "\udce9" * 90 + "/b.py"
+        self.assert_staged_apart({long_name: "first\n", long_directory: "second\n"})
+
+    def test_staging_finds_a_free_name_when_every_prefixed_name_is_taken(self):
+        invalid = "a" * 239 + "\udce9.py"
+        decoded = "a" * 239 + "\ufffd.py"
+        taken = {("0~" * count + decoded): f"{count}\n" for count in range(1, 6)}
+        self.assertGreater(len(("0~" * 6 + decoded).encode()), 255)  # the next one is too long for a file
+        self.assert_staged_apart({invalid: "first\n", **taken})
+
+    def test_staging_a_cut_name_keeps_the_markers_before_its_suffix(self):
+        for ending in (".min.js", ".d.ts"):
+            with self.subTest(ending=ending):
+                [name] = self.assert_staged_apart({"a" * 100 + "\udce9" * 60 + ending: "first\n"})
+                self.assertTrue(name.endswith(ending), name)
+
+    def test_staging_a_directory_steps_around_a_file_with_its_name(self):
+        blocker = "\ufffd" * 85  # 255 bytes, which the 90-byte directory is cut to
+        self.assert_staged_apart({blocker: "first\n", "\udce9" * 90 + "/b.py": "second\n"})
+
+    def assert_staged_apart(self, contents):
+        for path, text in contents.items():
+            try:
+                (self.repo / path).parent.mkdir(exist_ok=True)
+                (self.repo / path).write_text(text)
+            except OSError:
+                self.skipTest("this file system refuses a name that is not UTF-8")
+        names = stage_utf8_names(self.repo, list(contents))
+        self.assertEqual({path: (self.repo / name).read_text() for name, path in names.items()}, contents)
+        for name in names:
+            name.encode()  # the scorers reject a name that is not UTF-8
+            self.assertEqual(Path(name).suffix, Path(names[name]).suffix, name)
+        return names
+
+    def test_a_converted_file_diffs_in_a_read_only_repository(self):
+        (self.repo / "app.py").write_bytes(b"# coding: latin-1\n# caf\xe9\n")
+        self.git("add", "app.py")
+        self.git("commit", "-qm", "latin-1")
+        (self.repo / "app.py").write_bytes(b"# coding: latin-1\n# caf\xe9 au lait\n")
+        objects = self.repo / ".git/objects"
+        for directory in [objects, *(path for path in objects.rglob("*") if path.is_dir())]:
+            self.addCleanup(directory.chmod, directory.stat().st_mode)
+            directory.chmod(0o555)
+        before = sorted(objects.rglob("*"))
+        self.assertEqual(diff_changes(self.repo, "HEAD", None, ["app.py"])["app.py"].added, {2})
+        self.assertEqual(sorted(objects.rglob("*")), before)
 
     def test_a_missing_object_fails_with_gits_reason(self):
         self.commit("app.py", "def f():\n    return 1\n")

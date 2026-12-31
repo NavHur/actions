@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import errno
+import io
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import tokenize
+from codecs import BOM_UTF8
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+
+from shebang import runs_python
+from staged_names import stage_utf8_names
 
 HOST_CHECK = os.path.expanduser("~/.local/bin/host-check")
 LANGUAGES = {
@@ -23,30 +28,22 @@ LANGUAGES = {
 }
 
 
-PYTHON_COMMAND = re.compile(r"(?:\S*/)?(?:(?:python|pypy)[\d.]*t?|uv(?: -\S+)* run)(?!\S)")
-ENV_SPLIT_STRING = re.compile(r"^(?:-[i0v]*S|--split-string=?)")
-# The `env` options that take the next word as their value.
-ENV_TAKES_VALUE = re.compile(r"-[i0v]*[uCa]|--(?:unset|chdir|argv0)")
-# Quoted text and other escapes are `kept`. The rest is an unquoted `\_` separator, a `\c` that ends the string,
-# or a comment that starts a word.
-ENV_SPACING = re.compile(r"""(?P<kept>'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\\[^_c])|\\_(?:#.*)?|\\c.*|(?<!\S)#.*""")
-
-
 def language_of(path: str) -> str | None:
     """The language a file's suffix names; `python_scripts` finds the Python files without one."""
     suffix = PurePosixPath(path).suffix
     return next((name for name, suffixes in LANGUAGES.items() if suffix in suffixes), None)
 
 
-def git_bytes(root: Path, *args: str, stdin: bytes | None = None) -> bytes:
-    result = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, check=False)
+def git_bytes(root: Path, *args: str, stdin: bytes | None = None, env: dict[str, str] | None = None) -> bytes:
+    result = subprocess.run(["git", "-C", str(root), *args], input=stdin, env=env, capture_output=True, check=False)
     if result.returncode != 0:
         sys.exit(f"git {' '.join(args)} failed: {result.stderr.decode().strip()}")
     return result.stdout
 
 
 def git(root: Path, *args: str) -> str:
-    return git_bytes(root, *args).decode()
+    """Git's output as text, in which a path that is not UTF-8 still names its file."""
+    return os.fsdecode(git_bytes(root, *args))
 
 
 GITHUB_HOST = r"(?:ssh\.)?github\.com"
@@ -133,37 +130,6 @@ def python_scripts(root: Path, head: str | None, paths: list[str]) -> set[str]:
     return {path for path, content in zip(paths, contents) if runs_python(content)}
 
 
-def runs_python(content: bytes) -> bool:
-    """Whether the first line is a shebang that runs Python, directly or through `env`."""
-    line = content.split(b"\n", 1)[0]
-    if not line.startswith(b"#!"):
-        return False
-    text = line[2:].decode(errors="replace").strip()
-    words = text.split()
-    if words and PurePosixPath(words[0]).name == "env":
-        words = env_command(text.removeprefix(words[0]))
-    return bool(PYTHON_COMMAND.match(" ".join(words)))
-
-
-def keep_or_space(match: re.Match[str]) -> str:
-    return match["kept"] or " "
-
-
-def env_command(arguments: str) -> list[str]:
-    """The command that follows `env`'s options and assignments, with its arguments; empty if quoting is broken."""
-    try:
-        words = iter(shlex.split(ENV_SPACING.sub(keep_or_space, arguments)))
-    except ValueError:
-        return []
-    for word in words:
-        word = ENV_SPLIT_STRING.sub("", word)
-        if ENV_TAKES_VALUE.fullmatch(word):
-            next(words, None)
-        elif word and not word.startswith("-") and "=" not in word:
-            return [word, *words]
-    return []
-
-
 def first_line(path: Path) -> bytes:
     """An unreadable file raises, so it cannot pass as having no shebang."""
     with path.open("rb") as script:
@@ -182,9 +148,10 @@ def exempt_files(root: Path, files: list[str], head: str | None = None) -> list[
     # With a revision, Git runs even for no files, so a Git without `check-attr --source` fails the run.
     if not files and not head:
         return []
-    stdin = ("\0".join(files) + "\0").encode() if files else b""
+    stdin = os.fsencode("\0".join(files) + "\0") if files else b""
     source = [f"--source={head}"] if head else []
-    fields = git_bytes(root, "check-attr", *source, "-z", "--stdin", EXEMPT_ATTRIBUTE, stdin=stdin).decode().split("\0")
+    output = git_bytes(root, "check-attr", *source, "-z", "--stdin", EXEMPT_ATTRIBUTE, stdin=stdin)
+    fields = os.fsdecode(output).split("\0")
     # -z prints path, attribute, value triples.
     return [path for path, value in zip(fields[0::3], fields[2::3]) if value in ("set", "true")]
 
@@ -244,17 +211,62 @@ def hunk_rows(diff: bytes) -> list[str]:
 
 def file_hunks(root: Path, base: str, head: str | None, source: str, path: str) -> list[str]:
     """The `@@` rows of the diff between exactly two files: `source` at base and `path` at head or on disk."""
+    # The scorer numbers converted lines, and a codec such as unicode_escape moves them.
+    converted = converted_python(root, head, path)
+    if converted is not None:
+        old = git_bytes(root, "show", f"{base}:{source}")
+        return blob_hunks(root, path, utf8_or_none(old) or old, converted, "--no-filters" if head else f"--path={path}")
     if head:
         return hunk_rows(git_bytes(root, *DIFF_FLAGS, f"{base}:{source}", f"{head}:{path}"))
-    old = git_bytes(root, "show", f"{base}:{source}")
+    return hunks_against(root, git_bytes(root, "show", f"{base}:{source}"), path)
+
+
+def blob_hunks(root: Path, path: str, old: bytes, new: bytes, new_filtering: str) -> list[str]:
+    """Diff two contents as blobs, so that `--path` applies .gitattributes (eol, clean filters) to a working-tree
+    file by its own path. The blobs go to a scratch object store: the repository may be read-only."""
+    objects = str(root / git(root, "rev-parse", "--git-path", "objects").removesuffix("\n"))
+    quoted = objects.replace("\\", "\\\\").replace('"', '\\"')  # the path may hold the list's `:` separator
+    alternates = [f'"{quoted}"', os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")]
+    with tempfile.TemporaryDirectory(prefix="revision-objects-") as scratch:
+        env = {**os.environ, "GIT_OBJECT_DIRECTORY": scratch,
+               "GIT_ALTERNATE_OBJECT_DIRECTORIES": os.pathsep.join(filter(None, alternates))}
+        old_id, new_id = [
+            git_bytes(root, "hash-object", "-w", filtering, "--stdin", stdin=content, env=env).decode().strip()
+            for content, filtering in ((old, "--no-filters"), (new, new_filtering))
+        ]
+        return diff_rows(root, path, (0,), old_id, new_id, env=env)
+
+
+def converted_python(root: Path, head: str | None, path: str) -> bytes | None:
+    """A Python file's content as UTF-8 where that differs from its bytes; None for any other file."""
+    if language_of(path) not in (None, "python"):  # no suffix: a script
+        return None
+    content = read_file_bytes(root, head, path)
+    converted = None if content is None else utf8_or_none(content)
+    return None if converted == content else converted
+
+
+def utf8_or_none(content: bytes) -> bytes | None:
+    try:
+        return as_utf8("python", content)
+    except (SyntaxError, LookupError, UnicodeError):
+        return None
+
+
+def hunks_against(root: Path, old: bytes, path: str) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="revision-old-") as tmp:
         before = Path(tmp) / "before"
         before.write_bytes(old)
-        # Run in the repository: --no-index reads .gitattributes (eol, clean filters) from the working directory.
-        result = subprocess.run(["git", "-C", str(root), *DIFF_FLAGS, "--no-index", "--", str(before), str(root / path)],
-                                capture_output=True, check=False)
-    if result.returncode not in (0, 1):  # git diff --no-index exits 1 when the files differ
-        sys.exit(f"git diff --no-index failed for {path}: {result.stderr.decode().strip()}")
+        # --no-index reads .gitattributes from the repository it runs in, and exits 1 when the files differ.
+        return diff_rows(root, path, (0, 1), "--no-index", "--", str(before), str(root / path))
+
+
+def diff_rows(root: Path, path: str, statuses: tuple[int, ...], *operands: str,
+              env: dict[str, str] | None = None) -> list[str]:
+    command = ["git", "-C", str(root), *DIFF_FLAGS, *operands]
+    result = subprocess.run(command, env=env, capture_output=True, check=False)
+    if result.returncode not in statuses:
+        sys.exit(f"git diff failed for {path}: {result.stderr.decode().strip()}")
     return hunk_rows(result.stdout)
 
 
@@ -324,7 +336,7 @@ def extract(root: Path, head: str, files: list[str], tree: Path) -> None:
 
 
 def points_nowhere(path: Path) -> bool:
-    """A dangling or looping symlink. A target that exists but cannot be read is neither, so copying it still fails."""
+    """A dangling or looping symlink. An unreadable target is neither: copying it still fails."""
     if not path.is_symlink():
         return False
     try:
@@ -335,8 +347,8 @@ def points_nowhere(path: Path) -> bool:
 
 
 def left_out(directory: str, names: list[str]) -> set[str]:
-    """The entries `copytree` skips. Its own `ignore_dangling_symlinks` resolves a relative link from the process's
-    working directory, so it would skip links that work."""
+    """The entries `copytree` skips. Its `ignore_dangling_symlinks` resolves a relative link from the process's
+    working directory, so it would skip working links."""
     dangling = {name for name in names if points_nowhere(Path(directory, name))}
     return dangling | shutil.ignore_patterns("node_modules", ".eslintignore")(directory, names)
 
@@ -356,9 +368,58 @@ def materialize(root: Path, head: str | None, paths: list[str], tree: Path) -> N
             shutil.copy2(source, target)
 
 
+def replace_file(path: Path, content: bytes) -> None:
+    path.unlink(missing_ok=True)  # a copy of a read-only file is read-only too
+    path.write_bytes(content)
+
+
+def python_encoding(content: bytes) -> str:
+    """The declared encoding, read from an ASCII view of the first two lines: `detect_encoding` in Python 3.12 and
+    3.13 rejects a non-ASCII byte there that the compiler accepts."""
+    mark = BOM_UTF8 if content.startswith(BOM_UTF8) else b""
+    lines = content.removeprefix(BOM_UTF8).split(b"\n", 2)[:2]
+    view = mark + re.sub(rb"[^\x00-\x7f]", b"?", b"\n".join(lines))
+    return tokenize.detect_encoding(io.BytesIO(view).readline)[0]
+
+
+def as_utf8(language: str, content: bytes) -> bytes:
+    """The content as its compiler reads it, in the scorers' encoding: UTF-8 without a byte-order
+    mark. Python that cannot be decoded raises SyntaxError, LookupError or UnicodeError."""
+    if language == "php":  # PHP reads bytes, whatever their encoding
+        return content.decode(errors="replace").encode()
+    if language != "python":
+        return content.removeprefix(BOM_UTF8)
+    return content.decode(python_encoding(content)).encode()
+
+
+def rewrite_copy(language: str, copy: Path) -> str | None:
+    """Apply `as_utf8`; why, if it fails."""
+    if not copy.exists():
+        return None
+    content = copy.read_bytes()
+    try:
+        converted = as_utf8(language, content)
+    except (SyntaxError, LookupError, UnicodeError) as error:
+        return str(error)
+    if converted != content:
+        replace_file(copy, converted)
+    return None
+
+
+def copy_utf8(root: Path, head: str | None, language: str, paths: list[str],
+              tree: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """Copy one language's files into tree, rewritten as its scorer reads them: contents by `as_utf8`, names by
+    `stage_utf8_names`. Returns the paths to score by their names in tree, and why the others cannot be decoded."""
+    materialize(root, head, paths, tree)
+    errors = {path: rewrite_copy(language, tree / path) for path in paths}
+    undecodable = {path: error for path, error in errors.items() if error is not None}
+    return stage_utf8_names(tree, [path for path in paths if path not in undecodable]), undecodable
+
+
 def read_file(root: Path, head: str | None, path: str) -> str | None:
     if head:
-        result = subprocess.run(["git", "-C", str(root), "show", f"{head}:{path}"], capture_output=True, text=True)
+        result = subprocess.run(["git", "-C", str(root), "show", f"{head}:{path}"],
+                                capture_output=True, text=True, errors="replace")
         return result.stdout if result.returncode == 0 else None
     target = root / path
     return target.read_text(errors="replace") if target.exists() else None

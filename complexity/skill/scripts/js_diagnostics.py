@@ -13,7 +13,7 @@ from typing import NamedTuple, NoReturn
 
 from js_plugin_paths import GroupUnmeasurable, PluginPathError, plain_report
 from measured_function import FileOutcome, Function, Outcome
-from revision import run
+from revision import replace_file, run
 
 SCORE = re.compile(r"[Cc]omplexity (?:of |from )?(\d+)")
 MAXIMUM = re.compile(r"(?:Maximum allowed is|limit of|to the) (\d+)")
@@ -72,11 +72,6 @@ def expose_disabled_code(files: list[Path]) -> None:
 
 def as_text(content: bytes) -> str:
     return content.decode(errors="surrogateescape")  # bytes that are not UTF-8 survive the round trip
-
-
-def replace_file(path: Path, content: bytes) -> None:
-    path.unlink(missing_ok=True)  # a copy of a read-only file is read-only too
-    path.write_bytes(content)
 
 
 def ignored_files(oxlint: Path, config: Path, files: list[Path], files_read: int) -> list[Path]:

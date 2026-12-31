@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -78,7 +79,15 @@ class PushBase(unittest.TestCase):
         (self.repo / f"{name}.txt").write_text(text)
         self.git("add", "-A")
         self.git("commit", "-qm", name)
+        return self.head_commit()
+
+    def head_commit(self) -> str:
         return self.git("rev-parse", "HEAD").strip()
+
+    def merge(self, pull_request: str, main: str) -> None:
+        """Check out the commit GitHub makes to test a pull request, whose first parent is the base branch."""
+        self.git("checkout", "-q", main)
+        self.git("merge", "-q", "--no-ff", "-m", "Merge pull request", pull_request)
 
     def run_step(self, action: str, base: str, script: Path | None = None, **env: str) -> subprocess.CompletedProcess:
         """Run the action's step as Actions does, with `script` in place of its run.sh when given."""
@@ -101,6 +110,7 @@ class PushBase(unittest.TestCase):
             "GITHUB_REF_TYPE": "branch",
             "GITHUB_REF_NAME": "main",
             "GITHUB_REF": "refs/heads/main",
+            "GITHUB_SHA": self.head_commit(),
             "GITHUB_REPOSITORY": "NavHur/example",
             "GITHUB_WORKFLOW_REF": "NavHur/example/.github/workflows/test.yml@refs/heads/main",
             "GITHUB_API_URL": f"http://127.0.0.1:{self.api.server_port}",
@@ -228,6 +238,43 @@ class PushBase(unittest.TestCase):
                 result = self.run_step("file-size", self.failed)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("HTTP Error 403", result.stdout)
+
+    def test_a_pull_request_is_compared_with_the_commit_it_was_merged_onto(self):
+        self.git("checkout", "-q", self.failed)
+        self.merge(self.commit("change"), main=self.head)
+        self.assert_base(self.head, base=self.failed, GITHUB_EVENT_NAME="pull_request")
+        self.assertEqual(self.api.requests, [])
+
+    def test_a_file_that_grew_on_the_base_branch_does_not_fail_a_pull_request(self):
+        grown = self.commit("grew-on-main", OVERSIZED)
+        self.git("checkout", "-q", self.head)
+        self.merge(self.commit("change"), main=grown)
+        result = self.run_step("file-size", self.head, GITHUB_EVENT_NAME="pull_request")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_pull_request_cannot_grow_a_file_back_to_its_size_before_the_base_branch_shrank_it(self):
+        old = self.commit("big", OVERSIZED * 2)
+        shrunk = self.commit("big", OVERSIZED)
+        self.merge(self.commit("big", OVERSIZED * 2), main=shrunk)
+        result = self.run_step("file-size", old, GITHUB_EVENT_NAME="pull_request")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("big.txt: 40,004 bytes, was 20,002", result.stdout)
+
+    def test_a_checkout_of_a_pull_requests_own_merge_commit_keeps_its_base(self):
+        self.git("checkout", "-q", self.failed)
+        self.merge(self.head, main=self.commit("change"))
+        self.assert_base(self.failed, GITHUB_EVENT_NAME="pull_request", GITHUB_SHA="d" * 40)
+
+    def test_a_pull_request_without_the_runs_commit_keeps_its_base(self):
+        env = {name: value for name, value in os.environ.items() if name != "GITHUB_SHA"}
+        result = subprocess.run(
+            [sys.executable, str(ACTIONS / "checks" / "push_base.py")],
+            cwd=self.repo,
+            env={**env, "GITHUB_EVENT_NAME": "pull_request", "BASE": self.failed},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual((result.returncode, result.stdout), (0, f"{self.failed}\n"), result.stderr)
 
     def test_other_events_keep_their_base_and_ask_nothing(self):
         self.assert_base(self.failed, GITHUB_EVENT_NAME="pull_request")
