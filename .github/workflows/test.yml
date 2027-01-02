@@ -54,7 +54,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       # complexity and checks run the actions in a scratch repository, which needs the token.
-      - run: make test
+      # Each test file is its own target, so they run side by side, as in pre-push.
+      - run: make -j4 --output-sync=target test
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -78,5 +79,5 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: oxlint-rules/max-props
       - run: make rust
-      - run: make parity
-      - run: make max-props plugin-typecheck rules
+      # Side by side: one after the other they put this job over 2 minutes.
+      - run: make -j4 --output-sync=target parity max-props plugin-typecheck rules
