@@ -1,7 +1,6 @@
 name: Test
-# The full suite on pull requests ready for review (drafts skip) and on each push to main, after which Tag runs.
-# No scheduled runs. Test runs the Python suites and the checks; Scorer, the crate and
-# its parity with oxlint-rules; Rules, the oxlint rules. Separate jobs keep each under 2 minutes.
+# The full suite on ready pull requests (drafts skip) and pushes to main, then Tag; nothing is scheduled.
+# Test, Scorer (crate and parity) and Rules are separate jobs so that each stays under 2 minutes.
 on:
   push:
     branches: [main]
