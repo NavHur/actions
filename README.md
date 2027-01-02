@@ -28,7 +28,9 @@ GitHub's filtered run search covers up to 1,000 successful push runs, so the
 same warning and fallback apply when no usable ancestor is within that cap.
 
 - `file-size`: fail when a change adds a file over 20,000 bytes (about 5,000
-  tokens) or grows one already over. Check out with `fetch-depth: 0` first.
+  tokens) or grows one already over. Shallow checkouts (`fetch-depth: 1`, the
+  default) fetch missing base history and changed blobs on demand; `fetch-depth: 0`
+  skips that fetch.
 
   ```yaml
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,8 +65,9 @@ same warning and fallback apply when no usable ancestor is within that cap.
   fails. A committed plugin named by a relative path, or by an absolute path
   into the repository, is read from the measured commit, submodules at their
   recorded commits. One named by package, and an uncommitted one under
-  `node_modules`, run from the checked-out files. Use Git 2.40 or later and
-  check out with `fetch-depth: 0` first.
+  `node_modules`, run from the checked-out files. Use Git 2.40 or later;
+  shallow checkouts (`fetch-depth: 1`) fetch missing base history and changed
+  blobs on demand, and `fetch-depth: 0` skips that fetch.
 
   ```yaml
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,7 +82,9 @@ same warning and fallback apply when no usable ancestor is within that cap.
   check's name, and the job fails when either check did. It replaces a
   repository's separate `file-size` and `complexity` jobs; rename any
   required status checks to the new job when you switch.
-  Use Git 2.40 or later and check out with `fetch-depth: 0` first.
+  Use Git 2.40 or later; shallow checkouts (`fetch-depth: 1`) fetch missing
+  base history and changed blobs on demand, and `fetch-depth: 0` skips that
+  fetch.
 
   Input `scope` (default `diff`) picks what complexity measures. `diff`
   checks the pull request's changes, or a push's changes from the base

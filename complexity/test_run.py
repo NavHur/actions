@@ -11,11 +11,32 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
 from scratch_repo import AT_THE_LIMIT, JS_OVER_THE_LIMIT, OVER_THE_LIMIT, RUN, ScratchRepo
+
+
+def start_not_found_server(test: unittest.TestCase) -> str:
+    """A local server that answers 404 so binaries.py falls back to `gh release download`."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_port}"
+
 
 PLUGIN_DIR = "tools/node_modules/@navhur/oxlint-rules"
 PLUGIN_ENTRY = f"{PLUGIN_DIR}/pbp.mjs"
@@ -57,7 +78,11 @@ class Action(ScratchRepo):
         gh.write_text("#!/bin/sh\necho '401 Unauthorized' >&2\nexit 1\n")
         gh.chmod(0o755)
         self.commit("ok.py", AT_THE_LIMIT)
-        with mock.patch.dict(os.environ, PATH=f"{gh.parent}{os.pathsep}{os.environ['PATH']}"):
+        env = {
+            "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}",
+            "GITHUB_SERVER_URL": start_not_found_server(self),
+        }
+        with mock.patch.dict(os.environ, env):
             result = self.run_action()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("gh release download failed: 401 Unauthorized", result.stdout)
