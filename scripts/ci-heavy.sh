@@ -11,9 +11,10 @@ if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
 fi
 
 # The workflow holds the pins, so this run and the hosted one use the same versions.
+# Jobs may repeat a pin; different values for one pin fail.
 pin() {
   local value
-  value=$(sed -nE "s/^[^#]*$1.*/\1/p" "$workflow")
+  value=$(sed -nE "s/^[^#]*$1.*/\1/p" "$workflow" | sort -u)
   if [ -z "$value" ] || [[ $value == *$'\n'* ]]; then
     echo "ci-heavy: cannot read one version from $workflow with: $1" >&2
     return 1

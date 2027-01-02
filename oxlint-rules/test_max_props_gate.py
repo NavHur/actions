@@ -14,5 +14,5 @@ class MaxPropsGate(unittest.TestCase):
             checkout = Path(tmp)
             (checkout / "Makefile").symlink_to(ROOT / "Makefile")
             (checkout / "oxlint-rules").symlink_to(ROOT / "oxlint-rules", target_is_directory=True)
-            result = subprocess.run(["make", "max-props"], cwd=checkout, capture_output=True, text=True)
+            result = subprocess.run(["make", "-j4", "max-props"], cwd=checkout, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -36,13 +36,23 @@ parity:
 	python3 -m unittest discover -s parity -p "test_*.py"
 	python3 -m unittest discover -s oxlint-rules -p "test_*.py"
 
-# The max-props fixtures against both plugin files, plus the packed-package consumer check.
-max-props:
+# The max-props fixtures against both plugin files, plus the packed-package consumer check. Each is its own target,
+# so `make -j4 max-props` runs them side by side.
+MAX_PROPS_CHECKS := max-props-boundaries max-props-ternaries max-props-package max-props-mjs max-props-ts
+.PHONY: $(MAX_PROPS_CHECKS)
+max-props: $(MAX_PROPS_CHECKS)
+
+max-props-boundaries:
 	node $(MAX_PROPS)/test-boundaries.mjs
+
+max-props-ternaries:
 	node $(MAX_PROPS)/test-template-ternaries.mjs
+
+max-props-package:
 	node oxlint-rules/test-package.mjs
-	cd $(MAX_PROPS) && node test.mjs "$(CURDIR)/$(MAX_PROPS)/node_modules/.bin/oxlint" max-props.mjs
-	cd $(MAX_PROPS) && node test.mjs "$(CURDIR)/$(MAX_PROPS)/node_modules/.bin/oxlint" max-props.ts
+
+max-props-mjs max-props-ts: max-props-%:
+	cd $(MAX_PROPS) && node test.mjs "$(CURDIR)/$(MAX_PROPS)/node_modules/.bin/oxlint" max-props.$*
 
 # The rules' node:test suites against their fixtures, with the max-props package's oxlint.
 # `node --test` passes when it finds no tests, so make looks for them first.

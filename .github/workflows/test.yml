@@ -1,6 +1,6 @@
 name: Test
-# The full suite on pull requests ready for review (drafts skip) and on each push to main, after which Tag runs.
-# No scheduled runs. Test runs the Python suites and the checks; Scorer and rules, the crate and oxlint-rules.
+# The full suite on ready pull requests (drafts skip) and pushes to main, then Tag; nothing is scheduled.
+# Test, Scorer (the crate), Parity and Rules are separate jobs so that each stays under 2 minutes.
 on:
   push:
     branches: [main]
@@ -54,12 +54,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       # complexity and checks run the actions in a scratch repository, which needs the token.
-      - run: make test
+      # Each test file is its own target, so they run side by side, as in pre-push.
+      - run: make -j4 --output-sync=target test
         env:
           GH_TOKEN: ${{ github.token }}
 
-  rules:
-    name: Scorer and rules
+  scorer:
+    name: Scorer
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -68,6 +69,21 @@ jobs:
       # rustup reads rust-toolchain.toml, so the runner builds with the pinned toolchain.
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: make rust
+
+  parity:
+    name: Parity
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # rustup reads rust-toolchain.toml, so the runner builds with the pinned toolchain.
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # main already holds a release build under this key.
+          shared-key: rules
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10.34.10
@@ -77,6 +93,22 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
         working-directory: oxlint-rules/max-props
-      - run: make rust
       - run: make parity
-      - run: make max-props plugin-typecheck rules
+
+  rules:
+    name: Rules
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 10.34.10
+      # build.mjs needs node:module's stripTypeScriptTypes.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+        working-directory: oxlint-rules/max-props
+      - run: make -j3 --output-sync=target max-props plugin-typecheck rules
